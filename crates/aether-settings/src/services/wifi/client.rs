@@ -14,7 +14,7 @@ const SCAN_REFRESH_INTERVAL: Duration = Duration::from_secs(1);
 
 type ServiceResult<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct WifiNetwork {
     pub uuid: Option<String>,
     pub ssid: String,
@@ -23,7 +23,7 @@ pub struct WifiNetwork {
     pub requires_password: bool,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ConnectedNetwork {
     pub ssid: String,
     pub interface: String,

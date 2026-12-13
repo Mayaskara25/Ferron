@@ -291,12 +291,12 @@ impl<'a> Canvas<'a> {
             self.blur_rects.push(Rect::new(lx, mid_y, lw, mid_h));
         }
 
-        let step = 2;
+        let step = 1;
         let mut dy = 0;
         while dy < r_i {
             let band_h = (r_i - dy).min(step);
-            let sample_y = (dy as f32 + band_h as f32 * 0.5).min(lr);
-            let y_off = lr - sample_y;
+            // Sample the outer edge of this 1-px band so the rectangular blur region never pokes past the curved border.
+            let y_off = (lr - dy as f32).min(lr);
             let dx = (lr - (lr * lr - y_off * y_off).max(0.0).sqrt()).ceil() as i32;
             let bw = (lw - 2 * dx).max(0);
             if bw > 0 {

@@ -1,5 +1,1 @@
-cargo build --release
-sudo install -Dm755 target/release/aether /usr/local/bin/aether
-/usr/local/bin/aether --version
-cat /usr/share/wayland-sessions/aether.desktop
-
+cd /home/jegan/aether/crates/compositor && env -u CFLAGS -u CPPFLAGS -u CXXFLAGS BINDGEN_EXTRA_CLANG_ARGS="--target=x86_64-unknown-linux-gnu" cargo build --release --target x86_64-unknown-linux-gnu && sudo install -Dm755 target/x86_64-unknown-linux-gnu/release/aether /usr/local/bin/aether && /usr/local/bin/aether --version

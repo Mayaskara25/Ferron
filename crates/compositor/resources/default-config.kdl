@@ -324,9 +324,9 @@ window-rule {
     }
 }
 
-// Keep the Aether Shell bar translucent so its background can show blur.
+// Keep the Aether Shell bar and menu popup translucent so their background can show blur.
 layer-rule {
-    match namespace="^aether-shell$"
+    match namespace="^aether-shell(-menu)?$"
     background-effect {
         blur true
         xray false

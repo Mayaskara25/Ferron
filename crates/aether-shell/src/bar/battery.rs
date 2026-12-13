@@ -2,11 +2,13 @@ use std::time::Duration;
 
 use aether_services::services::battery::model::{BatteryInfo, BatteryState};
 use aether_settings::clients::battery::BatteryClient;
+use aether_themes::ThemeKind;
 use aether_themes::assets;
 use aether_ui::font::Fonts;
+use aether_ui::gfx::Rect;
 use aether_ui::gfx::{Canvas, Color, SvgCache};
+use aether_ui::glass::{GlassStyle, draw_glass};
 use calloop::channel::Sender;
-
 pub fn spawn_listener(tx: Sender<Option<BatteryInfo>>) {
     std::thread::Builder::new()
         .name("aether-battery".into())
@@ -141,9 +143,190 @@ pub fn draw(
     );
 }
 
+const STATUS_OUTER_PAD: f32 = 4.0;
+
+pub fn status_popup_size() -> (i32, i32) {
+    (240, 126 + STATUS_OUTER_PAD as i32 * 2)
+}
+
+pub fn status_popup_top_margin() -> i32 {
+    0
+}
+
+fn black_blur(cv: &mut Canvas<'_>, rect: Rect, radius: f32) {
+    let mut style = GlassStyle::dark();
+    style.shadow_blur = 4.0;
+    style.shadow_offset_y = 1.0;
+    draw_glass(cv, rect, radius, &style);
+}
+
+fn white_blur(cv: &mut Canvas<'_>, rect: Rect, radius: f32) {
+    let mut style = GlassStyle::light();
+    style.shadow_blur = 4.0;
+    style.shadow_offset_y = 1.0;
+    draw_glass(cv, rect, radius, &style);
+}
+
+pub fn draw_status(
+    cv: &mut Canvas<'_>,
+    fonts: &mut Fonts,
+    info: Option<&BatteryInfo>,
+    scale: f32,
+    theme: ThemeKind,
+) {
+    let pad = (STATUS_OUTER_PAD * scale).round() as i32;
+    let card = Rect::new(pad, pad, (cv.w - pad * 2).max(1), (cv.h - pad * 2).max(1));
+
+    let (text, muted, separator) = match theme {
+        ThemeKind::Black => {
+            black_blur(cv, card, 10.0 * scale);
+            (
+                Color::WHITE,
+                Color::rgba(255, 255, 255, 190),
+                Color::rgba(255, 255, 255, 80),
+            )
+        }
+        ThemeKind::White => {
+            white_blur(cv, card, 10.0 * scale);
+            (
+                Color::rgb(24, 27, 33),
+                Color::rgba(24, 27, 33, 155),
+                Color::rgba(24, 27, 33, 42),
+            )
+        }
+    };
+
+    let pad_x = (16.0 * scale).round() as i32;
+    let title_px = (13.0 * scale).round().clamp(8.0, 256.0) as u16;
+    let value_px = (22.0 * scale).round().clamp(8.0, 256.0) as u16;
+    let detail_px = (12.0 * scale).round().clamp(8.0, 256.0) as u16;
+
+    let title_y = card.y + (20.0 * scale).round() as i32;
+    let value_y = card.y + (54.0 * scale).round() as i32;
+
+    fonts.draw_styled(cv, card.x + pad_x, title_y, true, title_px, text, "Battery");
+
+    let (percentage, status, detail) = battery_status_lines(info);
+
+    fonts.draw_styled(
+        cv,
+        card.x + pad_x,
+        value_y,
+        true,
+        value_px,
+        text,
+        &percentage,
+    );
+
+    fonts.draw(
+        cv,
+        card.x + (105.0 * scale).round() as i32,
+        value_y,
+        title_px,
+        muted,
+        status,
+    );
+
+    let separator_y = card.y + (72.0 * scale).round() as i32;
+
+    cv.fill_rect(
+        Rect::new(card.x + pad_x, separator_y, card.w - pad_x * 2, 1),
+        separator,
+    );
+
+    let detail_y = card.y + (98.0 * scale).round() as i32;
+
+    fonts.draw(cv, card.x + pad_x, detail_y, detail_px, muted, &detail);
+}
+
+pub fn battery_status_lines(info: Option<&BatteryInfo>) -> (String, &'static str, String) {
+    match info.filter(|info| info.present) {
+        Some(info) => {
+            let status = match info.state {
+                BatteryState::Charging | BatteryState::PendingCharge => "Charging",
+                BatteryState::Discharging | BatteryState::PendingDischarge => "On battery",
+                BatteryState::Empty => "Empty",
+                BatteryState::FullyCharged => "Fully charged",
+                BatteryState::Unknown => "Status unavailable",
+            };
+
+            let detail = match info.state {
+                BatteryState::Charging | BatteryState::PendingCharge if info.time_to_full > 0 => {
+                    format!("Time to full · {}", format_duration(info.time_to_full))
+                }
+                BatteryState::Discharging | BatteryState::PendingDischarge
+                    if info.time_to_empty > 0 =>
+                {
+                    format!("Time remaining · {}", format_duration(info.time_to_empty))
+                }
+                _ => format!("Capacity · {:.0}%", info.capacity),
+            };
+
+            (format!("{:.0}%", info.percentage), status, detail)
+        }
+        None => (
+            "--".to_string(),
+            "No battery detected",
+            "Battery information unavailable".to_string(),
+        ),
+    }
+}
+
+fn format_duration(seconds: i64) -> String {
+    let minutes = (seconds.max(0) + 59) / 60;
+
+    if minutes >= 60 {
+        format!("{}h {:02}m", minutes / 60, minutes % 60)
+    } else {
+        format!("{minutes} min")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn status_popup_shows_battery_details() {
+        let info = BatteryInfo {
+            present: true,
+            percentage: 80.0,
+            capacity: 96.0,
+            voltage: 12.0,
+            energy: 40.0,
+            energy_full: 50.0,
+            energy_full_design: 50.0,
+            energy_rate: 10.0,
+            time_to_empty: 3660,
+            time_to_full: 0,
+            charge_cycles: 10,
+            state: BatteryState::Discharging,
+            vendor: String::new(),
+            model: String::new(),
+            technology: 0,
+        };
+
+        assert_eq!(
+            battery_status_lines(Some(&info)),
+            (
+                "80%".to_string(),
+                "On battery",
+                "Time remaining · 1h 01m".to_string(),
+            )
+        );
+    }
+
+    #[test]
+    fn status_popup_reports_unavailable_battery_data() {
+        assert_eq!(
+            battery_status_lines(None),
+            (
+                "--".to_string(),
+                "No battery detected",
+                "Battery information unavailable".to_string(),
+            )
+        );
+    }
 
     #[test]
     fn bundled_battery_svgs_render_with_resvg() {

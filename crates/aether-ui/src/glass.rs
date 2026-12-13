@@ -48,14 +48,14 @@ impl GlassStyle {
     /// Clean milky-white frosted glass preset (light mode).
     pub const fn light() -> Self {
         Self {
-            fill_top: Color::rgba(255, 255, 255, 74),
-            fill_bottom: Color::rgba(245, 248, 255, 52),
-            rim_top: Color::rgba(255, 255, 255, 190),
-            rim_side: Color::rgba(255, 255, 255, 95),
-            rim_bottom: Color::rgba(255, 255, 255, 130),
+            fill_top: Color::rgba(255, 255, 255, 82),
+            fill_bottom: Color::rgba(244, 247, 252, 62),
+            rim_top: Color::rgba(255, 255, 255, 215),
+            rim_side: Color::rgba(255, 255, 255, 110),
+            rim_bottom: Color::rgba(255, 255, 255, 150),
             rim_width: 1.5,
-            outer_border: Color::rgba(0, 0, 0, 12),
-            shadow_color: Color::rgba(0, 0, 0, 22),
+            outer_border: Color::rgba(15, 23, 42, 32),
+            shadow_color: Color::rgba(0, 0, 0, 26),
             shadow_blur: 10.0,
             shadow_offset_y: 3.0,
             blur: true,
@@ -65,14 +65,14 @@ impl GlassStyle {
     /// Clean deep-black frosted glass preset (dark mode).
     pub const fn dark() -> Self {
         Self {
-            fill_top: Color::rgba(16, 18, 22, 92),
-            fill_bottom: Color::rgba(10, 11, 14, 72),
-            rim_top: Color::rgba(255, 255, 255, 64),
-            rim_side: Color::rgba(255, 255, 255, 20),
-            rim_bottom: Color::rgba(255, 255, 255, 34),
-            rim_width: 1.25,
-            outer_border: Color::rgba(0, 0, 0, 48),
-            shadow_color: Color::rgba(0, 0, 0, 56),
+            fill_top: Color::rgba(12, 14, 18, 72),
+            fill_bottom: Color::rgba(8, 9, 13, 52),
+            rim_top: Color::rgba(255, 255, 255, 82),
+            rim_side: Color::rgba(255, 255, 255, 34),
+            rim_bottom: Color::rgba(255, 255, 255, 48),
+            rim_width: 1.5,
+            outer_border: Color::rgba(0, 0, 0, 56),
+            shadow_color: Color::rgba(0, 0, 0, 64),
             shadow_blur: 12.0,
             shadow_offset_y: 4.0,
             blur: true,
@@ -146,7 +146,8 @@ pub fn draw_glass(cv: &mut Canvas<'_>, rect: Rect, radius: f32, style: &GlassSty
     let x1 = (rect.x + rect.w).min(cv.w);
     let y1 = (rect.y + rect.h).min(cv.h);
     let (cx, cy, hw, hh) = rect_center_half(rect);
-    let rim_w = (style.rim_width * scale).max(1.0);
+    let rim_w = (style.rim_width * scale).max(1.25);
+    let outer_w = (0.9 * scale).max(0.75);
     let inv_h = 1.0 / (rect.h.max(1) as f32);
 
     for y in y0..y1 {
@@ -166,36 +167,70 @@ pub fn draw_glass(cv: &mut Canvas<'_>, rect: Rect, radius: f32, style: &GlassSty
             let d = if r > 0.5 {
                 rounded_rect_sdf(px, py, cx, cy, hw, hh, r)
             } else {
-                // Distance from edge inside an axis-aligned rectangle.
                 let dx = (px - cx).abs() - hw;
                 let dy = (py - cy).abs() - hh;
                 dx.max(dy)
             };
 
-            let inside_cov = (0.5 - d).clamp(0.0, 1.0);
+            let inside_cov = smoothstep(0.6, -0.6, d);
             if inside_cov <= 0.0 {
                 continue;
             }
 
-            if style.outer_border.a() > 0 && d > -0.6 && d < 0.5 {
-                let edge_cov = (1.0 - (d + 0.05).abs() * 1.6).clamp(0.0, 1.0);
-                if edge_cov > 0.0 {
-                    cv.blend_cov_f(x, y, style.outer_border, edge_cov * 0.5);
+            // Compose fill + smooth inner rim + subtle outer hairline into a single premultiplied
+            // pixel before applying outer-edge anti-aliasing once, preventing double-alpha artifacts.
+            let mut src_a = fill.a() as f32 / 255.0;
+            let mut src_r = (fill.r() as f32 / 255.0) * src_a;
+            let mut src_g = (fill.g() as f32 / 255.0) * src_a;
+            let mut src_b = (fill.b() as f32 / 255.0) * src_a;
+
+            if rim_color.a() > 0 && d > -(rim_w + 0.75) {
+                let rim_t = smoothstep(-rim_w - 0.5, -0.35 * scale, d);
+                if rim_t > 0.0 {
+                    let ra = (rim_color.a() as f32 / 255.0) * rim_t;
+                    let rr = (rim_color.r() as f32 / 255.0) * ra;
+                    let rg = (rim_color.g() as f32 / 255.0) * ra;
+                    let rb = (rim_color.b() as f32 / 255.0) * ra;
+                    let inv = 1.0 - ra;
+                    src_a = ra + src_a * inv;
+                    src_r = rr + src_r * inv;
+                    src_g = rg + src_g * inv;
+                    src_b = rb + src_b * inv;
                 }
             }
 
-            cv.blend_cov_f(x, y, fill, inside_cov);
-
-            if d > -rim_w {
-                let rim_t = (1.0 - (-d).max(0.0) / rim_w).clamp(0.0, 1.0);
-                // Smooth inner highlight taper that peaks near the outer contour.
-                let rim_cov = rim_t * rim_t * inside_cov;
-                if rim_cov > 0.0 {
-                    cv.blend_cov_f(x, y, rim_color, rim_cov);
+            if style.outer_border.a() > 0 && d > -(outer_w + 0.75) {
+                let edge_in = smoothstep(-outer_w - 0.5, -0.25, d);
+                let edge_out = smoothstep(0.55, -0.35, d);
+                let bt = edge_in * edge_out;
+                if bt > 0.0 {
+                    let ba = (style.outer_border.a() as f32 / 255.0) * bt;
+                    let br = (style.outer_border.r() as f32 / 255.0) * ba;
+                    let bg = (style.outer_border.g() as f32 / 255.0) * ba;
+                    let bb = (style.outer_border.b() as f32 / 255.0) * ba;
+                    let inv = 1.0 - ba;
+                    src_a = ba + src_a * inv;
+                    src_r = br + src_r * inv;
+                    src_g = bg + src_g * inv;
+                    src_b = bb + src_b * inv;
                 }
+            }
+
+            let a = (src_a * inside_cov * 255.0).round().clamp(0.0, 255.0) as u32;
+            if a > 0 {
+                let pr = (src_r * inside_cov * 255.0).round().clamp(0.0, a as f32) as u32;
+                let pg = (src_g * inside_cov * 255.0).round().clamp(0.0, a as f32) as u32;
+                let pb = (src_b * inside_cov * 255.0).round().clamp(0.0, a as f32) as u32;
+                cv.blend_premul(x, y, (a << 24) | (pr << 16) | (pg << 8) | pb);
             }
         }
     }
+}
+
+#[inline]
+fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
+    let t = ((x - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
 }
 
 fn draw_rounded_shadow(
@@ -281,7 +316,7 @@ mod tests {
         assert!(r > 40, "expected white-tinted premul pixel, got r={r}");
         // Rounded corner pixel outside the radius should not be opaque card fill.
         let corner = light_buf[(16 * w + 20) as usize];
-        assert!(((corner >> 24) & 0xFF) < 80);
+        assert!(((corner >> 24) & 0xFF) < 60);
 
         let mut dark_buf = vec![0u32; (w * h) as usize];
         let mut dark_cv = Canvas::with_scale(&mut dark_buf, w, h, 2.0);
@@ -291,7 +326,7 @@ mod tests {
         let dark_center = dark_buf[(50 * w + 80) as usize];
         let da = (dark_center >> 24) & 0xFF;
         let dr = (dark_center >> 16) & 0xFF;
-        assert!(da > 40 && da < 130, "expected translucent dark fill, got alpha {da}");
+        assert!(da > 40 && da < 120, "expected translucent dark fill, got alpha {da}");
         assert!(dr < 30, "expected dark-tinted premul pixel, got r={dr}");
     }
 

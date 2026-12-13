@@ -36,6 +36,7 @@ use crate::handlers::image_copy_capture::{source_mapped_id, source_output};
 use crate::input::pick_window_grab::PickWindowGrab;
 use crate::layout::workspace::WorkspaceId;
 use crate::aether::State;
+use crate::protocols::appmenu::app_menu_for_surface;
 use crate::utils::{version, with_toplevel_role};
 use crate::window::Mapped;
 
@@ -521,6 +522,8 @@ fn make_ipc_window(
     workspace_id: Option<WorkspaceId>,
     layout: WindowLayout,
 ) -> niri_ipc::Window {
+    // Query surface state before `with_toplevel_role` because `with_states` locks are non-reentrant.
+    let app_menu = app_menu_for_surface(mapped.toplevel().wl_surface());
     with_toplevel_role(mapped.toplevel(), |role| niri_ipc::Window {
         id: mapped.id().get(),
         title: role.title.clone(),
@@ -532,6 +535,7 @@ fn make_ipc_window(
         is_urgent: mapped.is_urgent(),
         layout,
         focus_timestamp: mapped.get_focus_timestamp().map(Timestamp::from),
+        app_menu,
     })
 }
 
@@ -728,6 +732,7 @@ impl State {
             changed |= with_toplevel_role(mapped.toplevel(), |role| {
                 ipc_win.title != role.title || ipc_win.app_id != role.app_id
             });
+            changed |= ipc_win.app_menu != app_menu_for_surface(mapped.toplevel().wl_surface());
 
             if changed {
                 let window = make_ipc_window(mapped, ws_id, window_layout);

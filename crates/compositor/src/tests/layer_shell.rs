@@ -69,6 +69,40 @@ fn aether_shell_layer_enables_background_blur() {
 }
 
 #[test]
+fn aether_shell_menu_layer_enables_non_xray_blur() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+
+    let layer = f
+        .client(id)
+        .create_layer(None, Layer::Top, "aether-shell-menu");
+    let surface = layer.surface.clone();
+    layer.set_configure_props(LayerConfigureProps {
+        anchor: Some(Anchor::Left | Anchor::Top),
+        size: Some((220, 180)),
+        ..Default::default()
+    });
+    layer.commit();
+    f.roundtrip(id);
+
+    let layer = f.client(id).layer(&surface);
+    layer.attach_new_buffer();
+    layer.set_size(220, 180);
+    layer.ack_last_and_commit();
+    f.double_roundtrip(id);
+
+    let mapped = f
+        .aether()
+        .mapped_layer_surfaces
+        .values()
+        .find(|mapped| mapped.surface().namespace() == "aether-shell-menu")
+        .unwrap();
+    assert_eq!(mapped.rules().background_effect.blur, Some(true));
+    assert_eq!(mapped.rules().background_effect.xray, Some(false));
+}
+
+#[test]
 fn margin_overflow() {
     let mut f = Fixture::new();
     f.add_output(1, (1920, 1080));

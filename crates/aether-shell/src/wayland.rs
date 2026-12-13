@@ -2,18 +2,20 @@ use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 
 use aether_services::services::battery::model::BatteryInfo;
+use aether_themes::ThemeKind;
 use calloop::EventLoop;
 use calloop::channel::{self, Event as ChannelEvent};
 use calloop_wayland_source::WaylandSource;
 use smithay_client_toolkit::{
     compositor::{CompositorHandler, CompositorState, Region},
-    delegate_compositor, delegate_layer, delegate_output, delegate_pointer, delegate_registry,
-    delegate_seat, delegate_shm,
+    delegate_compositor, delegate_keyboard, delegate_layer, delegate_output, delegate_pointer,
+    delegate_registry, delegate_seat, delegate_shm,
     output::{OutputHandler, OutputState},
     registry::{ProvidesRegistryState, RegistryState},
     registry_handlers,
     seat::{
         Capability, SeatHandler, SeatState,
+        keyboard::{KeyEvent, KeyboardHandler, Keysym, Modifiers, RawModifiers},
         pointer::{PointerEvent, PointerEventKind, PointerHandler},
     },
     shell::WaylandSurface,
@@ -26,7 +28,7 @@ use smithay_client_toolkit::{
 use wayland_client::{
     Connection, Dispatch, Proxy, QueueHandle,
     globals::registry_queue_init,
-    protocol::{wl_output, wl_pointer, wl_seat, wl_shm, wl_surface},
+    protocol::{wl_keyboard, wl_output, wl_pointer, wl_seat, wl_shm, wl_surface},
 };
 use wayland_protocols::ext::background_effect::v1::client::{
     ext_background_effect_manager_v1::ExtBackgroundEffectManagerV1,
@@ -40,9 +42,15 @@ use wayland_protocols::wp::viewporter::client::{
     wp_viewport::WpViewport, wp_viewporter::WpViewporter,
 };
 
+use crate::bar::battery;
+use crate::bar::global_menu::{self, GlobalMenuSnapshot, MenuItem};
+use crate::bar::menu_popup::{self, PopupHit};
 use crate::bar::topbar::{self, BAR_HEIGHT, HoverTarget};
 use aether_ui::font::Fonts;
 use aether_ui::gfx::{Canvas, Color, Rect, SvgCache};
+
+const BTN_LEFT: u32 = 0x110;
+const POPUP_SCALE_ID: u32 = u32::MAX;
 
 pub struct BarSurface {
     pub output: wl_output::WlOutput,
@@ -60,6 +68,26 @@ pub struct BarSurface {
     pub blur_set: Vec<Rect>,
 }
 
+pub struct MenuPopupSurface {
+    pub bar_id: u32,
+    pub menu_index: usize,
+    pub battery_status: bool,
+    pub submenu_path: Vec<usize>,
+    pub layer: LayerSurface,
+    pub viewport: Option<WpViewport>,
+    pub frac_scale: Option<WpFractionalScaleV1>,
+    pub fx: Option<ExtBackgroundEffectSurfaceV1>,
+    pub pool: Option<SlotPool>,
+    pub w: i32,
+    pub h: i32,
+    pub scale: f64,
+    pub configured: bool,
+    pub dirty: bool,
+    pub drawn_hash: u64,
+    pub blur_set: Vec<Rect>,
+    pub hovered: Option<PopupHit>,
+}
+
 pub struct ShellApp {
     pub conn: Connection,
     pub qh: QueueHandle<Self>,
@@ -73,12 +101,16 @@ pub struct ShellApp {
     pub frac_mgr: Option<WpFractionalScaleManagerV1>,
     pub fx_mgr: Option<ExtBackgroundEffectManagerV1>,
     pub bars: HashMap<u32, BarSurface>,
+    pub popup: Option<MenuPopupSurface>,
     pub next_id: u32,
     pub fonts: Fonts,
     pub svgs: SvgCache,
     pub battery: Option<BatteryInfo>,
+    pub menu: GlobalMenuSnapshot,
+    pub theme: ThemeKind,
     pub bar_hovered: HoverTarget,
     pub pointer: Option<wl_pointer::WlPointer>,
+    pub keyboard: Option<wl_keyboard::WlKeyboard>,
 }
 
 impl ShellApp {
@@ -93,6 +125,9 @@ impl ShellApp {
             .map(|(id, _)| *id)
             .collect();
         for id in to_remove {
+            if self.popup.as_ref().is_some_and(|p| p.bar_id == id) {
+                self.close_popup();
+            }
             if let Some(b) = self.bars.remove(&id) {
                 if let Some(fx) = b.fx {
                     fx.destroy();
@@ -169,9 +204,14 @@ impl ShellApp {
                 bar.dirty = true;
             }
         }
+        if let Some(popup) = self.popup.as_mut() {
+            if popup.configured {
+                popup.dirty = true;
+            }
+        }
     }
 
-    fn flush_bars(&mut self) {
+    fn flush_all(&mut self) {
         let ids: Vec<u32> = self
             .bars
             .iter()
@@ -182,7 +222,183 @@ impl ShellApp {
         for id in ids {
             self.draw_bar(id);
         }
+        if self
+            .popup
+            .as_ref()
+            .is_some_and(|p| p.dirty && p.configured && p.w > 0 && p.h > 0)
+        {
+            self.draw_popup();
+        }
         let _ = self.conn.flush();
+    }
+
+    fn open_or_switch_popup(&mut self, bar_id: u32, menu_index: usize) {
+        let Some(top_menu) = self.menu.menus.get(menu_index) else {
+            return;
+        };
+        let items = top_menu.items.clone();
+        let (lw, lh) = menu_popup::logical_size(&mut self.fonts, &items, false);
+
+        let Some(bar) = self.bars.get(&bar_id) else {
+            return;
+        };
+        let bar_pw = ((bar.w as f64) * bar.scale).round().max(1.0) as i32;
+        let bar_ph = ((bar.h as f64) * bar.scale).round().max(1.0) as i32;
+        let anchor_x = topbar::menu_anchor_logical_x(
+            bar_pw,
+            bar_ph,
+            &mut self.fonts,
+            self.battery.as_ref(),
+            &self.menu,
+            menu_index,
+            bar.scale as f32,
+        )
+        .unwrap_or(12)
+        .min((bar.w - lw).max(4));
+        self.show_popup(bar_id, menu_index, false, (lw, lh), anchor_x);
+    }
+
+    fn open_battery_popup(&mut self, bar_id: u32) {
+        let (width, height) = battery::status_popup_size();
+        let Some(bar) = self.bars.get(&bar_id) else {
+            return;
+        };
+        let anchor_x = topbar::battery_anchor_logical_x(
+            bar.w,
+            bar.h,
+            &mut self.fonts,
+            self.battery.as_ref(),
+            width,
+            bar.scale as f32,
+        );
+        self.show_popup(bar_id, 0, true, (width, height), anchor_x);
+    }
+
+    fn show_popup(
+        &mut self,
+        bar_id: u32,
+        menu_index: usize,
+        battery_status: bool,
+        size: (i32, i32),
+        anchor_x: i32,
+    ) {
+        let Some(bar) = self.bars.get(&bar_id) else {
+            return;
+        };
+        let top_margin = if battery_status {
+            battery::status_popup_top_margin()
+        } else {
+            menu_popup::top_margin_for_bar()
+        };
+        let bar_output = bar.output.clone();
+        let bar_scale = bar.scale;
+        let (width, height) = size;
+
+        if let Some(popup) = self.popup.as_mut() {
+            if popup.bar_id == bar_id {
+                popup.menu_index = menu_index;
+                popup.battery_status = battery_status;
+                popup.submenu_path.clear();
+                popup.hovered = None;
+                popup.w = width;
+                popup.h = height;
+                popup.dirty = true;
+                popup.drawn_hash = 0;
+                popup.layer.set_size(width as u32, height as u32);
+                popup.layer.set_margin(top_margin, 0, 0, anchor_x);
+                popup.layer.commit();
+                self.mark_all_dirty();
+                return;
+            }
+        }
+
+        self.close_popup();
+
+        let wl_surface = self.compositor.create_surface(&self.qh);
+        let layer = self.layer_shell.create_layer_surface(
+            &self.qh,
+            wl_surface,
+            Layer::Top,
+            Some("aether-shell-menu"),
+            Some(&bar_output),
+        );
+        layer.set_anchor(Anchor::TOP | Anchor::LEFT);
+        layer.set_size(width as u32, height as u32);
+        layer.set_margin(top_margin, 0, 0, anchor_x);
+        layer.set_keyboard_interactivity(KeyboardInteractivity::OnDemand);
+        layer.commit();
+
+        let surf = layer.wl_surface();
+        let viewport = self
+            .viewporter
+            .as_ref()
+            .map(|vp| vp.get_viewport(surf, &self.qh, ()));
+        let frac_scale = self
+            .frac_mgr
+            .as_ref()
+            .map(|fm| fm.get_fractional_scale(surf, &self.qh, POPUP_SCALE_ID));
+        let fx = self
+            .fx_mgr
+            .as_ref()
+            .map(|mgr| mgr.get_background_effect(surf, &self.qh, ()));
+
+        self.popup = Some(MenuPopupSurface {
+            bar_id,
+            menu_index,
+            battery_status,
+            submenu_path: Vec::new(),
+            layer,
+            viewport,
+            frac_scale,
+            fx,
+            pool: None,
+            w: width,
+            h: height,
+            scale: bar_scale,
+            configured: false,
+            dirty: true,
+            drawn_hash: 0,
+            blur_set: Vec::new(),
+            hovered: None,
+        });
+        self.mark_all_dirty();
+    }
+
+    fn resize_popup_for_current_items(&mut self) {
+        let Some(popup) = self.popup.as_ref() else {
+            return;
+        };
+        if popup.battery_status {
+            return;
+        }
+        let has_back = !popup.submenu_path.is_empty();
+        let items = active_popup_items(&self.menu, popup.menu_index, &popup.submenu_path)
+            .to_vec();
+        let (lw, lh) = menu_popup::logical_size(&mut self.fonts, &items, has_back);
+        if let Some(popup) = self.popup.as_mut() {
+            popup.w = lw;
+            popup.h = lh;
+            popup.hovered = None;
+            popup.dirty = true;
+            popup.drawn_hash = 0;
+            popup.layer.set_size(lw as u32, lh as u32);
+            popup.layer.commit();
+        }
+    }
+
+    fn close_popup(&mut self) {
+        if let Some(p) = self.popup.take() {
+            if let Some(fx) = p.fx {
+                fx.destroy();
+            }
+            if let Some(fs) = p.frac_scale {
+                fs.destroy();
+            }
+            if let Some(vp) = p.viewport {
+                vp.destroy();
+            }
+            self.mark_all_dirty();
+        }
     }
 
     fn draw_bar(&mut self, id: u32) {
@@ -214,6 +430,12 @@ impl ShellApp {
             std::slice::from_raw_parts_mut(bytes.as_mut_ptr() as *mut u32, bytes.len() / 4)
         };
 
+        let open_menu = self
+            .popup
+            .as_ref()
+            .filter(|p| p.bar_id == id && !p.battery_status)
+            .map(|p| p.menu_index);
+
         let blur_rects = {
             let mut cv = Canvas::with_scale(buf, pw, ph, scale as f32);
             cv.clear(Color::TRANSPARENT);
@@ -222,6 +444,8 @@ impl ShellApp {
                 &mut self.fonts,
                 &mut self.svgs,
                 self.battery.as_ref(),
+                &self.menu,
+                open_menu,
                 scale as f32,
                 self.bar_hovered,
             );
@@ -256,12 +480,150 @@ impl ShellApp {
 
         surf.damage_buffer(0, 0, pw, ph);
         if let Err(err) = buffer.attach_to(surf) {
-            eprintln!("aether-shell: failed to attach buffer: {err}");
+            eprintln!("aether-shell: failed to attach bar buffer: {err}");
         }
         bar.layer.commit();
 
         self.bars.insert(id, bar);
     }
+
+    fn draw_popup(&mut self) {
+        let Some(mut popup) = self.popup.take() else {
+            return;
+        };
+        popup.dirty = false;
+
+        let scale = popup.scale.max(1.0);
+        let pw = ((popup.w as f64) * scale).round().max(1.0) as i32;
+        let ph = ((popup.h as f64) * scale).round().max(1.0) as i32;
+        let need = (pw * ph * 4) as usize;
+
+        if popup.pool.as_ref().is_none_or(|p| p.len() < need) {
+            popup.pool = SlotPool::new(need * 2, &self.shm).ok();
+        }
+        let Some(pool) = popup.pool.as_mut() else {
+            self.popup = Some(popup);
+            return;
+        };
+
+        let Ok((buffer, bytes)) = pool.create_buffer(pw, ph, pw * 4, wl_shm::Format::Argb8888)
+        else {
+            self.popup = Some(popup);
+            return;
+        };
+
+        let buf = unsafe {
+            std::slice::from_raw_parts_mut(bytes.as_mut_ptr() as *mut u32, bytes.len() / 4)
+        };
+
+        let blur_rects = {
+            let mut cv = Canvas::with_scale(buf, pw, ph, scale as f32);
+            cv.clear(Color::TRANSPARENT);
+            if popup.battery_status {
+                battery::draw_status(
+                    &mut cv,
+                    &mut self.fonts,
+                    self.battery.as_ref(),
+                    scale as f32,
+                    self.theme,
+                );
+            } else {
+                let has_back = !popup.submenu_path.is_empty();
+                let items = active_popup_items(&self.menu, popup.menu_index, &popup.submenu_path);
+                menu_popup::draw(
+                    &mut cv,
+                    &mut self.fonts,
+                    items,
+                    has_back,
+                    popup.hovered,
+                    scale as f32,
+                    self.theme,
+                );
+            }
+            std::mem::take(&mut cv.blur_rects)
+        };
+
+        let hash = frame_hash(buf, [popup.w, popup.h, pw, ph]);
+        if hash != 0 && hash == popup.drawn_hash && blur_rects == popup.blur_set {
+            drop(buffer);
+            self.popup = Some(popup);
+            return;
+        }
+        popup.drawn_hash = hash;
+
+        let surf = popup.layer.wl_surface();
+        if let Some(vp) = &popup.viewport {
+            vp.set_destination(popup.w.max(1), popup.h.max(1));
+        }
+        if blur_rects != popup.blur_set {
+            if let Some(fx) = &popup.fx {
+                if blur_rects.is_empty() {
+                    fx.set_blur_region(None);
+                } else if let Ok(region) = Region::new(&self.compositor) {
+                    for r in &blur_rects {
+                        region.add(r.x, r.y, r.w, r.h);
+                    }
+                    fx.set_blur_region(Some(region.wl_region()));
+                }
+            }
+            popup.blur_set = blur_rects;
+        }
+
+        surf.damage_buffer(0, 0, pw, ph);
+        if let Err(err) = buffer.attach_to(surf) {
+            eprintln!("aether-shell: failed to attach popup buffer: {err}");
+        }
+        popup.layer.commit();
+
+        self.popup = Some(popup);
+    }
+}
+
+fn active_popup_items<'a>(
+    menu: &'a GlobalMenuSnapshot,
+    menu_index: usize,
+    submenu_path: &[usize],
+) -> &'a [MenuItem] {
+    let Some(mut cur) = menu.menus.get(menu_index).map(|m| m.items.as_slice()) else {
+        return &[];
+    };
+    for &idx in submenu_path {
+        let Some(item) = cur.get(idx) else {
+            return &[];
+        };
+        cur = item.children.as_slice();
+    }
+    cur
+}
+
+fn should_preserve_popup_menu(popup_open: bool, focused_window_id: Option<u64>) -> bool {
+    popup_open && focused_window_id.is_none()
+}
+
+pub fn spawn_theme_listener(tx: channel::Sender<ThemeKind>, initial_theme: ThemeKind) {
+    std::thread::Builder::new()
+        .name("aether-shell-theme".into())
+        .spawn(move || {
+            let mut last_theme = initial_theme;
+            loop {
+                std::thread::sleep(std::time::Duration::from_millis(250));
+                let theme = match ThemeKind::load_saved() {
+                    Ok(theme) => theme,
+                    Err(error) => {
+                        eprintln!("aether-shell: failed to reload Aether theme: {error}");
+                        continue;
+                    }
+                };
+                if theme == last_theme {
+                    continue;
+                }
+                if tx.send(theme).is_err() {
+                    return;
+                }
+                last_theme = theme;
+            }
+        })
+        .expect("failed to spawn Aether theme listener");
 }
 
 fn frame_hash(buf: &[u32], dims: [i32; 4]) -> u64 {
@@ -273,7 +635,11 @@ fn frame_hash(buf: &[u32], dims: [i32; 4]) -> u64 {
     h.finish()
 }
 
-pub fn run(battery_rx: channel::Channel<Option<BatteryInfo>>) {
+pub fn run(
+    battery_rx: channel::Channel<Option<BatteryInfo>>,
+    menu_rx: channel::Channel<GlobalMenuSnapshot>,
+    theme_rx: channel::Channel<ThemeKind>,
+) {
     let conn = Connection::connect_to_env().expect("failed to connect to Wayland display");
     let (globals, event_queue) =
         registry_queue_init::<ShellApp>(&conn).expect("failed to initialize Wayland registry");
@@ -307,12 +673,16 @@ pub fn run(battery_rx: channel::Channel<Option<BatteryInfo>>) {
         frac_mgr,
         fx_mgr,
         bars: HashMap::new(),
+        popup: None,
         next_id: 1,
         fonts: Fonts::new(),
         svgs: SvgCache::default(),
         battery: None,
+        menu: GlobalMenuSnapshot::default(),
+        theme: ThemeKind::load_saved().expect("failed to load saved Aether theme"),
         bar_hovered: HoverTarget::None,
         pointer: None,
+        keyboard: None,
     };
 
     app.sync_outputs();
@@ -334,8 +704,35 @@ pub fn run(battery_rx: channel::Channel<Option<BatteryInfo>>) {
         })
         .expect("failed to insert battery channel into calloop");
 
+    loop_handle
+        .insert_source(menu_rx, |event, _, app| {
+            if let ChannelEvent::Msg(snapshot) = event {
+                if should_preserve_popup_menu(app.popup.is_some(), snapshot.focused_window_id) {
+                    return;
+                }
+                let focus_changed = app.menu.focused_window_id != snapshot.focused_window_id;
+                app.menu = snapshot;
+                if focus_changed {
+                    app.close_popup();
+                }
+                app.mark_all_dirty();
+            }
+        })
+        .expect("failed to insert global menu channel into calloop");
+
+    loop_handle
+        .insert_source(theme_rx, |event, _, app| {
+            if let ChannelEvent::Msg(theme) = event {
+                if app.theme != theme {
+                    app.theme = theme;
+                    app.mark_all_dirty();
+                }
+            }
+        })
+        .expect("failed to insert theme channel into calloop");
+
     loop {
-        app.flush_bars();
+        app.flush_all();
         event_loop
             .dispatch(None, &mut app)
             .expect("calloop dispatch failed");
@@ -395,6 +792,10 @@ impl OutputHandler for ShellApp {
 
 impl LayerShellHandler for ShellApp {
     fn closed(&mut self, _: &Connection, _: &QueueHandle<Self>, layer: &LayerSurface) {
+        if self.popup.as_ref().is_some_and(|p| &p.layer == layer) {
+            self.close_popup();
+            return;
+        }
         let id = self
             .bars
             .iter()
@@ -413,6 +814,22 @@ impl LayerShellHandler for ShellApp {
         configure: LayerSurfaceConfigure,
         _: u32,
     ) {
+        if let Some(popup) = self.popup.as_mut() {
+            if &popup.layer == layer {
+                let (w, h) = configure.new_size;
+                if w > 0 {
+                    popup.w = w as i32;
+                }
+                if h > 0 {
+                    popup.h = h as i32;
+                }
+                popup.configured = true;
+                popup.dirty = true;
+                popup.drawn_hash = 0;
+                popup.blur_set.clear();
+                return;
+            }
+        }
         if let Some(bar) = self.bars.values_mut().find(|b| &b.layer == layer) {
             let (w, h) = configure.new_size;
             if w > 0 {
@@ -439,7 +856,7 @@ impl ProvidesRegistryState for ShellApp {
     fn registry(&mut self) -> &mut RegistryState {
         &mut self.registry
     }
-    registry_handlers![OutputState];
+    registry_handlers![OutputState, SeatState];
 }
 
 impl SeatHandler for ShellApp {
@@ -457,10 +874,10 @@ impl SeatHandler for ShellApp {
         capability: Capability,
     ) {
         if capability == Capability::Pointer && self.pointer.is_none() {
-            match self.seats.get_pointer(qh, &seat) {
-                Ok(pointer) => self.pointer = Some(pointer),
-                Err(error) => eprintln!("aether-shell: failed to create Wayland pointer: {error}"),
-            }
+            self.pointer = self.seats.get_pointer(qh, &seat).ok();
+        }
+        if capability == Capability::Keyboard && self.keyboard.is_none() {
+            self.keyboard = self.seats.get_keyboard(qh, &seat, None).ok();
         }
     }
 
@@ -475,14 +892,91 @@ impl SeatHandler for ShellApp {
             if let Some(pointer) = self.pointer.take() {
                 pointer.release();
             }
-            if self.bar_hovered != HoverTarget::None {
-                self.bar_hovered = HoverTarget::None;
-                self.mark_all_dirty();
+        }
+        if capability == Capability::Keyboard {
+            if let Some(keyboard) = self.keyboard.take() {
+                keyboard.release();
             }
         }
     }
 
     fn remove_seat(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_seat::WlSeat) {}
+}
+
+impl KeyboardHandler for ShellApp {
+    fn enter(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_keyboard::WlKeyboard,
+        _: &wl_surface::WlSurface,
+        _: u32,
+        _: &[u32],
+        _: &[Keysym],
+    ) {
+    }
+
+    fn leave(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_keyboard::WlKeyboard,
+        surface: &wl_surface::WlSurface,
+        _: u32,
+    ) {
+        if self
+            .popup
+            .as_ref()
+            .is_some_and(|p| p.layer.wl_surface() == surface)
+        {
+            self.close_popup();
+        }
+    }
+
+    fn press_key(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_keyboard::WlKeyboard,
+        _: u32,
+        event: KeyEvent,
+    ) {
+        if event.keysym == Keysym::Escape {
+            self.close_popup();
+        }
+    }
+
+    fn release_key(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_keyboard::WlKeyboard,
+        _: u32,
+        _: KeyEvent,
+    ) {
+    }
+
+    fn repeat_key(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_keyboard::WlKeyboard,
+        _: u32,
+        _: KeyEvent,
+    ) {
+    }
+
+    fn update_modifiers(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_keyboard::WlKeyboard,
+        _: u32,
+        _: Modifiers,
+        _: RawModifiers,
+        _: u32,
+    ) {
+    }
 }
 
 impl PointerHandler for ShellApp {
@@ -493,36 +987,180 @@ impl PointerHandler for ShellApp {
         _: &wl_pointer::WlPointer,
         events: &[PointerEvent],
     ) {
-        let mut hovered = self.bar_hovered;
         for event in events {
-            let Some(bar) = self
+            let bar_id = self
                 .bars
-                .values()
-                .find(|bar| bar.layer.wl_surface() == &event.surface)
-            else {
+                .iter()
+                .find(|(_, bar)| bar.layer.wl_surface() == &event.surface)
+                .map(|(id, _)| *id);
+
+            if let Some(bar_id) = bar_id {
+                let (bar_w, bar_h, bar_scale) = {
+                    let bar = &self.bars[&bar_id];
+                    (bar.w, bar.h, bar.scale)
+                };
+                match &event.kind {
+                    PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } => {
+                        let next_hovered = topbar::hover_target(
+                            event.position.0 * bar_scale,
+                            event.position.1 * bar_scale,
+                            (bar_w as f64 * bar_scale).round() as i32,
+                            (bar_h as f64 * bar_scale).round() as i32,
+                            &mut self.fonts,
+                            self.battery.as_ref(),
+                            &self.menu,
+                            bar_scale as f32,
+                        );
+                        if self.bar_hovered != next_hovered {
+                            self.bar_hovered = next_hovered;
+                            self.mark_all_dirty();
+                        }
+                        if let HoverTarget::Menu(idx) = next_hovered {
+                            if self.popup.as_ref().is_some_and(|p| {
+                                p.bar_id == bar_id && (p.battery_status || p.menu_index != idx)
+                            }) {
+                                self.open_or_switch_popup(bar_id, idx);
+                            }
+                        }
+                    }
+                    PointerEventKind::Leave { .. } => {
+                        if self.bar_hovered != HoverTarget::None {
+                            self.bar_hovered = HoverTarget::None;
+                            self.mark_all_dirty();
+                        }
+                    }
+                    PointerEventKind::Press {
+                        button: BTN_LEFT, ..
+                    } => {
+                        let target = topbar::hover_target(
+                            event.position.0 * bar_scale,
+                            event.position.1 * bar_scale,
+                            (bar_w as f64 * bar_scale).round() as i32,
+                            (bar_h as f64 * bar_scale).round() as i32,
+                            &mut self.fonts,
+                            self.battery.as_ref(),
+                            &self.menu,
+                            bar_scale as f32,
+                        );
+                        match target {
+                            HoverTarget::Menu(idx) => {
+                                if self
+                                    .popup
+                                    .as_ref()
+                                    .is_some_and(|p| p.bar_id == bar_id && p.menu_index == idx)
+                                {
+                                    self.close_popup();
+                                } else {
+                                    self.open_or_switch_popup(bar_id, idx);
+                                }
+                            }
+                            HoverTarget::Battery => {
+                                if self
+                                    .popup
+                                    .as_ref()
+                                    .is_some_and(|p| p.bar_id == bar_id && p.battery_status)
+                                {
+                                    self.close_popup();
+                                } else {
+                                    self.open_battery_popup(bar_id);
+                                }
+                            }
+                            _ => self.close_popup(),
+                        }
+                    }
+                    _ => {}
+                }
                 continue;
-            };
+            }
+
+            let on_popup = self
+                .popup
+                .as_ref()
+                .is_some_and(|p| p.layer.wl_surface() == &event.surface);
+            if !on_popup {
+                continue;
+            }
+            if self
+                .popup
+                .as_ref()
+                .is_some_and(|popup| popup.battery_status)
+            {
+                continue;
+            }
 
             match &event.kind {
                 PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } => {
-                    hovered = topbar::hover_target(
-                        event.position.0 * bar.scale,
-                        event.position.1 * bar.scale,
-                        (bar.w as f64 * bar.scale).round() as i32,
-                        (bar.h as f64 * bar.scale).round() as i32,
-                        &mut self.fonts,
-                        self.battery.as_ref(),
-                        bar.scale as f32,
+                    let (pw, ph, menu_index, submenu_path) = {
+                        let p = self.popup.as_ref().unwrap();
+                        (p.w, p.h, p.menu_index, p.submenu_path.clone())
+                    };
+                    let has_back = !submenu_path.is_empty();
+                    let items = active_popup_items(&self.menu, menu_index, &submenu_path);
+                    let hit = menu_popup::hit_test(
+                        event.position.0,
+                        event.position.1,
+                        pw,
+                        ph,
+                        items,
+                        has_back,
                     );
+                    if let Some(p) = self.popup.as_mut() {
+                        if p.hovered != hit {
+                            p.hovered = hit;
+                            p.dirty = true;
+                        }
+                    }
                 }
-                PointerEventKind::Leave { .. } => hovered = HoverTarget::None,
+                PointerEventKind::Leave { .. } => {
+                    if let Some(p) = self.popup.as_mut() {
+                        if p.hovered.is_some() {
+                            p.hovered = None;
+                            p.dirty = true;
+                        }
+                    }
+                }
+                PointerEventKind::Press {
+                    button: BTN_LEFT, ..
+                } => {
+                    let (pw, ph, menu_index, submenu_path) = {
+                        let p = self.popup.as_ref().unwrap();
+                        (p.w, p.h, p.menu_index, p.submenu_path.clone())
+                    };
+                    let has_back = !submenu_path.is_empty();
+                    let items = active_popup_items(&self.menu, menu_index, &submenu_path);
+                    let hit = menu_popup::hit_test(
+                        event.position.0,
+                        event.position.1,
+                        pw,
+                        ph,
+                        items,
+                        has_back,
+                    );
+                    match hit {
+                        Some(PopupHit::Back) => {
+                            if let Some(p) = self.popup.as_mut() {
+                                p.submenu_path.pop();
+                            }
+                            self.resize_popup_for_current_items();
+                        }
+                        Some(PopupHit::Item(idx)) => {
+                            if let Some(item) = items.get(idx).cloned() {
+                                if !item.children.is_empty() {
+                                    if let Some(p) = self.popup.as_mut() {
+                                        p.submenu_path.push(idx);
+                                    }
+                                    self.resize_popup_for_current_items();
+                                } else if let Some(action) = item.action {
+                                    self.close_popup();
+                                    global_menu::trigger_action(action);
+                                }
+                            }
+                        }
+                        None => {}
+                    }
+                }
                 _ => {}
             }
-        }
-
-        if self.bar_hovered != hovered {
-            self.bar_hovered = hovered;
-            self.mark_all_dirty();
         }
     }
 }
@@ -573,8 +1211,15 @@ impl Dispatch<WpFractionalScaleV1, u32> for ShellApp {
         _: &QueueHandle<Self>,
     ) {
         if let wp_fractional_scale_v1::Event::PreferredScale { scale } = event {
-            if let Some(bar) = app.bars.get_mut(id) {
-                let s = (scale as f64) / 120.0;
+            let s = (scale as f64) / 120.0;
+            if *id == POPUP_SCALE_ID {
+                if let Some(popup) = app.popup.as_mut() {
+                    if (popup.scale - s).abs() > 1e-4 {
+                        popup.scale = s;
+                        popup.dirty = true;
+                    }
+                }
+            } else if let Some(bar) = app.bars.get_mut(id) {
                 if (bar.scale - s).abs() > 1e-4 {
                     bar.scale = s;
                     bar.dirty = true;
@@ -612,6 +1257,19 @@ delegate_compositor!(ShellApp);
 delegate_output!(ShellApp);
 delegate_layer!(ShellApp);
 delegate_seat!(ShellApp);
+delegate_keyboard!(ShellApp);
 delegate_pointer!(ShellApp);
 delegate_shm!(ShellApp);
 delegate_registry!(ShellApp);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn popup_survives_transient_unfocused_menu_snapshot() {
+        assert!(should_preserve_popup_menu(true, None));
+        assert!(!should_preserve_popup_menu(false, None));
+        assert!(!should_preserve_popup_menu(true, Some(42)));
+    }
+}

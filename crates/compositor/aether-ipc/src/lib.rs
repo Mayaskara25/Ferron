@@ -1460,6 +1460,9 @@ pub struct Window {
     ///
     /// The timestamp comes from the monotonic clock.
     pub focus_timestamp: Option<Timestamp>,
+    /// D-Bus global menu address `(service_name, object_path)` exported via `org_kde_kwin_appmenu`.
+    #[serde(default)]
+    pub app_menu: Option<(String, String)>,
 }
 
 /// A moment in time.

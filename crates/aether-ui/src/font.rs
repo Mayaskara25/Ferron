@@ -1,9 +1,9 @@
 use std::collections::HashMap;
 use std::process::Command;
 
-use swash::FontRef;
 use swash::scale::{Render, ScaleContext, Source};
 use swash::zeno::Format;
+use swash::FontRef;
 
 use crate::gfx::{Canvas, Color};
 
@@ -17,9 +17,10 @@ pub struct Glyph {
 }
 
 pub struct Fonts {
-    data: Vec<&'static [u8]>,
+    regular_data: Option<&'static [u8]>,
+    bold_data: Option<&'static [u8]>,
     scale_ctx: ScaleContext,
-    cache: HashMap<(u16, char), Option<Glyph>>,
+    cache: HashMap<(bool, u16, char), Option<Glyph>>,
 }
 
 impl Default for Fonts {
@@ -29,57 +30,54 @@ impl Default for Fonts {
 }
 
 impl Fonts {
-    /// Loads the system's Inter font via `fc-match` and leaks its bytes
-    /// once for zero-copy `swash::FontRef` rasterization with TrueType hinting.
+    /// Loads clean regular/medium and bold system sans-serif fonts via `fc-match`
+    /// and leaks their bytes once for zero-copy `swash::FontRef` rasterization.
     pub fn new() -> Self {
-        let mut data = Vec::new();
-
-        for pattern in [
-            "Inter:weight=medium",
-            "Inter",
-            "sans-serif:weight=medium",
-            "sans-serif",
-            "DejaVu Sans",
-        ] {
-            if let Some(bytes) = load_fc_font(pattern) {
-                let leaked: &'static [u8] = Box::leak(bytes.into_boxed_slice());
-                if FontRef::from_index(leaked, 0).is_some() {
-                    data.push(leaked);
-                    break;
-                }
-            }
-        }
+        let regular_data = ["sans-serif:weight=medium", "sans-serif", "DejaVu Sans"]
+            .into_iter()
+            .find_map(load_valid_font);
+        let bold_data = ["sans-serif:weight=bold", "DejaVu Sans:bold"]
+            .into_iter()
+            .find_map(load_valid_font)
+            .or(regular_data);
 
         Self {
-            data,
+            regular_data,
+            bold_data,
             scale_ctx: ScaleContext::new(),
             cache: HashMap::new(),
         }
     }
 
-    fn primary(&self) -> Option<FontRef<'static>> {
-        self.data
-            .first()
-            .and_then(|bytes| FontRef::from_index(bytes, 0))
+    fn face(&self, bold: bool) -> Option<FontRef<'static>> {
+        let bytes = if bold {
+            self.bold_data.or(self.regular_data)
+        } else {
+            self.regular_data
+        }?;
+        FontRef::from_index(bytes, 0)
     }
 
     pub fn has_font(&self) -> bool {
-        self.primary().is_some()
+        self.face(false).is_some()
     }
 
-    fn glyph(&mut self, px: u16, ch: char) -> Option<&Glyph> {
-        let key = (px, ch);
+    fn glyph(&mut self, bold: bool, px: u16, ch: char) -> Option<&Glyph> {
+        let key = (bold, px, ch);
         if !self.cache.contains_key(&key) {
-            let g = self.rasterize(px, ch);
+            let g = self.rasterize(bold, px, ch);
             self.cache.insert(key, g);
         }
         self.cache.get(&key).and_then(|g| g.as_ref())
     }
 
-    fn rasterize(&mut self, px: u16, ch: char) -> Option<Glyph> {
-        let font = self.primary()?;
+    fn rasterize(&mut self, bold: bool, px: u16, ch: char) -> Option<Glyph> {
+        let font = self.face(bold)?;
         let gid = font.charmap().map(ch);
-        let adv = font.glyph_metrics(&[]).scale(px as f32).advance_width(gid);
+        let adv = font
+            .glyph_metrics(&[])
+            .scale(px as f32)
+            .advance_width(gid);
 
         let mut scaler = self
             .scale_ctx
@@ -139,13 +137,17 @@ impl Fonts {
     }
 
     pub fn measure(&mut self, px: u16, text: &str) -> (i32, i32) {
-        let Some(font) = self.primary() else {
+        self.measure_styled(false, px, text)
+    }
+
+    pub fn measure_styled(&mut self, bold: bool, px: u16, text: &str) -> (i32, i32) {
+        let Some(font) = self.face(bold) else {
             return (0, px as i32);
         };
         let metrics = font.metrics(&[]).scale(px as f32);
         let mut width = 0.0f32;
         for ch in text.chars() {
-            if let Some(g) = self.glyph(px, ch) {
+            if let Some(g) = self.glyph(bold, px, ch) {
                 width += g.adv;
             }
         }
@@ -156,7 +158,7 @@ impl Fonts {
     }
 
     pub fn cap_height(&self, px: u16) -> f32 {
-        self.primary()
+        self.face(false)
             .map(|f| {
                 let m = f.metrics(&[]).scale(px as f32);
                 if m.cap_height > 0.0 {
@@ -177,9 +179,23 @@ impl Fonts {
         color: Color,
         text: &str,
     ) {
+        self.draw_styled(cv, x, baseline_y, false, px, color, text);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_styled(
+        &mut self,
+        cv: &mut Canvas<'_>,
+        x: i32,
+        baseline_y: i32,
+        bold: bool,
+        px: u16,
+        color: Color,
+        text: &str,
+    ) {
         let mut pen_x = x as f32;
         for ch in text.chars() {
-            let Some(g) = self.glyph(px, ch) else {
+            let Some(g) = self.glyph(bold, px, ch) else {
                 continue;
             };
             let gx = pen_x.round() as i32 + g.left;
@@ -196,6 +212,16 @@ impl Fonts {
             }
             pen_x += g.adv;
         }
+    }
+}
+
+fn load_valid_font(pattern: &str) -> Option<&'static [u8]> {
+    let bytes = load_fc_font(pattern)?;
+    let leaked: &'static [u8] = Box::leak(bytes.into_boxed_slice());
+    if FontRef::from_index(leaked, 0).is_some() {
+        Some(leaked)
+    } else {
+        None
     }
 }
 

@@ -209,6 +209,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         info!("IPC listening on: {}", socket_path.to_string_lossy());
     }
 
+    configure_global_menu_env();
+
     // Setup xwayland-satellite integration.
     xwayland::satellite::setup(&mut state);
     if let Some(satellite) = &state.aether.satellite {
@@ -282,12 +284,47 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+fn configure_global_menu_env() {
+    let has_unity_gtk_module = [
+        "/usr/lib64/gtk-3.0/modules/libunity-gtk-module.so",
+        "/usr/lib/gtk-3.0/modules/libunity-gtk-module.so",
+        "/usr/lib/x86_64-linux-gnu/gtk-3.0/modules/libunity-gtk-module.so",
+    ]
+    .iter()
+    .any(|p| std::path::Path::new(p).exists());
+
+    if has_unity_gtk_module {
+        let current = env::var("GTK_MODULES").unwrap_or_default();
+        if !current.split(':').any(|m| m == "unity-gtk-module") {
+            let next = if current.is_empty() {
+                "unity-gtk-module".to_owned()
+            } else {
+                format!("{current}:unity-gtk-module")
+            };
+            env::set_var("GTK_MODULES", next);
+        }
+        if env::var_os("UBUNTU_MENUPROXY").is_none() {
+            env::set_var("UBUNTU_MENUPROXY", "1");
+        }
+    }
+
+    if env::var_os("QT_QPA_PLATFORMTHEME").is_none()
+        && std::path::Path::new("/usr/lib64/qt6/plugins/platformthemes/KDEPlasmaPlatformTheme6.so")
+            .exists()
+    {
+        env::set_var("QT_QPA_PLATFORMTHEME", "kde");
+    }
+}
+
 fn import_environment() {
     let variables = [
         "WAYLAND_DISPLAY",
         "DISPLAY",
         "XDG_CURRENT_DESKTOP",
         "XDG_SESSION_TYPE",
+        "GTK_MODULES",
+        "UBUNTU_MENUPROXY",
+        "QT_QPA_PLATFORMTHEME",
         SOCKET_PATH_ENV,
     ]
     .join(" ");

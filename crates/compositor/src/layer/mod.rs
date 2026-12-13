@@ -91,8 +91,8 @@ impl ResolvedLayerRules {
             resolved.popups.merge_with(&rule.popups);
         }
 
-        // Keep the Aether Shell bar blurred in older configs without its layer rule.
-        if surface.namespace() == "aether-shell" {
+        // Keep the Aether Shell bar and menu popup blurred in older configs without their layer rule.
+        if matches!(surface.namespace(), "aether-shell" | "aether-shell-menu") {
             if resolved.background_effect.blur.is_none() {
                 resolved.background_effect.blur = Some(true);
             }
