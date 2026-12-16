@@ -7,50 +7,48 @@ use aether_themes::assets;
 use aether_ui::font::Fonts;
 use aether_ui::gfx::Rect;
 use aether_ui::gfx::{Canvas, Color, SvgCache};
-use aether_ui::glass::{GlassStyle, draw_glass};
+use aether_ui::white_blur;
 use calloop::channel::Sender;
-pub fn spawn_listener(tx: Sender<Option<BatteryInfo>>) {
-    std::thread::Builder::new()
-        .name("aether-battery".into())
-        .spawn(move || {
-            let runtime = tokio::runtime::Builder::new_current_thread()
-                .enable_time()
-                .build()
-                .expect("failed to create battery runtime");
 
-            runtime.block_on(async move {
-                let mut last: Option<BatteryInfo> = None;
-                loop {
-                    let client = match BatteryClient::connect().await {
-                        Ok(client) => client,
-                        Err(error) => {
-                            eprintln!("Aether battery: connection failed: {error}");
-                            tokio::time::sleep(Duration::from_secs(5)).await;
-                            continue;
+use crate::bar::components::utils::black_blur;
+
+const REFRESH_INTERVAL: Duration = Duration::from_secs(5);
+const RECONNECT_INTERVAL: Duration = Duration::from_secs(5);
+
+pub async fn battery_service(tx: Sender<Option<BatteryInfo>>) {
+    let mut last: Option<BatteryInfo> = None;
+
+    loop {
+        let client = match BatteryClient::connect().await {
+            Ok(client) => client,
+            Err(error) => {
+                eprintln!("Aether battery: connection failed: {error}");
+                tokio::time::sleep(RECONNECT_INTERVAL).await;
+                continue;
+            }
+        };
+        loop {
+            match client.get_battery().await {
+                Ok(info) => {
+                    if last.as_ref() != Some(&info) {
+                        last = Some(info.clone());
+
+                        if tx.send(Some(info)).is_err() {
+                            return;
                         }
-                    };
-                    loop {
-                        match client.get_battery().await {
-                            Ok(info) => {
-                                if last.as_ref() != Some(&info) {
-                                    last = Some(info.clone());
-                                    if tx.send(Some(info)).is_err() {
-                                        return;
-                                    }
-                                }
-                            }
-                            Err(error) => {
-                                eprintln!("Aether battery: read failed: {error}");
-                                tokio::time::sleep(Duration::from_secs(5)).await;
-                                break;
-                            }
-                        }
-                        tokio::time::sleep(Duration::from_secs(5)).await;
                     }
                 }
-            });
-        })
-        .expect("failed to spawn battery listener thread");
+
+                Err(error) => {
+                    eprintln!("Aether battery: read failed: {error}");
+                    tokio::time::sleep(RECONNECT_INTERVAL).await;
+                    break;
+                }
+            }
+
+            tokio::time::sleep(REFRESH_INTERVAL).await;
+        }
+    }
 }
 
 fn battery_level_icon(percentage: f64) -> &'static str {
@@ -151,20 +149,6 @@ pub fn status_popup_size() -> (i32, i32) {
 
 pub fn status_popup_top_margin() -> i32 {
     0
-}
-
-fn black_blur(cv: &mut Canvas<'_>, rect: Rect, radius: f32) {
-    let mut style = GlassStyle::dark();
-    style.shadow_blur = 4.0;
-    style.shadow_offset_y = 1.0;
-    draw_glass(cv, rect, radius, &style);
-}
-
-fn white_blur(cv: &mut Canvas<'_>, rect: Rect, radius: f32) {
-    let mut style = GlassStyle::light();
-    style.shadow_blur = 4.0;
-    style.shadow_offset_y = 1.0;
-    draw_glass(cv, rect, radius, &style);
 }
 
 pub fn draw_status(
@@ -435,27 +419,5 @@ mod tests {
             accent_pixels > 0,
             "expected the charging bolt to contrast with the full battery fill"
         );
-    }
-
-    #[test]
-    fn battery_listener_sends_initial_update() {
-        let (tx, rx) = calloop::channel::channel();
-        spawn_listener(tx);
-        let mut el = calloop::EventLoop::try_new().unwrap();
-        let mut got = None;
-        el.handle()
-            .insert_source(rx, |ev, _, state: &mut Option<Option<BatteryInfo>>| {
-                if let calloop::channel::Event::Msg(info) = ev {
-                    *state = Some(info);
-                }
-            })
-            .unwrap();
-        let deadline = std::time::Instant::now() + Duration::from_secs(2);
-        while got.is_none() && std::time::Instant::now() < deadline {
-            el.dispatch(Some(Duration::from_millis(50)), &mut got)
-                .unwrap();
-        }
-        eprintln!("battery_listener received: {got:?}");
-        assert!(got.is_some(), "expected battery update within 2s");
     }
 }

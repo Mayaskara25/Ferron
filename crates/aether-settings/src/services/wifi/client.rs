@@ -8,6 +8,7 @@ const INTERFACE: &str = "org.aether.Wifi";
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
+const STATUS_TIMEOUT: Duration = Duration::from_secs(15);
 const SCAN_TIMEOUT: Duration = Duration::from_secs(30);
 const SCAN_REFRESH_ATTEMPTS: usize = 6;
 const SCAN_REFRESH_INTERVAL: Duration = Duration::from_secs(1);
@@ -73,7 +74,7 @@ impl WifiClient {
     pub async fn is_enabled(&self) -> ServiceResult<bool> {
         let proxy = self.proxy().await?;
 
-        with_timeout(REQUEST_TIMEOUT, async {
+        with_timeout(STATUS_TIMEOUT, async {
             let enabled: bool = proxy.call("IsWifiEnabled", &()).await?;
             Ok(enabled)
         })
@@ -106,12 +107,14 @@ impl WifiClient {
     pub async fn list_networks(&self) -> ServiceResult<Vec<WifiNetwork>> {
         let proxy = self.proxy().await?;
 
-        let networks: Vec<(String,String, u8, bool, bool)> = with_timeout(REQUEST_TIMEOUT, async {
-            let networks: Vec<(String,String, u8, bool, bool)> = proxy.call("ListNetworks", &()).await?;
+        let networks: Vec<(String, String, u8, bool, bool)> =
+            with_timeout(REQUEST_TIMEOUT, async {
+                let networks: Vec<(String, String, u8, bool, bool)> =
+                    proxy.call("ListNetworks", &()).await?;
 
-            Ok(networks)
-        })
-        .await?;
+                Ok(networks)
+            })
+            .await?;
 
         Ok(networks
             .into_iter()
@@ -146,24 +149,55 @@ impl WifiClient {
     pub async fn connected_wifi(&self) -> ServiceResult<Option<ConnectedNetwork>> {
         let proxy = self.proxy().await?;
 
-        let networks: Vec<(String, String, String, u8, String, String, String, String)> =
-            with_timeout(REQUEST_TIMEOUT, async {
+        let networks: Vec<(String, String, String, u8, String, String)> =
+            match with_timeout(STATUS_TIMEOUT, async {
                 let networks: Vec<_> = proxy.call("ConnectedWifi", &()).await?;
 
                 Ok(networks)
             })
-            .await?;
+            .await
+            {
+                Ok(networks) => networks,
+                // Older installed daemons include password and QR fields in this response.
+                Err(error) if error.to_string().contains("Signature mismatch:") => {
+                    let networks: Vec<(
+                        String,
+                        String,
+                        String,
+                        u8,
+                        String,
+                        String,
+                        String,
+                        String,
+                    )> = with_timeout(STATUS_TIMEOUT, async {
+                        let networks = proxy.call("ConnectedWifi", &()).await?;
+                        Ok(networks)
+                    })
+                    .await?;
 
-        let Some((
-            ssid,
-            interface,
-            bssid,
-            strength,
-            ip4_address,
-            ip6_address,
-            password,
-            qr_payload,
-        )) = networks.into_iter().next()
+                    networks
+                        .into_iter()
+                        .map(
+                            |(
+                                ssid,
+                                interface,
+                                bssid,
+                                strength,
+                                ip4_address,
+                                ip6_address,
+                                _password,
+                                _qr_payload,
+                            )| {
+                                (ssid, interface, bssid, strength, ip4_address, ip6_address)
+                            },
+                        )
+                        .collect()
+                }
+                Err(error) => return Err(error),
+            };
+
+        let Some((ssid, interface, bssid, strength, ip4_address, ip6_address)) =
+            networks.into_iter().next()
         else {
             return Ok(None);
         };
@@ -179,9 +213,19 @@ impl WifiClient {
             strength,
             ip4_address,
             ip6_address,
-            password,
-            qr_payload,
+            password: String::new(),
+            qr_payload: String::new(),
         }))
+    }
+
+    pub async fn connected_wifi_qr(&self) -> ServiceResult<(String, String)> {
+        let proxy = self.proxy().await?;
+
+        with_timeout(STATUS_TIMEOUT, async {
+            let info = proxy.call("ConnectedWifiQr", &()).await?;
+            Ok(info)
+        })
+        .await
     }
 
     pub async fn connect_network(

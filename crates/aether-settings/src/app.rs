@@ -710,10 +710,46 @@ impl Render for SettingsApp {
                 // Open connected network settings
                 move |network, window, cx| {
                     network_settings_app.update(cx, |this, cx| {
+                        let ssid = network.ssid.clone();
                         this.wifi.selected_network = Some(network);
                         this.wifi.show_password = false;
                         this.network_dialog.open(window, cx);
                         cx.notify();
+
+                        let Some(client) = this.wifi.wifi_client.clone() else {
+                            return;
+                        };
+
+                        cx.spawn(async move |this, cx| {
+                            let result = client.connected_wifi_qr().await;
+
+                            if let Err(error) = this.update(cx, |this, cx| {
+                                if let Some(network) = this
+                                    .wifi
+                                    .selected_network
+                                    .as_mut()
+                                    .filter(|network| network.ssid == ssid)
+                                {
+                                    match result {
+                                        Ok((password, qr_payload)) => {
+                                            network.password = password;
+                                            network.qr_payload = qr_payload;
+                                        }
+                                        Err(error) => {
+                                            eprintln!(
+                                                "Aether Wi-Fi: failed to load connected network QR details: {error}"
+                                            );
+                                        }
+                                    }
+                                    cx.notify();
+                                }
+                            }) {
+                                eprintln!(
+                                    "Settings window closed before Wi-Fi QR details were updated: {error}"
+                                );
+                            }
+                        })
+                        .detach();
                     });
                 },
                 // Select / expand a network

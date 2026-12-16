@@ -1,6 +1,6 @@
 use std::borrow::Cow;
 
-use gpui_kit::{assets, AssetSource, Result, SharedString};
+use gpui_kit::{AssetSource, Result, SharedString, assets};
 
 assets::icon_assets!(AdditionalIcons, [Wifi, EthernetPort]);
 
@@ -15,6 +15,8 @@ pub const WIFI_FULL: &str = "assets/icons/wifi/wifi-full.svg";
 pub const WIFI_HALF: &str = "assets/icons/wifi/wifi-half.svg";
 pub const WIFI_LOW: &str = "assets/icons/wifi/wifi-low.svg";
 pub const WIFI_QUARTER: &str = "assets/icons/wifi/wifi-quater.svg";
+pub const WIFI_BAR_CONNECTED: &str = "assets/icons/wifi/wifi-bar-connected.svg";
+pub const WIFI_BAR_DISCONNECTED: &str = "assets/icons/wifi/wifi-bar-disconnected.svg";
 pub const BATTERY_EMPTY: &str = "assets/icons/battery/battery-empty.svg";
 pub const BATTERY_LOW: &str = "assets/icons/battery/battery-low.svg";
 pub const BATTERY_HALF: &str = "assets/icons/battery/battery-half.svg";
@@ -23,6 +25,11 @@ pub const BATTERY_FULL: &str = "assets/icons/battery/battery-full.svg";
 pub const BATTERY_CHARGING: &str = "assets/icons/battery/battery-charging.svg";
 pub const SETTINGS: &str = "assets/icons/utils/Settings.svg";
 pub const MENU_LABEL: &str = "assets/icons/utils/Menu Label.svg";
+pub const BRIGHTNESS: &str = "assets/icons/display/brightness.svg";
+pub const VOLUME_FULL: &str = "assets/icons/volume/volume-full.svg";
+pub const MUTE: &str = "assets/icons/volume/mute.svg";
+pub const BLUETOOTH: &str = "assets/icons/bluetooth/bluetooth.svg";
+pub const BLUETOOTH_OFF: &str = "assets/icons/bluetooth/bluetooth-off.svg";
 
 pub fn svg_data(path: &str) -> &'static [u8] {
     match path {
@@ -37,6 +44,8 @@ pub fn svg_data(path: &str) -> &'static [u8] {
         WIFI_HALF => include_bytes!("../assets/icons/wifi/wifi-half.svg"),
         WIFI_LOW => include_bytes!("../assets/icons/wifi/wifi-low.svg"),
         WIFI_QUARTER => include_bytes!("../assets/icons/wifi/wifi-quater.svg"),
+        WIFI_BAR_CONNECTED => include_bytes!("../assets/icons/wifi/wifi-bar-connected.svg"),
+        WIFI_BAR_DISCONNECTED => include_bytes!("../assets/icons/wifi/wifi-bar-disconnected.svg"),
         BATTERY_EMPTY => include_bytes!("../assets/icons/battery/battery-empty.svg"),
         BATTERY_LOW => include_bytes!("../assets/icons/battery/battery-low.svg"),
         BATTERY_HALF => include_bytes!("../assets/icons/battery/battery-half.svg"),
@@ -45,6 +54,11 @@ pub fn svg_data(path: &str) -> &'static [u8] {
         BATTERY_CHARGING => include_bytes!("../assets/icons/battery/battery-charging.svg"),
         SETTINGS => include_bytes!("../assets/icons/utils/settings.svg"),
         MENU_LABEL => include_bytes!("../assets/icons/utils/Menu Label.svg"),
+        BRIGHTNESS => include_bytes!("../assets/icons/display/brightness.svg"),
+        VOLUME_FULL => include_bytes!("../assets/icons/volume/volume-full.svg"),
+        MUTE => include_bytes!("../assets/icons/volume/mute.svg"),
+        BLUETOOTH => include_bytes!("../assets/icons/bluetooth/bluetooth.svg"),
+        BLUETOOTH_OFF => include_bytes!("../assets/icons/bluetooth/bluetooth-off.svg"),
         _ => panic!("unknown bundled SVG asset: {path}"),
     }
 }
@@ -65,6 +79,8 @@ impl AssetSource for AetherAssets {
             | WIFI_HALF
             | WIFI_LOW
             | WIFI_QUARTER
+            | WIFI_BAR_CONNECTED
+            | WIFI_BAR_DISCONNECTED
             | BATTERY_EMPTY
             | BATTERY_LOW
             | BATTERY_HALF
@@ -72,7 +88,11 @@ impl AssetSource for AetherAssets {
             | BATTERY_FULL
             | BATTERY_CHARGING
             | SETTINGS
-            | MENU_LABEL => Some(svg_data(path)),
+            | MENU_LABEL
+            | BRIGHTNESS
+            | VOLUME_FULL
+            | MUTE
+             => Some(svg_data(path)),
             _ => None,
         };
         if let Some(icon) = local_icon {
@@ -114,6 +134,8 @@ mod tests {
             WIFI_HALF,
             WIFI_LOW,
             WIFI_QUARTER,
+            WIFI_BAR_CONNECTED,
+            WIFI_BAR_DISCONNECTED,
             BATTERY_EMPTY,
             BATTERY_LOW,
             BATTERY_HALF,

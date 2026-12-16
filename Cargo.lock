@@ -181,6 +181,7 @@ dependencies = [
 name = "aether-ui"
 version = "0.1.0"
 dependencies = [
+ "aether-themes",
  "resvg 0.45.1",
  "swash",
 ]

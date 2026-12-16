@@ -179,80 +179,106 @@ async fn query_sender_pid(conn: &Connection, sender: &str) -> Option<u32> {
         .ok()
 }
 
-pub fn spawn_listener(tx: Sender<GlobalMenuSnapshot>) {
+pub async fn global_menu_service(tx: Sender<Option<GlobalMenuSnapshot>>) {
     let (ipc_tx, mut ipc_rx) = tokio::sync::mpsc::unbounded_channel::<()>();
-    let windows: Arc<Mutex<HashMap<u64, IpcWindow>>> = Arc::new(Mutex::new(HashMap::new()));
-    let focused_id: Arc<Mutex<Option<u64>>> = Arc::new(Mutex::new(None));
 
-    // Thread 1: subscribe to compositor IPC EventStream for focused window + app_menu changes.
+    let windows: Arc<Mutex<HashMap<u64, IpcWindow>>> =
+        Arc::new(Mutex::new(HashMap::new()));
+
+    let focused_id: Arc<Mutex<Option<u64>>> =
+        Arc::new(Mutex::new(None));
+
+    // Task 1: Compositor IPC event stream.
     let windows_ipc = Arc::clone(&windows);
     let focused_ipc = Arc::clone(&focused_id);
     let ipc_notify = ipc_tx.clone();
-    std::thread::Builder::new()
-        .name("aether-menu-ipc".into())
-        .spawn(move || run_ipc_stream(windows_ipc, focused_ipc, ipc_notify))
-        .expect("failed to spawn global menu IPC thread");
 
-    // Thread 2: D-Bus AppMenu.Registrar + dbusmenu fetcher.
-    std::thread::Builder::new()
-        .name("aether-menu-dbus".into())
-        .spawn(move || {
-            let runtime = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-                .expect("failed to build global menu tokio runtime");
-
-            runtime.block_on(async move {
-                let registrar_map = Arc::new(Mutex::new(RegistrarMap::default()));
-                let conn = match Connection::session().await {
-                    Ok(c) => c,
-                    Err(err) => {
-                        eprintln!("aether-shell: session D-Bus unavailable for global menu: {err}");
-                        // Still forward compositor-only app name & window fallback menus.
-                        while ipc_rx.recv().await.is_some() {
-                            let snap = build_snapshot_without_dbus(&windows, &focused_id);
-                            let _ = tx.send(snap);
-                        }
-                        return;
-                    }
-                };
-
-                let registrar = AppMenuRegistrar {
-                    conn: conn.clone(),
-                    map: Arc::clone(&registrar_map),
-                    notify: ipc_tx.clone(),
-                };
-                if let Err(err) = conn
-                    .object_server()
-                    .at("/com/canonical/AppMenu/Registrar", registrar)
-                    .await
-                {
-                    eprintln!("aether-shell: failed to mount AppMenu.Registrar: {err}");
-                }
-                if let Err(err) = conn.request_name("com.canonical.AppMenu.Registrar").await {
-                    eprintln!("aether-shell: failed to claim AppMenu.Registrar name: {err}");
-                }
-
-                // Send initial snapshot immediately.
-                let mut last: Option<GlobalMenuSnapshot> = None;
-                loop {
-                    let snap = build_snapshot(&conn, &windows, &focused_id, &registrar_map).await;
-                    if last.as_ref() != Some(&snap) {
-                        last = Some(snap.clone());
-                        if tx.send(snap).is_err() {
-                            return;
-                        }
-                    }
-
-                    // Coalesce bursts of events.
-                    if ipc_rx.recv().await.is_none() {
-                        return;
-                    }
-                    while ipc_rx.try_recv().is_ok() {}
-                }
-            });
+    tokio::spawn(async move {
+        let result = tokio::task::spawn_blocking(move || {
+            run_ipc_stream(windows_ipc, focused_ipc, ipc_notify);
         })
-        .expect("failed to spawn global menu D-Bus thread");
+        .await;
+        if let Err(err) = result {
+            eprintln!("aether-shell: global menu IPC stream failed: {err}");
+        }
+    });
+
+    // Task 2: D-Bus AppMenu.Registrar + dbusmenu fetcher.
+    let registrar_map = Arc::new(Mutex::new(RegistrarMap::default()));
+
+    let conn = match Connection::session().await {
+        Ok(conn) => conn,
+        Err(err) => {
+            eprintln!(
+                "aether-shell: session D-Bus unavailable for global menu: {err}"
+            );
+
+            // Continue forwarding compositor-only snapshots.
+            while ipc_rx.recv().await.is_some() {
+                let snap =
+                    build_snapshot_without_dbus(&windows, &focused_id);
+
+                if tx.send(Some(snap)).is_err() {
+                    return;
+                }
+            }
+
+            return;
+        }
+    };
+
+    let registrar = AppMenuRegistrar {
+        conn: conn.clone(),
+        map: Arc::clone(&registrar_map),
+        notify: ipc_tx.clone(),
+    };
+
+    if let Err(err) = conn
+        .object_server()
+        .at("/com/canonical/AppMenu/Registrar", registrar)
+        .await
+    {
+        eprintln!(
+            "aether-shell: failed to mount AppMenu.Registrar: {err}"
+        );
+    }
+
+    if let Err(err) = conn
+        .request_name("com.canonical.AppMenu.Registrar")
+        .await
+    {
+        eprintln!(
+            "aether-shell: failed to claim AppMenu.Registrar name: {err}"
+        );
+    }
+
+    // Send initial snapshot and update only when it changes.
+    let mut last: Option<GlobalMenuSnapshot> = None;
+
+    loop {
+        let snap = build_snapshot(
+            &conn,
+            &windows,
+            &focused_id,
+            &registrar_map,
+        )
+        .await;
+
+        if last.as_ref() != Some(&snap) {
+            last = Some(snap.clone());
+
+            if tx.send(Some(snap)).is_err() {
+                return;
+            }
+        }
+
+        // Wait for an event and coalesce bursts.
+        if ipc_rx.recv().await.is_none() {
+            return;
+        }
+
+        while ipc_rx.try_recv().is_ok() {}
+    }
 }
 
 fn run_ipc_stream(

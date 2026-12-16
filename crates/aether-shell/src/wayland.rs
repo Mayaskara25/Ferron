@@ -1,10 +1,9 @@
-use std::collections::HashMap;
-use std::hash::{Hash, Hasher};
-
+use aether_services::services::audio::volume::{AudioBackend, AudioState};
 use aether_services::services::battery::model::BatteryInfo;
+use aether_services::services::display::brightness::BrightnessBackend;
 use aether_themes::ThemeKind;
 use calloop::EventLoop;
-use calloop::channel::{self, Event as ChannelEvent};
+use calloop::channel::{self, Event as ChannelEvent, Sender};
 use calloop_wayland_source::WaylandSource;
 use smithay_client_toolkit::{
     compositor::{CompositorHandler, CompositorState, Region},
@@ -25,6 +24,8 @@ use smithay_client_toolkit::{
     },
     shm::{Shm, ShmHandler, slot::SlotPool},
 };
+use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
 use wayland_client::{
     Connection, Dispatch, Proxy, QueueHandle,
     globals::registry_queue_init,
@@ -42,7 +43,12 @@ use wayland_protocols::wp::viewporter::client::{
     wp_viewport::WpViewport, wp_viewporter::WpViewporter,
 };
 
-use crate::bar::battery;
+use crate::bar::components::battery;
+use crate::bar::components::settings;
+use crate::bar::components::settings_control::{
+    ControlChange, ControlRequest, ControlResult, ControlValue,
+};
+use crate::bar::components::wifi::{WifiInfo, WifiToggleRequest, WifiToggleResult};
 use crate::bar::global_menu::{self, GlobalMenuSnapshot, MenuItem};
 use crate::bar::menu_popup::{self, PopupHit};
 use crate::bar::topbar::{self, BAR_HEIGHT, HoverTarget};
@@ -71,7 +77,7 @@ pub struct BarSurface {
 pub struct MenuPopupSurface {
     pub bar_id: u32,
     pub menu_index: usize,
-    pub battery_status: bool,
+    kind: PopupKind,
     pub submenu_path: Vec<usize>,
     pub layer: LayerSurface,
     pub viewport: Option<WpViewport>,
@@ -86,6 +92,19 @@ pub struct MenuPopupSurface {
     pub drawn_hash: u64,
     pub blur_set: Vec<Rect>,
     pub hovered: Option<PopupHit>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PopupKind {
+    GlobalMenu,
+    Battery,
+    Settings,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SliderDrag {
+    Brightness,
+    Volume,
 }
 
 pub struct ShellApp {
@@ -106,11 +125,21 @@ pub struct ShellApp {
     pub fonts: Fonts,
     pub svgs: SvgCache,
     pub battery: Option<BatteryInfo>,
+    pub wifi: Option<WifiInfo>,
+    wifi_toggle_tx: tokio::sync::mpsc::UnboundedSender<WifiToggleRequest>,
+    wifi_toggle_generation: u64,
+    wifi_enabled_override: Option<bool>,
+    do_not_disturb_enabled: bool,
     pub menu: GlobalMenuSnapshot,
     pub theme: ThemeKind,
     pub bar_hovered: HoverTarget,
     pub pointer: Option<wl_pointer::WlPointer>,
     pub keyboard: Option<wl_keyboard::WlKeyboard>,
+    brightness_percent: Option<u8>,
+    audio_state: Option<AudioState>,
+    control_tx: tokio::sync::mpsc::UnboundedSender<ControlRequest>,
+    control_generation: u64,
+    slider_drag: Option<SliderDrag>,
 }
 
 impl ShellApp {
@@ -255,7 +284,13 @@ impl ShellApp {
         )
         .unwrap_or(12)
         .min((bar.w - lw).max(4));
-        self.show_popup(bar_id, menu_index, false, (lw, lh), anchor_x);
+        self.show_popup(
+            bar_id,
+            menu_index,
+            PopupKind::GlobalMenu,
+            (lw, lh),
+            anchor_x,
+        );
     }
 
     fn open_battery_popup(&mut self, bar_id: u32) {
@@ -271,21 +306,37 @@ impl ShellApp {
             width,
             bar.scale as f32,
         );
-        self.show_popup(bar_id, 0, true, (width, height), anchor_x);
+        self.show_popup(bar_id, 0, PopupKind::Battery, (width, height), anchor_x);
+    }
+
+    fn open_settings_popup(&mut self, bar_id: u32) {
+        let (width, height) = settings::popup_size();
+        let Some(bar) = self.bars.get(&bar_id) else {
+            return;
+        };
+        let anchor_x = topbar::settings_anchor_logical_x(
+            bar.w,
+            bar.h,
+            &mut self.fonts,
+            self.battery.as_ref(),
+            width,
+            bar.scale as f32,
+        );
+        self.show_popup(bar_id, 0, PopupKind::Settings, (width, height), anchor_x);
     }
 
     fn show_popup(
         &mut self,
         bar_id: u32,
         menu_index: usize,
-        battery_status: bool,
+        kind: PopupKind,
         size: (i32, i32),
         anchor_x: i32,
     ) {
         let Some(bar) = self.bars.get(&bar_id) else {
             return;
         };
-        let top_margin = if battery_status {
+        let top_margin = if kind == PopupKind::Battery {
             battery::status_popup_top_margin()
         } else {
             menu_popup::top_margin_for_bar()
@@ -297,7 +348,7 @@ impl ShellApp {
         if let Some(popup) = self.popup.as_mut() {
             if popup.bar_id == bar_id {
                 popup.menu_index = menu_index;
-                popup.battery_status = battery_status;
+                popup.kind = kind;
                 popup.submenu_path.clear();
                 popup.hovered = None;
                 popup.w = width;
@@ -345,7 +396,7 @@ impl ShellApp {
         self.popup = Some(MenuPopupSurface {
             bar_id,
             menu_index,
-            battery_status,
+            kind,
             submenu_path: Vec::new(),
             layer,
             viewport,
@@ -368,12 +419,11 @@ impl ShellApp {
         let Some(popup) = self.popup.as_ref() else {
             return;
         };
-        if popup.battery_status {
+        if popup.kind != PopupKind::GlobalMenu {
             return;
         }
         let has_back = !popup.submenu_path.is_empty();
-        let items = active_popup_items(&self.menu, popup.menu_index, &popup.submenu_path)
-            .to_vec();
+        let items = active_popup_items(&self.menu, popup.menu_index, &popup.submenu_path).to_vec();
         let (lw, lh) = menu_popup::logical_size(&mut self.fonts, &items, has_back);
         if let Some(popup) = self.popup.as_mut() {
             popup.w = lw;
@@ -399,6 +449,41 @@ impl ShellApp {
             }
             self.mark_all_dirty();
         }
+    }
+
+    fn set_slider_value(&mut self, drag: SliderDrag, percent: u8) {
+        let change = match drag {
+            SliderDrag::Brightness => {
+                if self.brightness_percent == Some(percent) {
+                    return;
+                }
+                self.brightness_percent = Some(percent);
+                ControlChange::Brightness(percent)
+            }
+            SliderDrag::Volume => {
+                let Some(state) = self.audio_state.as_mut() else {
+                    return;
+                };
+                if state.volume_percent == percent {
+                    return;
+                }
+                state.volume_percent = percent;
+                ControlChange::Volume(percent)
+            }
+        };
+
+        self.control_generation = self.control_generation.wrapping_add(1);
+        if self
+            .control_tx
+            .send(ControlRequest {
+                generation: self.control_generation,
+                change,
+            })
+            .is_err()
+        {
+            eprintln!("Aether Settings: slider control service is unavailable");
+        }
+        self.mark_all_dirty();
     }
 
     fn draw_bar(&mut self, id: u32) {
@@ -433,7 +518,7 @@ impl ShellApp {
         let open_menu = self
             .popup
             .as_ref()
-            .filter(|p| p.bar_id == id && !p.battery_status)
+            .filter(|p| p.bar_id == id && p.kind == PopupKind::GlobalMenu)
             .map(|p| p.menu_index);
 
         let blur_rects = {
@@ -443,6 +528,7 @@ impl ShellApp {
                 &mut cv,
                 &mut self.fonts,
                 &mut self.svgs,
+                self.wifi.as_ref(),
                 self.battery.as_ref(),
                 &self.menu,
                 open_menu,
@@ -519,26 +605,42 @@ impl ShellApp {
         let blur_rects = {
             let mut cv = Canvas::with_scale(buf, pw, ph, scale as f32);
             cv.clear(Color::TRANSPARENT);
-            if popup.battery_status {
-                battery::draw_status(
+            match popup.kind {
+                PopupKind::Battery => battery::draw_status(
                     &mut cv,
                     &mut self.fonts,
                     self.battery.as_ref(),
                     scale as f32,
                     self.theme,
-                );
-            } else {
-                let has_back = !popup.submenu_path.is_empty();
-                let items = active_popup_items(&self.menu, popup.menu_index, &popup.submenu_path);
-                menu_popup::draw(
-                    &mut cv,
-                    &mut self.fonts,
-                    items,
-                    has_back,
-                    popup.hovered,
-                    scale as f32,
-                    self.theme,
-                );
+                ),
+                PopupKind::Settings => {
+                    settings::draw_popup(
+                        &mut cv,
+                        &mut self.fonts,
+                        &mut self.svgs,
+                        self.theme,
+                        self.wifi.as_ref(),
+                        self.wifi_enabled_override,
+                        self.brightness_percent,
+                        self.audio_state.as_ref(),
+                        self.do_not_disturb_enabled,
+                        scale as f32,
+                    );
+                }
+                PopupKind::GlobalMenu => {
+                    let has_back = !popup.submenu_path.is_empty();
+                    let items =
+                        active_popup_items(&self.menu, popup.menu_index, &popup.submenu_path);
+                    menu_popup::draw(
+                        &mut cv,
+                        &mut self.fonts,
+                        items,
+                        has_back,
+                        popup.hovered,
+                        scale as f32,
+                        self.theme,
+                    );
+                }
             }
             std::mem::take(&mut cv.blur_rects)
         };
@@ -600,30 +702,30 @@ fn should_preserve_popup_menu(popup_open: bool, focused_window_id: Option<u64>) 
     popup_open && focused_window_id.is_none()
 }
 
-pub fn spawn_theme_listener(tx: channel::Sender<ThemeKind>, initial_theme: ThemeKind) {
-    std::thread::Builder::new()
-        .name("aether-shell-theme".into())
-        .spawn(move || {
-            let mut last_theme = initial_theme;
-            loop {
-                std::thread::sleep(std::time::Duration::from_millis(250));
-                let theme = match ThemeKind::load_saved() {
-                    Ok(theme) => theme,
-                    Err(error) => {
-                        eprintln!("aether-shell: failed to reload Aether theme: {error}");
-                        continue;
-                    }
-                };
-                if theme == last_theme {
-                    continue;
-                }
-                if tx.send(theme).is_err() {
-                    return;
-                }
-                last_theme = theme;
+pub async fn theme_service(tx: Sender<Option<ThemeKind>>, initial_theme: ThemeKind) {
+    let mut last_theme = Some(initial_theme);
+
+    loop {
+        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+
+        let theme = match ThemeKind::load_saved() {
+            Ok(theme) => theme,
+            Err(error) => {
+                eprintln!("Aether theme: failed to reload saved theme: {error}");
+                continue;
             }
-        })
-        .expect("failed to spawn Aether theme listener");
+        };
+
+        if last_theme.as_ref() == Some(&theme) {
+            continue;
+        }
+
+        if tx.send(Some(theme.clone())).is_err() {
+            return;
+        }
+
+        last_theme = Some(theme);
+    }
 }
 
 fn frame_hash(buf: &[u32], dims: [i32; 4]) -> u64 {
@@ -637,8 +739,13 @@ fn frame_hash(buf: &[u32], dims: [i32; 4]) -> u64 {
 
 pub fn run(
     battery_rx: channel::Channel<Option<BatteryInfo>>,
-    menu_rx: channel::Channel<GlobalMenuSnapshot>,
-    theme_rx: channel::Channel<ThemeKind>,
+    menu_rx: channel::Channel<Option<GlobalMenuSnapshot>>,
+    theme_rx: channel::Channel<Option<ThemeKind>>,
+    wifi_rx: channel::Channel<Option<WifiInfo>>,
+    wifi_toggle_tx: tokio::sync::mpsc::UnboundedSender<WifiToggleRequest>,
+    wifi_toggle_result_rx: channel::Channel<WifiToggleResult>,
+    control_tx: tokio::sync::mpsc::UnboundedSender<ControlRequest>,
+    control_result_rx: channel::Channel<ControlResult>,
 ) {
     let conn = Connection::connect_to_env().expect("failed to connect to Wayland display");
     let (globals, event_queue) =
@@ -659,7 +766,9 @@ pub fn run(
         .bind::<ExtBackgroundEffectManagerV1, _, _>(&qh, 1..=1, ())
         .ok();
     let seats = SeatState::new(&globals, &qh);
-
+    let brightness_percent = BrightnessBackend::get().ok().map(|state| state.percent);
+    let do_not_disturb_enabled = false;
+    let audio_state = AudioBackend::get().ok();
     let mut app = ShellApp {
         conn: conn.clone(),
         qh,
@@ -678,11 +787,21 @@ pub fn run(
         fonts: Fonts::new(),
         svgs: SvgCache::default(),
         battery: None,
+        wifi: None,
+        wifi_toggle_tx,
+        wifi_toggle_generation: 0,
+        wifi_enabled_override: None,
+        do_not_disturb_enabled,
         menu: GlobalMenuSnapshot::default(),
         theme: ThemeKind::load_saved().expect("failed to load saved Aether theme"),
         bar_hovered: HoverTarget::None,
         pointer: None,
         keyboard: None,
+        brightness_percent,
+        audio_state,
+        control_tx,
+        control_generation: 0,
+        slider_drag: None,
     };
 
     app.sync_outputs();
@@ -705,8 +824,73 @@ pub fn run(
         .expect("failed to insert battery channel into calloop");
 
     loop_handle
+        .insert_source(wifi_rx, |event, _, app| {
+            if let ChannelEvent::Msg(info) = event {
+                app.wifi = info;
+                if app
+                    .wifi
+                    .as_ref()
+                    .is_some_and(|info| Some(info.enabled) == app.wifi_enabled_override)
+                {
+                    app.wifi_enabled_override = None;
+                }
+                app.mark_all_dirty();
+            }
+        })
+        .expect("failed to insert wifi channel into calloop");
+    loop_handle
+        .insert_source(wifi_toggle_result_rx, |event, _, app| {
+            if let ChannelEvent::Msg(result) = event {
+                if result.generation != app.wifi_toggle_generation {
+                    return;
+                }
+
+                match result.result {
+                    Ok(()) => {
+                        let info = app.wifi.get_or_insert_with(WifiInfo::default);
+                        info.enabled = result.enabled;
+                        if !result.enabled {
+                            info.connected = None;
+                            info.networks.clear();
+                        }
+                        app.wifi_enabled_override = Some(result.enabled);
+                    }
+                    Err(error) => {
+                        eprintln!("Aether Wi-Fi: failed to change power state: {error}");
+                        app.wifi_enabled_override = None;
+                    }
+                }
+                app.mark_all_dirty();
+            }
+        })
+        .expect("failed to insert Wi-Fi toggle result channel into calloop");
+
+    loop_handle
+        .insert_source(control_result_rx, |event, _, app| {
+            if let ChannelEvent::Msg(result) = event {
+                if result.generation != app.control_generation {
+                    return;
+                }
+
+                match result.result {
+                    Ok(ControlValue::Brightness(percent)) => {
+                        app.brightness_percent = Some(percent);
+                    }
+                    Ok(ControlValue::Volume(state)) => {
+                        app.audio_state = Some(state);
+                    }
+                    Err(error) => {
+                        eprintln!("Aether Settings: failed to update slider value: {error}");
+                    }
+                }
+                app.mark_all_dirty();
+            }
+        })
+        .expect("failed to insert settings control result channel into calloop");
+
+    loop_handle
         .insert_source(menu_rx, |event, _, app| {
-            if let ChannelEvent::Msg(snapshot) = event {
+            if let ChannelEvent::Msg(Some(snapshot)) = event {
                 if should_preserve_popup_menu(app.popup.is_some(), snapshot.focused_window_id) {
                     return;
                 }
@@ -722,7 +906,7 @@ pub fn run(
 
     loop_handle
         .insert_source(theme_rx, |event, _, app| {
-            if let ChannelEvent::Msg(theme) = event {
+            if let ChannelEvent::Msg(Some(theme)) = event {
                 if app.theme != theme {
                     app.theme = theme;
                     app.mark_all_dirty();
@@ -988,6 +1172,16 @@ impl PointerHandler for ShellApp {
         events: &[PointerEvent],
     ) {
         for event in events {
+            if matches!(
+                &event.kind,
+                PointerEventKind::Release {
+                    button: BTN_LEFT,
+                    ..
+                }
+            ) {
+                self.slider_drag = None;
+            }
+
             let bar_id = self
                 .bars
                 .iter()
@@ -1017,7 +1211,8 @@ impl PointerHandler for ShellApp {
                         }
                         if let HoverTarget::Menu(idx) = next_hovered {
                             if self.popup.as_ref().is_some_and(|p| {
-                                p.bar_id == bar_id && (p.battery_status || p.menu_index != idx)
+                                p.bar_id == bar_id
+                                    && (p.kind != PopupKind::GlobalMenu || p.menu_index != idx)
                             }) {
                                 self.open_or_switch_popup(bar_id, idx);
                             }
@@ -1044,25 +1239,32 @@ impl PointerHandler for ShellApp {
                         );
                         match target {
                             HoverTarget::Menu(idx) => {
-                                if self
-                                    .popup
-                                    .as_ref()
-                                    .is_some_and(|p| p.bar_id == bar_id && p.menu_index == idx)
-                                {
+                                if self.popup.as_ref().is_some_and(|p| {
+                                    p.bar_id == bar_id
+                                        && p.kind == PopupKind::GlobalMenu
+                                        && p.menu_index == idx
+                                }) {
                                     self.close_popup();
                                 } else {
                                     self.open_or_switch_popup(bar_id, idx);
                                 }
                             }
                             HoverTarget::Battery => {
-                                if self
-                                    .popup
-                                    .as_ref()
-                                    .is_some_and(|p| p.bar_id == bar_id && p.battery_status)
-                                {
+                                if self.popup.as_ref().is_some_and(|p| {
+                                    p.bar_id == bar_id && p.kind == PopupKind::Battery
+                                }) {
                                     self.close_popup();
                                 } else {
                                     self.open_battery_popup(bar_id);
+                                }
+                            }
+                            HoverTarget::Settings => {
+                                if self.popup.as_ref().is_some_and(|p| {
+                                    p.bar_id == bar_id && p.kind == PopupKind::Settings
+                                }) {
+                                    self.close_popup();
+                                } else {
+                                    self.open_settings_popup(bar_id);
                                 }
                             }
                             _ => self.close_popup(),
@@ -1080,12 +1282,69 @@ impl PointerHandler for ShellApp {
             if !on_popup {
                 continue;
             }
-            if self
-                .popup
-                .as_ref()
-                .is_some_and(|popup| popup.battery_status)
-            {
-                continue;
+            match self.popup.as_ref().map(|popup| popup.kind) {
+                Some(PopupKind::Battery) => continue,
+                Some(PopupKind::Settings) => {
+                    let scale = self.popup.as_ref().map_or(1.0, |popup| popup.scale as f32);
+                    match &event.kind {
+                        PointerEventKind::Press {
+                            button: BTN_LEFT, ..
+                        } => {
+                            if settings::wifi_toggle_at(event.position.0, event.position.1) {
+                                let currently_enabled = self
+                                    .wifi_enabled_override
+                                    .or_else(|| self.wifi.as_ref().map(|info| info.enabled))
+                                    .unwrap_or(false);
+                                let enabled = !currently_enabled;
+                                self.wifi_toggle_generation =
+                                    self.wifi_toggle_generation.wrapping_add(1);
+                                self.wifi_enabled_override = Some(enabled);
+
+                                let request = WifiToggleRequest {
+                                    generation: self.wifi_toggle_generation,
+                                    enabled,
+                                };
+                                if self.wifi_toggle_tx.send(request).is_err() {
+                                    self.wifi_enabled_override = None;
+                                    eprintln!("Aether Wi-Fi: toggle service is unavailable");
+                                }
+                                self.mark_all_dirty();
+                            } else if let Some(percent) =
+                                settings::brightness_at(event.position.0, event.position.1, scale)
+                            {
+                                self.slider_drag = Some(SliderDrag::Brightness);
+                                self.set_slider_value(SliderDrag::Brightness, percent);
+                            } else if let Some(percent) =
+                                settings::volume_at(event.position.0, event.position.1, scale)
+                            {
+                                self.slider_drag = Some(SliderDrag::Volume);
+                                self.set_slider_value(SliderDrag::Volume, percent);
+                            }
+                        }
+                        PointerEventKind::Motion { .. } => {
+                            if let Some(drag) = self.slider_drag {
+                                let percent = match drag {
+                                    SliderDrag::Brightness => {
+                                        settings::brightness_from_x(event.position.0, scale)
+                                    }
+                                    SliderDrag::Volume => {
+                                        settings::volume_from_x(event.position.0, scale)
+                                    }
+                                };
+                                self.set_slider_value(drag, percent);
+                            }
+                        }
+                        PointerEventKind::Release {
+                            button: BTN_LEFT, ..
+                        } => {
+                            self.slider_drag = None;
+                        }
+                        _ => {}
+                    }
+                    continue;
+                }
+                Some(PopupKind::GlobalMenu) => {}
+                None => continue,
             }
 
             match &event.kind {

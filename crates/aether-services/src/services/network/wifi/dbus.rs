@@ -57,7 +57,7 @@ impl WifiService {
             .map_err(|error| zbus::fdo::Error::Failed(error.to_string()))
     }
 
-    async fn list_networks(&self) -> zbus::fdo::Result<Vec<(String, String, u8, bool, bool,)>> {
+    async fn list_networks(&self) -> zbus::fdo::Result<Vec<(String, String, u8, bool, bool)>> {
         let networks = self
             .manager
             .list_access_points()
@@ -82,7 +82,7 @@ impl WifiService {
 
     async fn connected_wifi(
         &self,
-    ) -> zbus::fdo::Result<Vec<(String, String, String, u8, String, String, String, String)>> {
+    ) -> zbus::fdo::Result<Vec<(String, String, String, u8, String, String)>> {
         let devices = self
             .manager
             .connected_wifi()
@@ -92,12 +92,6 @@ impl WifiService {
         if devices.is_empty() {
             return Ok(Vec::new());
         }
-
-        let password_info = self
-            .manager
-            .connected_wifi_qr()
-            .await
-            .map_err(|error| zbus::fdo::Error::Failed(error.to_string()))?;
 
         let mut result = Vec::new();
 
@@ -110,12 +104,20 @@ impl WifiService {
                     wifi.strength.unwrap_or_default(),
                     wifi.ip4_address.unwrap_or_default(),
                     wifi.ip6_address.unwrap_or_default(),
-                    password_info.password.clone().unwrap_or_default(),
-                    password_info.qr_payload.clone(),
                 ));
             }
         }
         Ok(result)
+    }
+
+    async fn connected_wifi_qr(&self) -> zbus::fdo::Result<(String, String)> {
+        let info = self
+            .manager
+            .connected_wifi_qr()
+            .await
+            .map_err(|error| zbus::fdo::Error::Failed(error))?;
+
+        Ok((info.password.unwrap_or_default(), info.qr_payload))
     }
 
     async fn connect_network(
