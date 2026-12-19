@@ -6,6 +6,7 @@ use crate::{
     bar::{
         components::{
             battery::battery_service,
+            media::{MediaRequest, MediaUpdate, media_service},
             settings_control::{ControlRequest, ControlResult, control_service},
             wifi::{
                 WifiInfo, WifiToggleRequest, WifiToggleResult, wifi_service, wifi_toggle_service,
@@ -25,15 +26,19 @@ pub fn spawn_system_services(
     wifi_tx: Sender<Option<WifiInfo>>,
     wifi_toggle_result_tx: Sender<WifiToggleResult>,
     control_result_tx: Sender<ControlResult>,
+    media_tx: Sender<MediaUpdate>,
     theme_tx: Sender<Option<ThemeKind>>,
     menu_tx: Sender<Option<GlobalMenuSnapshot>>,
 ) -> (
     tokio::sync::mpsc::UnboundedSender<WifiToggleRequest>,
     tokio::sync::mpsc::UnboundedSender<ControlRequest>,
+    tokio::sync::mpsc::UnboundedSender<MediaRequest>,
 ) {
     let (wifi_toggle_tx, wifi_toggle_rx) =
         tokio::sync::mpsc::unbounded_channel::<WifiToggleRequest>();
     let (control_tx, control_rx) = tokio::sync::mpsc::unbounded_channel::<ControlRequest>();
+    let (media_control_tx, media_control_rx) =
+        tokio::sync::mpsc::unbounded_channel::<MediaRequest>();
     let initial_theme = ThemeKind::load_saved().unwrap_or_else(|error| {
         eprintln!("Aether: failed to load initial theme: {error}");
         ThemeKind::default()
@@ -53,6 +58,7 @@ pub fn spawn_system_services(
                     wifi_service(wifi_tx),
                     wifi_toggle_service(wifi_toggle_rx, wifi_toggle_result_tx),
                     control_service(control_rx, control_result_tx),
+                    media_service(media_tx, media_control_rx),
                     theme_service(theme_tx, initial_theme),
                     global_menu_service(menu_tx),
                 );
@@ -60,5 +66,5 @@ pub fn spawn_system_services(
         })
         .expect("failed to spawn Aether services thread");
 
-    (wifi_toggle_tx, control_tx)
+    (wifi_toggle_tx, control_tx, media_control_tx)
 }

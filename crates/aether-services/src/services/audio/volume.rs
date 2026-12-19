@@ -1,4 +1,3 @@
-
 use std::process::Command;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -27,10 +26,7 @@ impl AudioBackend {
     }
 
     pub fn get() -> Result<AudioState, String> {
-        let output = Self::run(&[
-            "get-volume",
-            "@DEFAULT_AUDIO_SINK@",
-        ])?;
+        let output = Self::run(&["get-volume", "@DEFAULT_AUDIO_SINK@"])?;
 
         // Example:
         // Volume: 0.50
@@ -45,9 +41,7 @@ impl AudioBackend {
             .parse::<f32>()
             .map_err(|e| format!("Invalid volume: {e}"))?;
 
-        let volume_percent = (value * 100.0)
-            .round()
-            .clamp(0.0, 100.0) as u8;
+        let volume_percent = (value * 100.0).round().clamp(0.0, 100.0) as u8;
 
         Ok(AudioState {
             volume_percent,
@@ -59,11 +53,7 @@ impl AudioBackend {
         let percent = percent.min(100);
         let value = format!("{percent}%");
 
-        Self::run(&[
-            "set-volume",
-            "@DEFAULT_AUDIO_SINK@",
-            &value,
-        ])?;
+        Self::run(&["set-volume", "@DEFAULT_AUDIO_SINK@", &value])?;
 
         Self::get()
     }

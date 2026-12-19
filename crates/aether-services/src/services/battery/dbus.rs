@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use zbus::{interface};
+use zbus::interface;
 
 use super::manager::BatteryManager;
 

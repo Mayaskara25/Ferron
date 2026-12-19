@@ -18,7 +18,7 @@ const components = [
     number: "02",
     title: "Shell",
     description:
-      "The graphical desktop experience built with GPUI, bringing together the panel, workspace interactions, application launcher, and desktop interface.",
+      "A Rust Wayland client that draws the panel and quick-settings surfaces into shared-memory buffers, then asks the compositor to blur selected background regions.",
   },
   {
     number: "03",
@@ -62,7 +62,19 @@ export default function Architecture() {
         <FeatureGrid items={components} />
       </Section>
 
-
+      <Section id="config-and-ipc" index="03" title="Shell rendering and project status">
+        <p>
+          The shell uses a hybrid rendering model: its UI is drawn on the CPU into
+          Wayland shared-memory buffers, while translucent surfaces request blur from
+          the compositor for specific background regions. The shell supplies the
+          interface pixels; the compositor provides the background blur.
+        </p>
+        <p>
+          Aether is still under active development, so behavior and interfaces may
+          change between builds. The current release build is approximately 12 MB,
+          depending on the target and build configuration.
+        </p>
+      </Section>
     </DocPage>
   );
 }

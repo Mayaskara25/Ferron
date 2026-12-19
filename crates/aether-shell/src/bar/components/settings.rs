@@ -7,9 +7,12 @@ use aether_ui::{
     white_blur,
 };
 
-use crate::bar::components::{
-    utils::black_blur,
-    wifi::{self, WifiInfo},
+use crate::{
+    bar::components::{
+        utils::black_blur,
+        wifi::{self, WifiInfo},
+    },
+    clients::media::MediaInfo,
 };
 
 const POPUP_OUTER_PAD: i32 = 4;
@@ -38,6 +41,17 @@ const DND_Y: i32 = 10;
 const DND_WIDTH: i32 = 152;
 const DND_HEIGHT: i32 = 72;
 
+const MEDIA_X: i32 = 12;
+const MEDIA_Y: i32 = 352;
+const MEDIA_WIDTH: i32 = 296;
+const MEDIA_HEIGHT: i32 = 72;
+
+const MEDIA_PREVIOUS_CENTER_X: i32 = 204;
+const MEDIA_PLAY_CENTER_X: i32 = 240;
+const MEDIA_NEXT_CENTER_X: i32 = 276;
+const MEDIA_CONTROL_CENTER_Y: i32 = 36;
+const MEDIA_CONTROL_HIT_WIDTH: i32 = 28;
+
 pub fn draw(cv: &mut Canvas<'_>, svgs: &mut SvgCache, right_x: i32, bar_h: i32, scale: f32) {
     let icon_sz = (18.0 * scale).round().max(1.0) as i32;
 
@@ -54,7 +68,7 @@ pub fn draw(cv: &mut Canvas<'_>, svgs: &mut SvgCache, right_x: i32, bar_h: i32, 
 }
 
 pub fn popup_size() -> (i32, i32) {
-    (320, 360)
+    (320, 436)
 }
 
 pub fn wifi_toggle_at(x: f64, y: f64) -> bool {
@@ -136,6 +150,44 @@ pub fn volume_from_x(x: f64, scale: f32) -> u8 {
     )
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MediaControl {
+    Previous,
+    PlayPause,
+    Next,
+}
+
+pub fn media_control_at(x: f64, y: f64, scale: f32) -> Option<MediaControl> {
+    let scale = scale.max(1.0);
+    let x = x * scale as f64;
+    let y = y * scale as f64;
+
+    let card_x = (MEDIA_X as f32 * scale).round() as f64;
+    let card_y = (MEDIA_Y as f32 * scale).round() as f64;
+
+    let control_y = card_y + (20.0 * scale) as f64;
+    let control_bottom = card_y + (52.0 * scale) as f64;
+
+    if y < control_y || y >= control_bottom {
+        return None;
+    }
+
+    let half_width = (MEDIA_CONTROL_HIT_WIDTH as f32 * scale / 2.0) as f64;
+    let previous_x = card_x + (MEDIA_PREVIOUS_CENTER_X as f32 * scale) as f64;
+    let play_x = card_x + (MEDIA_PLAY_CENTER_X as f32 * scale) as f64;
+    let next_x = card_x + (MEDIA_NEXT_CENTER_X as f32 * scale) as f64;
+
+    if (previous_x - half_width..previous_x + half_width).contains(&x) {
+        Some(MediaControl::Previous)
+    } else if (play_x - half_width..play_x + half_width).contains(&x) {
+        Some(MediaControl::PlayPause)
+    } else if (next_x - half_width..next_x + half_width).contains(&x) {
+        Some(MediaControl::Next)
+    } else {
+        None
+    }
+}
+
 pub fn draw_popup(
     cv: &mut Canvas<'_>,
     fonts: &mut Fonts,
@@ -145,6 +197,8 @@ pub fn draw_popup(
     enabled_override: Option<bool>,
     brightness_percent: Option<u8>,
     audio_state: Option<&AudioState>,
+    media_info: Option<&MediaInfo>,
+    media_artwork: Option<&super::media::MediaArtwork>,
     do_not_disturb_enabled: bool,
     scale: f32,
 ) {
@@ -169,10 +223,6 @@ pub fn draw_popup(
         .then(|| wifi_info.and_then(|info| info.connected.as_ref()))
         .flatten()
         .map(|network| network.ssid.as_str());
-
-    // --------------------------------------------------
-    // WI-FI + BLUETOOTH SHARED CONTAINER
-    // --------------------------------------------------
 
     // --------------------------------------------------
     // WI-FI + BLUETOOTH SHARED CONTAINER
@@ -497,6 +547,22 @@ pub fn draw_popup(
             "Audio unavailable",
         );
     }
+
+    // --------------------------------------------------
+    // NOW PLAYING
+    // --------------------------------------------------
+
+    draw_media_card(
+        cv,
+        fonts,
+        svgs,
+        theme,
+        media_info,
+        media_artwork,
+        text,
+        muted,
+        scale,
+    );
 }
 fn draw_control_card(cv: &mut Canvas<'_>, theme: ThemeKind, bounds: Rect, scale: f32) {
     match theme {
@@ -504,6 +570,207 @@ fn draw_control_card(cv: &mut Canvas<'_>, theme: ThemeKind, bounds: Rect, scale:
         ThemeKind::White => white_blur(cv, bounds, 12.0 * scale),
     }
 }
+
+fn draw_media_card(
+    cv: &mut Canvas<'_>,
+    fonts: &mut Fonts,
+    svgs: &mut SvgCache,
+    theme: ThemeKind,
+    media: Option<&MediaInfo>,
+    artwork: Option<&super::media::MediaArtwork>,
+    text: Color,
+    muted: Color,
+    scale: f32,
+) {
+    let card = Rect::new(
+        (MEDIA_X as f32 * scale).round() as i32,
+        (MEDIA_Y as f32 * scale).round() as i32,
+        (MEDIA_WIDTH as f32 * scale).round() as i32,
+        (MEDIA_HEIGHT as f32 * scale).round() as i32,
+    );
+
+    draw_control_card(cv, theme, card, scale);
+
+    let title_px = (12.0 * scale).round().clamp(8.0, 256.0) as u16;
+    let detail_px = (10.0 * scale).round().clamp(8.0, 256.0) as u16;
+    let art_size = (46.0 * scale).round() as i32;
+    let art_x = card.x + (10.0 * scale).round() as i32;
+    let art_y = card.y + (12.0 * scale).round() as i32;
+
+    if let Some(artwork) = artwork {
+        draw_media_artwork(cv, artwork, art_x, art_y, art_size, 5.0 * scale);
+    } else {
+        cv.fill_rounded_rect(
+            Rect::new(art_x, art_y, art_size, art_size),
+            5.0 * scale,
+            match theme {
+                ThemeKind::Black => Color::rgba(255, 255, 255, 24),
+                ThemeKind::White => Color::rgba(0, 0, 0, 18),
+            },
+        );
+        fonts.draw_styled(
+            cv,
+            art_x + (14.0 * scale).round() as i32,
+            art_y + (30.0 * scale).round() as i32,
+            true,
+            (20.0 * scale).round().clamp(8.0, 256.0) as u16,
+            muted,
+            "♪",
+        );
+    }
+
+    let text_x = card.x + (66.0 * scale).round() as i32;
+    let title_y = card.y + (30.0 * scale).round() as i32;
+    let artist_y = card.y + (47.0 * scale).round() as i32;
+
+    let (title, artist, album, playing) = match media {
+        Some(info) => (
+            if info.title.is_empty() {
+                if info.player.is_empty() {
+                    "Unknown track"
+                } else {
+                    info.player.as_str()
+                }
+            } else {
+                info.title.as_str()
+            },
+            info.artist.as_str(),
+            info.album.as_str(),
+            info.is_playing(),
+        ),
+        _ => ("Not Playing", "No active media player", "", false),
+    };
+
+    let title: String = title.chars().take(18).collect();
+    let subtitle = match (artist.is_empty(), album.is_empty()) {
+        (true, _) => "Unknown artist".to_string(),
+        (false, true) => artist.to_string(),
+        (false, false) => format!("{artist} – {album}"),
+    };
+    let subtitle: String = subtitle.chars().take(22).collect();
+
+    fonts.draw_styled(cv, text_x, title_y, true, title_px, text, &title);
+
+    fonts.draw(cv, text_x, artist_y, detail_px, muted, &subtitle);
+
+    // Playback controls.
+    let icon_size = (18.0 * scale).round().max(1.0) as i32;
+    let icon_y = card.y + (MEDIA_CONTROL_CENTER_Y as f32 * scale).round() as i32 - icon_size / 2;
+
+    let control_color = if media.is_some() { text } else { muted };
+
+    draw_tinted_svg(
+        cv,
+        svgs,
+        assets::MEDIA_FAST_BACKWARD,
+        card.x + (MEDIA_PREVIOUS_CENTER_X as f32 * scale).round() as i32 - icon_size / 2,
+        icon_y,
+        icon_size,
+        control_color,
+    );
+
+    let play_icon = if playing {
+        assets::MEDIA_PAUSE
+    } else {
+        assets::MEDIA_PLAY
+    };
+    draw_tinted_svg(
+        cv,
+        svgs,
+        play_icon,
+        card.x + (MEDIA_PLAY_CENTER_X as f32 * scale).round() as i32 - icon_size / 2,
+        icon_y,
+        icon_size,
+        control_color,
+    );
+
+    draw_tinted_svg(
+        cv,
+        svgs,
+        assets::MEDIA_FAST_FORWARD,
+        card.x + (MEDIA_NEXT_CENTER_X as f32 * scale).round() as i32 - icon_size / 2,
+        icon_y,
+        icon_size,
+        control_color,
+    );
+}
+
+fn draw_tinted_svg(
+    cv: &mut Canvas<'_>,
+    svgs: &mut SvgCache,
+    icon: &'static str,
+    x: i32,
+    y: i32,
+    size: i32,
+    color: Color,
+) {
+    let Some(pixels) = svgs.get_or_render(icon, assets::svg_data(icon), size as u32, size as u32)
+    else {
+        return;
+    };
+
+    for (index, &pixel) in pixels.iter().enumerate() {
+        let alpha = ((pixel >> 24) & 0xFF) as u8;
+        if alpha == 0 {
+            continue;
+        }
+
+        let tinted = Color::rgba(color.r() as u8, color.g() as u8, color.b() as u8, alpha);
+        cv.blend_premul(
+            x + (index % size as usize) as i32,
+            y + (index / size as usize) as i32,
+            tinted.premul(),
+        );
+    }
+}
+
+fn draw_media_artwork(
+    cv: &mut Canvas<'_>,
+    artwork: &super::media::MediaArtwork,
+    x: i32,
+    y: i32,
+    size: i32,
+    radius: f32,
+) {
+    let source_size = artwork.size as usize;
+    if source_size == 0 || artwork.pixels.len() != source_size * source_size || size <= 0 {
+        return;
+    }
+
+    let radius = radius.max(0.0).min(size as f32 * 0.5);
+    let corner_radius_sq = radius * radius;
+    for dy in 0..size {
+        for dx in 0..size {
+            let near_left = dx as f32 + 0.5 < radius;
+            let near_right = size as f32 - dx as f32 - 0.5 < radius;
+            let near_top = dy as f32 + 0.5 < radius;
+            let near_bottom = size as f32 - dy as f32 - 0.5 < radius;
+            if (near_left || near_right) && (near_top || near_bottom) {
+                let cx = if near_left {
+                    radius
+                } else {
+                    size as f32 - radius
+                };
+                let cy = if near_top {
+                    radius
+                } else {
+                    size as f32 - radius
+                };
+                let dx = dx as f32 + 0.5 - cx;
+                let dy = dy as f32 + 0.5 - cy;
+                if dx * dx + dy * dy > corner_radius_sq {
+                    continue;
+                }
+            }
+
+            let source_x = (dx as usize * source_size / size as usize).min(source_size - 1);
+            let source_y = (dy as usize * source_size / size as usize).min(source_size - 1);
+            let pixel = artwork.pixels[source_y * source_size + source_x];
+            cv.blend_premul(x + dx, y + dy, pixel);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -511,9 +778,9 @@ mod tests {
     #[test]
     fn wifi_toggle_hit_area_matches_the_control_tile() {
         assert!(wifi_toggle_at(12.0, 10.0));
-        assert!(wifi_toggle_at(163.0, 91.0));
+        assert!(wifi_toggle_at(147.0, 91.0));
         assert!(!wifi_toggle_at(11.0, 10.0));
-        assert!(!wifi_toggle_at(164.0, 91.0));
+        assert!(!wifi_toggle_at(148.0, 91.0));
         assert!(!wifi_toggle_at(12.0, 92.0));
     }
 
@@ -543,6 +810,90 @@ mod tests {
         assert_eq!(
             brightness_at(value_x as f64 / 1.5, bounds.y as f64 / 1.5, 1.5),
             Some(50)
+        );
+    }
+
+    #[test]
+    fn media_controls_hit_the_drawn_button_centers() {
+        assert_eq!(
+            media_control_at(216.0, 388.0, 1.0),
+            Some(MediaControl::Previous)
+        );
+        assert_eq!(
+            media_control_at(252.0, 388.0, 1.0),
+            Some(MediaControl::PlayPause)
+        );
+        assert_eq!(
+            media_control_at(288.0, 388.0, 1.0),
+            Some(MediaControl::Next)
+        );
+        assert_eq!(media_control_at(252.0, 368.0, 1.0), None);
+    }
+
+    #[test]
+    fn media_card_fits_inside_the_settings_popup() {
+        let (_, popup_height) = popup_size();
+        assert!(MEDIA_Y + MEDIA_HEIGHT <= popup_height - POPUP_OUTER_PAD);
+    }
+
+    #[test]
+    fn media_card_draws_visible_fallback_when_no_player_is_active() {
+        let (width, height) = popup_size();
+        let mut pixels = vec![0; (width * height) as usize];
+        let mut canvas = Canvas::new(&mut pixels, width, height);
+        let mut fonts = Fonts::new();
+        let mut svgs = SvgCache::default();
+
+        draw_media_card(
+            &mut canvas,
+            &mut fonts,
+            &mut svgs,
+            ThemeKind::Black,
+            None,
+            None,
+            Color::WHITE,
+            Color::rgba(255, 255, 255, 190),
+            1.0,
+        );
+
+        let card_pixel =
+            canvas.buf[((MEDIA_Y + MEDIA_HEIGHT / 2) * width + MEDIA_X + MEDIA_WIDTH / 2) as usize];
+        assert_ne!(card_pixel >> 24, 0, "media card background is visible");
+        assert!(
+            !canvas.blur_rects.is_empty(),
+            "media card requests compositor blur"
+        );
+    }
+
+    #[test]
+    fn media_card_renders_loaded_cover_art() {
+        let (width, height) = popup_size();
+        let mut pixels = vec![0; (width * height) as usize];
+        let artwork = super::super::media::MediaArtwork {
+            size: 1,
+            pixels: std::sync::Arc::new(vec![0xffff_0000]),
+        };
+        let mut canvas = Canvas::new(&mut pixels, width, height);
+
+        draw_media_artwork(&mut canvas, &artwork, 20, 20, 20, 5.0);
+
+        assert_eq!(canvas.buf[(30 * width + 30) as usize], 0xffff_0000);
+        assert_eq!(canvas.buf[(20 * width + 20) as usize], 0);
+    }
+
+    #[test]
+    fn media_controls_hit_the_drawn_button_centers_at_scaled_size() {
+        assert_eq!(
+            media_control_at(216.0, 388.0, 1.5),
+            Some(MediaControl::Previous)
+        );
+        assert_eq!(
+            media_control_at(252.0, 388.0, 1.5),
+            Some(MediaControl::PlayPause)
+        );
+        assert_eq!(
+            media_control_at(288.0, 388.0, 1.5),
+            Some(MediaControl::Next)
         );
     }
 }

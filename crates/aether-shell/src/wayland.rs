@@ -1,6 +1,7 @@
 use aether_services::services::audio::volume::{AudioBackend, AudioState};
 use aether_services::services::battery::model::BatteryInfo;
 use aether_services::services::display::brightness::BrightnessBackend;
+use aether_services::services::media::model::MediaInfo;
 use aether_themes::ThemeKind;
 use calloop::EventLoop;
 use calloop::channel::{self, Event as ChannelEvent, Sender};
@@ -44,6 +45,7 @@ use wayland_protocols::wp::viewporter::client::{
 };
 
 use crate::bar::components::battery;
+use crate::bar::components::media::{MediaArtwork, MediaRequest, MediaUpdate};
 use crate::bar::components::settings;
 use crate::bar::components::settings_control::{
     ControlChange, ControlRequest, ControlResult, ControlValue,
@@ -87,6 +89,7 @@ pub struct MenuPopupSurface {
     pub w: i32,
     pub h: i32,
     pub scale: f64,
+    pub density: f32,
     pub configured: bool,
     pub dirty: bool,
     pub drawn_hash: u64,
@@ -137,6 +140,9 @@ pub struct ShellApp {
     pub keyboard: Option<wl_keyboard::WlKeyboard>,
     brightness_percent: Option<u8>,
     audio_state: Option<AudioState>,
+    pub media_info: Option<MediaInfo>,
+    media_artwork: Option<MediaArtwork>,
+    media_control_tx: tokio::sync::mpsc::UnboundedSender<MediaRequest>,
     control_tx: tokio::sync::mpsc::UnboundedSender<ControlRequest>,
     control_generation: u64,
     slider_drag: Option<SliderDrag>,
@@ -266,13 +272,30 @@ impl ShellApp {
             return;
         };
         let items = top_menu.items.clone();
-        let (lw, lh) = menu_popup::logical_size(&mut self.fonts, &items, false);
+        let (natural_width, natural_height) =
+            menu_popup::logical_size(&mut self.fonts, &items, false, 1.0);
 
         let Some(bar) = self.bars.get(&bar_id) else {
             return;
         };
+        let output = bar.output.clone();
+        let output_height = bar.h;
         let bar_pw = ((bar.w as f64) * bar.scale).round().max(1.0) as i32;
         let bar_ph = ((bar.h as f64) * bar.scale).round().max(1.0) as i32;
+        let density = self
+            .outputs
+            .info(&output)
+            .and_then(|info| info.logical_size)
+            .map(|(width, height)| {
+                menu_popup::density_to_fit(
+                    natural_width,
+                    natural_height,
+                    (width - 8).max(1),
+                    (height - output_height - 8).max(1),
+                )
+            })
+            .unwrap_or(1.0);
+        let (lw, lh) = menu_popup::logical_size(&mut self.fonts, &items, false, density);
         let anchor_x = topbar::menu_anchor_logical_x(
             bar_pw,
             bar_ph,
@@ -290,6 +313,7 @@ impl ShellApp {
             PopupKind::GlobalMenu,
             (lw, lh),
             anchor_x,
+            density,
         );
     }
 
@@ -306,7 +330,7 @@ impl ShellApp {
             width,
             bar.scale as f32,
         );
-        self.show_popup(bar_id, 0, PopupKind::Battery, (width, height), anchor_x);
+        self.show_popup(bar_id, 0, PopupKind::Battery, (width, height), anchor_x, 1.0);
     }
 
     fn open_settings_popup(&mut self, bar_id: u32) {
@@ -322,7 +346,7 @@ impl ShellApp {
             width,
             bar.scale as f32,
         );
-        self.show_popup(bar_id, 0, PopupKind::Settings, (width, height), anchor_x);
+        self.show_popup(bar_id, 0, PopupKind::Settings, (width, height), anchor_x, 1.0);
     }
 
     fn show_popup(
@@ -332,6 +356,7 @@ impl ShellApp {
         kind: PopupKind,
         size: (i32, i32),
         anchor_x: i32,
+        density: f32,
     ) {
         let Some(bar) = self.bars.get(&bar_id) else {
             return;
@@ -353,6 +378,7 @@ impl ShellApp {
                 popup.hovered = None;
                 popup.w = width;
                 popup.h = height;
+                popup.density = density;
                 popup.dirty = true;
                 popup.drawn_hash = 0;
                 popup.layer.set_size(width as u32, height as u32);
@@ -406,6 +432,7 @@ impl ShellApp {
             w: width,
             h: height,
             scale: bar_scale,
+            density,
             configured: false,
             dirty: true,
             drawn_hash: 0,
@@ -424,7 +451,8 @@ impl ShellApp {
         }
         let has_back = !popup.submenu_path.is_empty();
         let items = active_popup_items(&self.menu, popup.menu_index, &popup.submenu_path).to_vec();
-        let (lw, lh) = menu_popup::logical_size(&mut self.fonts, &items, has_back);
+        let density = popup.density;
+        let (lw, lh) = menu_popup::logical_size(&mut self.fonts, &items, has_back, density);
         if let Some(popup) = self.popup.as_mut() {
             popup.w = lw;
             popup.h = lh;
@@ -623,6 +651,8 @@ impl ShellApp {
                         self.wifi_enabled_override,
                         self.brightness_percent,
                         self.audio_state.as_ref(),
+                        self.media_info.as_ref(),
+                        self.media_artwork.as_ref(),
                         self.do_not_disturb_enabled,
                         scale as f32,
                     );
@@ -638,6 +668,7 @@ impl ShellApp {
                         has_back,
                         popup.hovered,
                         scale as f32,
+                        popup.density,
                         self.theme,
                     );
                 }
@@ -746,6 +777,8 @@ pub fn run(
     wifi_toggle_result_rx: channel::Channel<WifiToggleResult>,
     control_tx: tokio::sync::mpsc::UnboundedSender<ControlRequest>,
     control_result_rx: channel::Channel<ControlResult>,
+    media_rx: channel::Channel<MediaUpdate>,
+    media_control_tx: tokio::sync::mpsc::UnboundedSender<MediaRequest>,
 ) {
     let conn = Connection::connect_to_env().expect("failed to connect to Wayland display");
     let (globals, event_queue) =
@@ -797,6 +830,9 @@ pub fn run(
         bar_hovered: HoverTarget::None,
         pointer: None,
         keyboard: None,
+        media_info: None,
+        media_artwork: None,
+        media_control_tx,
         brightness_percent,
         audio_state,
         control_tx,
@@ -887,6 +923,38 @@ pub fn run(
             }
         })
         .expect("failed to insert settings control result channel into calloop");
+
+    loop_handle
+        .insert_source(media_rx, |event, _, app| {
+            if let ChannelEvent::Msg(update) = event {
+                match update {
+                    MediaUpdate::Info {
+                        info,
+                        preserve_artwork,
+                    } => {
+                        if !preserve_artwork {
+                            app.media_artwork = None;
+                        }
+                        app.media_info = info;
+                        app.mark_all_dirty();
+                    }
+                    MediaUpdate::Artwork {
+                        artwork_url,
+                        artwork,
+                    } => {
+                        if app
+                            .media_info
+                            .as_ref()
+                            .is_some_and(|info| info.artwork_url == artwork_url)
+                        {
+                            app.media_artwork = Some(artwork);
+                            app.mark_all_dirty();
+                        }
+                    }
+                }
+            }
+        })
+        .expect("failed to insert media channel into calloop");
 
     loop_handle
         .insert_source(menu_rx, |event, _, app| {
@@ -1319,6 +1387,19 @@ impl PointerHandler for ShellApp {
                             {
                                 self.slider_drag = Some(SliderDrag::Volume);
                                 self.set_slider_value(SliderDrag::Volume, percent);
+                            } else if let Some(control) = settings::media_control_at(
+                                event.position.0,
+                                event.position.1,
+                                scale,
+                            ) {
+                                if self.media_info.is_some()
+                                    && self
+                                        .media_control_tx
+                                        .send(MediaRequest { control })
+                                        .is_err()
+                                {
+                                    eprintln!("Aether media: control service is unavailable");
+                                }
                             }
                         }
                         PointerEventKind::Motion { .. } => {
@@ -1349,9 +1430,9 @@ impl PointerHandler for ShellApp {
 
             match &event.kind {
                 PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } => {
-                    let (pw, ph, menu_index, submenu_path) = {
+                    let (pw, ph, menu_index, submenu_path, density) = {
                         let p = self.popup.as_ref().unwrap();
-                        (p.w, p.h, p.menu_index, p.submenu_path.clone())
+                        (p.w, p.h, p.menu_index, p.submenu_path.clone(), p.density)
                     };
                     let has_back = !submenu_path.is_empty();
                     let items = active_popup_items(&self.menu, menu_index, &submenu_path);
@@ -1362,6 +1443,7 @@ impl PointerHandler for ShellApp {
                         ph,
                         items,
                         has_back,
+                        density,
                     );
                     if let Some(p) = self.popup.as_mut() {
                         if p.hovered != hit {
@@ -1381,9 +1463,9 @@ impl PointerHandler for ShellApp {
                 PointerEventKind::Press {
                     button: BTN_LEFT, ..
                 } => {
-                    let (pw, ph, menu_index, submenu_path) = {
+                    let (pw, ph, menu_index, submenu_path, density) = {
                         let p = self.popup.as_ref().unwrap();
-                        (p.w, p.h, p.menu_index, p.submenu_path.clone())
+                        (p.w, p.h, p.menu_index, p.submenu_path.clone(), p.density)
                     };
                     let has_back = !submenu_path.is_empty();
                     let items = active_popup_items(&self.menu, menu_index, &submenu_path);
@@ -1394,6 +1476,7 @@ impl PointerHandler for ShellApp {
                         ph,
                         items,
                         has_back,
+                        density,
                     );
                     match hit {
                         Some(PopupHit::Back) => {

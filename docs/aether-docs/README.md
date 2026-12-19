@@ -1,32 +1,37 @@
-# React + TypeScript + Vite
+# Aether documentation site
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+This directory contains Aether's documentation website, built with React,
+TypeScript, and Vite. Its pages and navigation are under `src/`; the site
+currently includes an introduction and an architecture reference.
 
-Currently, two official plugins are available:
+## Develop
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+From this directory, install the dependencies and start the local development
+server:
 
-## React Compiler
-
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
-
-## Expanding the Oxlint configuration
-
-If you are developing a production application, we recommend enabling type-aware lint rules by installing `tsrs` and editing `.oxlintrc.json`:
-
-```json
-{
-  "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["react", "typescript", "oxc"],
-  "options": {
-    "typeAware": true
-  },
-  "rules": {
-    "react/rules-of-hooks": "error",
-    "react/only-export-components": ["warn", { "allowConstantExport": true }]
-  }
-}
+```sh
+npm ci
+npm run dev
 ```
 
-See the [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rules) for the full list of rules and categories.
+Vite prints the local URL when the server is ready.
+
+## Validate and preview
+
+```sh
+npm run lint
+npm run build
+npm run preview
+```
+
+`npm run build` runs the TypeScript project build before producing the static
+site in `dist/`. `npm run preview` serves that built site locally.
+
+## Documentation conventions
+
+- Keep explanations aligned with the current source and supported behavior.
+- Describe unfinished work as in development rather than as a stable feature.
+- Update navigation in `src/config/navigation.ts` when adding a page.
+- Use the shared page components in `src/components/docs/` for consistent
+  headings, sections, notes, and feature grids.
+- Remove obsolete template instructions rather than carrying them into new docs.

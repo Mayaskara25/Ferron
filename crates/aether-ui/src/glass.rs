@@ -1,4 +1,4 @@
-use crate::gfx::{clamp_radius, rect_center_half, rounded_rect_sdf, Canvas, Color, Rect};
+use crate::gfx::{Canvas, Color, Rect, clamp_radius, rect_center_half, rounded_rect_sdf};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GlassMode {
@@ -312,7 +312,10 @@ mod tests {
         let center = light_buf[(50 * w + 80) as usize];
         let a = (center >> 24) & 0xFF;
         let r = (center >> 16) & 0xFF;
-        assert!(a > 40 && a < 120, "expected translucent light fill, got alpha {a}");
+        assert!(
+            a > 40 && a < 120,
+            "expected translucent light fill, got alpha {a}"
+        );
         assert!(r > 40, "expected white-tinted premul pixel, got r={r}");
         // Rounded corner pixel outside the radius should not be opaque card fill.
         let corner = light_buf[(16 * w + 20) as usize];
@@ -326,7 +329,10 @@ mod tests {
         let dark_center = dark_buf[(50 * w + 80) as usize];
         let da = (dark_center >> 24) & 0xFF;
         let dr = (dark_center >> 16) & 0xFF;
-        assert!(da > 40 && da < 120, "expected translucent dark fill, got alpha {da}");
+        assert!(
+            da > 40 && da < 120,
+            "expected translucent dark fill, got alpha {da}"
+        );
         assert!(dr < 30, "expected dark-tinted premul pixel, got r={dr}");
     }
 

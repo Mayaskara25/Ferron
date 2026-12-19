@@ -96,7 +96,13 @@ pub struct SvgCache {
 }
 
 impl SvgCache {
-    pub fn get_or_render(&mut self, key: &'static str, svg: &[u8], w: u32, h: u32) -> Option<&[u32]> {
+    pub fn get_or_render(
+        &mut self,
+        key: &'static str,
+        svg: &[u8],
+        w: u32,
+        h: u32,
+    ) -> Option<&[u32]> {
         if w == 0 || h == 0 {
             return None;
         }
@@ -110,13 +116,22 @@ impl SvgCache {
 }
 
 fn render_svg_argb_premul(svg: &[u8], w: u32, h: u32) -> Option<Vec<u32>> {
+    render_svg_argb_premul_fit(svg, w, h, false)
+}
+
+/// Renders an SVG into a premultiplied ARGB buffer using cover scaling (`max(sx, sy)`).
+pub fn render_svg_cover_argb_premul(svg: &[u8], w: u32, h: u32) -> Option<Vec<u32>> {
+    render_svg_argb_premul_fit(svg, w, h, true)
+}
+
+fn render_svg_argb_premul_fit(svg: &[u8], w: u32, h: u32, cover: bool) -> Option<Vec<u32>> {
     let opt = usvg::Options::default();
     let tree = usvg::Tree::from_data(svg, &opt).ok()?;
     let mut pixmap = tiny_skia::Pixmap::new(w, h)?;
     let size = tree.size();
     let sx = w as f32 / size.width();
     let sy = h as f32 / size.height();
-    let scale = sx.min(sy);
+    let scale = if cover { sx.max(sy) } else { sx.min(sy) };
     let tx = (w as f32 - size.width() * scale) * 0.5;
     let ty = (h as f32 - size.height() * scale) * 0.5;
     let transform = tiny_skia::Transform::from_scale(scale, scale).post_translate(tx, ty);
@@ -135,6 +150,38 @@ fn render_svg_argb_premul(svg: &[u8], w: u32, h: u32) -> Option<Vec<u32>> {
         })
         .collect();
     Some(out)
+}
+
+/// Applies an anti-aliased rounded-rectangle alpha mask to a premultiplied ARGB buffer in place.
+pub fn clip_premul_rounded(pixels: &mut [u32], w: u32, h: u32, radius: f32) {
+    if w == 0 || h == 0 || radius <= 0.0 || pixels.len() < (w as usize * h as usize) {
+        return;
+    }
+    let rect = Rect::new(0, 0, w as i32, h as i32);
+    let r = clamp_radius(rect, radius);
+    let (cx, cy, hw, hh) = rect_center_half(rect);
+    for y in 0..h {
+        let py = y as f32 + 0.5;
+        for x in 0..w {
+            let px = x as f32 + 0.5;
+            let d = rounded_rect_sdf(px, py, cx, cy, hw, hh, r);
+            let cov = (0.5 - d).clamp(0.0, 1.0);
+            if cov >= 1.0 {
+                continue;
+            }
+            let idx = (y * w + x) as usize;
+            if cov <= 0.0 {
+                pixels[idx] = 0;
+            } else {
+                let p = pixels[idx];
+                let a = (((p >> 24) & 0xFF) as f32 * cov).round() as u32;
+                let pr = (((p >> 16) & 0xFF) as f32 * cov).round() as u32;
+                let pg = (((p >> 8) & 0xFF) as f32 * cov).round() as u32;
+                let pb = ((p & 0xFF) as f32 * cov).round() as u32;
+                pixels[idx] = (a << 24) | (pr << 16) | (pg << 8) | pb;
+            }
+        }
+    }
 }
 
 pub struct Canvas<'a> {
@@ -262,6 +309,42 @@ impl<'a> Canvas<'a> {
         }
     }
 
+    /// Draws an anti-aliased rounded rectangle border along the inside edge of `rect`.
+    pub fn stroke_rounded_rect(&mut self, rect: Rect, radius: f32, width: f32, color: Color) {
+        if rect.empty() || color.a() == 0 || width <= 0.0 {
+            return;
+        }
+        let r = clamp_radius(rect, radius);
+        let x0 = rect.x.max(0);
+        let y0 = rect.y.max(0);
+        let x1 = (rect.x + rect.w).min(self.w);
+        let y1 = (rect.y + rect.h).min(self.h);
+        let (cx, cy, hw, hh) = rect_center_half(rect);
+
+        for y in y0..y1 {
+            let py = y as f32 + 0.5;
+            for x in x0..x1 {
+                let px = x as f32 + 0.5;
+                let d = if r > 0.5 {
+                    rounded_rect_sdf(px, py, cx, cy, hw, hh, r)
+                } else {
+                    let dx = (px - cx).abs() - hw;
+                    let dy = (py - cy).abs() - hh;
+                    dx.max(dy)
+                };
+                if d > 0.5 || d < -(width + 0.5) {
+                    continue;
+                }
+                let outer = (0.5 - d).clamp(0.0, 1.0);
+                let inner = (d + width + 0.5).clamp(0.0, 1.0);
+                let cov = outer * inner;
+                if cov > 0.0 {
+                    self.blend_cov_f(x, y, color, cov);
+                }
+            }
+        }
+    }
+
     /// Registers a rounded rectangle (in physical canvas coordinates) as a compositor blur region.
     ///
     /// Wayland `wl_region` is rectangular, so rounded corners are approximated in 2-logical-px bands
@@ -300,7 +383,8 @@ impl<'a> Canvas<'a> {
             let dx = (lr - (lr * lr - y_off * y_off).max(0.0).sqrt()).ceil() as i32;
             let bw = (lw - 2 * dx).max(0);
             if bw > 0 {
-                self.blur_rects.push(Rect::new(lx + dx, ly + dy, bw, band_h));
+                self.blur_rects
+                    .push(Rect::new(lx + dx, ly + dy, bw, band_h));
                 self.blur_rects
                     .push(Rect::new(lx + dx, ly + lh - dy - band_h, bw, band_h));
             }

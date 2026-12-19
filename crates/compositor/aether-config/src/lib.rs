@@ -657,6 +657,23 @@ mod tests {
     }
 
     #[test]
+    fn parse_aether_launcher_hotkey() {
+        let config = do_parse(
+            r#"
+            binds {
+                Super+Space { spawn "aether-shell" "--launcher"; }
+            }
+            "#,
+        );
+
+        assert!(matches!(
+            &config.binds.0[0].action,
+            BoundAction::Press(Action::Spawn(args))
+                if args == &["aether-shell", "--launcher"]
+        ));
+    }
+
+    #[test]
     fn default_repeat_params() {
         let config = Config::parse_mem("").unwrap();
         assert_eq!(config.input.keyboard.repeat_delay, 600);

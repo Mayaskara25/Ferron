@@ -12,7 +12,6 @@ pub struct WifiManager {
 }
 
 impl WifiManager {
-    
     async fn saved_wifi_profile_uuids(&self, ssid: &str) -> Result<HashSet<String>, String> {
         let connections = self
             .network_manager

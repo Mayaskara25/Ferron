@@ -41,3 +41,7 @@ These are the important services worth knowing when building Aether.
 | GeoClue | `org.freedesktop.GeoClue2` | Location information |
 | UDisks2 | `org.freedesktop.UDisks2` | Disks, partitions, mounting |
 | CUPS | `org.cups.cupsd` | Printer management |
+
+
+org.kde.StatusNotifierWatcher
+org.kde.StatusNotifierItem

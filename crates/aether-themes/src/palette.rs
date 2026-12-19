@@ -63,7 +63,7 @@ impl ThemeKind {
     }
 }
 
-fn settings_path() -> io::Result<PathBuf> {
+pub(crate) fn settings_path() -> io::Result<PathBuf> {
     let config_dir = match env::var_os("XDG_CONFIG_HOME") {
         Some(path) => PathBuf::from(path),
         None => {

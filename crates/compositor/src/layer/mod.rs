@@ -92,7 +92,10 @@ impl ResolvedLayerRules {
         }
 
         // Keep the Aether Shell bar and menu popup blurred in older configs without their layer rule.
-        if matches!(surface.namespace(), "aether-shell" | "aether-shell-menu") {
+        if matches!(
+            surface.namespace(),
+            "aether-shell" | "aether-shell-menu" | "aether-launcher"
+        ) {
             if resolved.background_effect.blur.is_none() {
                 resolved.background_effect.blur = Some(true);
             }

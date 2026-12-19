@@ -89,10 +89,18 @@ struct IpcWindow {
 
 #[derive(Debug, Deserialize)]
 enum IpcEvent {
-    WindowsChanged { windows: Vec<IpcWindow> },
-    WindowOpenedOrChanged { window: IpcWindow },
-    WindowClosed { id: u64 },
-    WindowFocusChanged { id: Option<u64> },
+    WindowsChanged {
+        windows: Vec<IpcWindow>,
+    },
+    WindowOpenedOrChanged {
+        window: IpcWindow,
+    },
+    WindowClosed {
+        id: u64,
+    },
+    WindowFocusChanged {
+        id: Option<u64>,
+    },
     #[serde(other)]
     Other,
 }
@@ -182,11 +190,9 @@ async fn query_sender_pid(conn: &Connection, sender: &str) -> Option<u32> {
 pub async fn global_menu_service(tx: Sender<Option<GlobalMenuSnapshot>>) {
     let (ipc_tx, mut ipc_rx) = tokio::sync::mpsc::unbounded_channel::<()>();
 
-    let windows: Arc<Mutex<HashMap<u64, IpcWindow>>> =
-        Arc::new(Mutex::new(HashMap::new()));
+    let windows: Arc<Mutex<HashMap<u64, IpcWindow>>> = Arc::new(Mutex::new(HashMap::new()));
 
-    let focused_id: Arc<Mutex<Option<u64>>> =
-        Arc::new(Mutex::new(None));
+    let focused_id: Arc<Mutex<Option<u64>>> = Arc::new(Mutex::new(None));
 
     // Task 1: Compositor IPC event stream.
     let windows_ipc = Arc::clone(&windows);
@@ -209,14 +215,11 @@ pub async fn global_menu_service(tx: Sender<Option<GlobalMenuSnapshot>>) {
     let conn = match Connection::session().await {
         Ok(conn) => conn,
         Err(err) => {
-            eprintln!(
-                "aether-shell: session D-Bus unavailable for global menu: {err}"
-            );
+            eprintln!("aether-shell: session D-Bus unavailable for global menu: {err}");
 
             // Continue forwarding compositor-only snapshots.
             while ipc_rx.recv().await.is_some() {
-                let snap =
-                    build_snapshot_without_dbus(&windows, &focused_id);
+                let snap = build_snapshot_without_dbus(&windows, &focused_id);
 
                 if tx.send(Some(snap)).is_err() {
                     return;
@@ -238,31 +241,18 @@ pub async fn global_menu_service(tx: Sender<Option<GlobalMenuSnapshot>>) {
         .at("/com/canonical/AppMenu/Registrar", registrar)
         .await
     {
-        eprintln!(
-            "aether-shell: failed to mount AppMenu.Registrar: {err}"
-        );
+        eprintln!("aether-shell: failed to mount AppMenu.Registrar: {err}");
     }
 
-    if let Err(err) = conn
-        .request_name("com.canonical.AppMenu.Registrar")
-        .await
-    {
-        eprintln!(
-            "aether-shell: failed to claim AppMenu.Registrar name: {err}"
-        );
+    if let Err(err) = conn.request_name("com.canonical.AppMenu.Registrar").await {
+        eprintln!("aether-shell: failed to claim AppMenu.Registrar name: {err}");
     }
 
     // Send initial snapshot and update only when it changes.
     let mut last: Option<GlobalMenuSnapshot> = None;
 
     loop {
-        let snap = build_snapshot(
-            &conn,
-            &windows,
-            &focused_id,
-            &registrar_map,
-        )
-        .await;
+        let snap = build_snapshot(&conn, &windows, &focused_id, &registrar_map).await;
 
         if last.as_ref() != Some(&snap) {
             last = Some(snap.clone());
@@ -395,6 +385,13 @@ async fn build_snapshot(
     };
 
     let app_name = format_app_name(w.app_id.as_deref(), w.title.as_deref());
+    if !should_use_dbus_app_menu(w.app_id.as_deref()) {
+        return GlobalMenuSnapshot {
+            menus: window_fallback_menus(&app_name, w.id),
+            app_name,
+            focused_window_id: Some(w.id),
+        };
+    }
 
     let addr = w.app_menu.clone().or_else(|| {
         let pid = w.pid.and_then(|p| u32::try_from(p).ok())?;
@@ -581,6 +578,14 @@ fn format_shortcut_token(tok: &str) -> String {
 }
 
 pub fn format_app_name(app_id: Option<&str>, title: Option<&str>) -> String {
+    if is_browser_pwa_app_id(app_id) {
+        return title
+            .map(str::trim)
+            .filter(|title| !title.is_empty() && !is_browser_pwa_app_id(Some(title)))
+            .map(str::to_string)
+            .unwrap_or_else(|| "Web App".to_string());
+    }
+
     let raw = app_id
         .map(str::trim)
         .filter(|s| !s.is_empty())
@@ -603,6 +608,32 @@ pub fn format_app_name(app_id: Option<&str>, title: Option<&str>) -> String {
         Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
         None => "Aether".to_string(),
     }
+}
+
+fn is_browser_pwa_app_id(app_id: Option<&str>) -> bool {
+    let Some(app_id) = app_id.map(str::trim) else {
+        return false;
+    };
+    let app_id = app_id.to_ascii_lowercase();
+
+    ["brave-", "chrome-", "chromium-", "google-chrome-"]
+        .iter()
+        .any(|prefix| {
+            let Some(instance) = app_id
+                .strip_prefix(prefix)
+                .and_then(|instance| instance.strip_suffix("-default"))
+            else {
+                return false;
+            };
+            instance.len() >= 16
+                && instance
+                    .chars()
+                    .all(|character| character.is_ascii_alphanumeric())
+        })
+}
+
+fn should_use_dbus_app_menu(app_id: Option<&str>) -> bool {
+    !is_browser_pwa_app_id(app_id)
 }
 
 fn desktop_fallback_menus() -> Vec<TopMenu> {
@@ -705,9 +736,13 @@ pub fn trigger_action(action: MenuAction) {
                 let Ok(conn) = Connection::session().await else {
                     return;
                 };
-                if let Ok(proxy) =
-                    Proxy::new(&conn, service.as_str(), path.as_str(), "com.canonical.dbusmenu")
-                        .await
+                if let Ok(proxy) = Proxy::new(
+                    &conn,
+                    service.as_str(),
+                    path.as_str(),
+                    "com.canonical.dbusmenu",
+                )
+                .await
                 {
                     let _ = proxy
                         .call_method("Event", &(id, "clicked", Variant::from(0i32), 0u32))
@@ -762,9 +797,25 @@ mod tests {
 
     #[test]
     fn format_app_name_normalizes_reverse_dns_and_common_apps() {
-        assert_eq!(format_app_name(Some("org.mozilla.firefox"), None), "Firefox");
+        assert_eq!(
+            format_app_name(Some("org.mozilla.firefox"), None),
+            "Firefox"
+        );
         assert_eq!(format_app_name(Some("code"), None), "Code");
         assert_eq!(format_app_name(Some("Alacritty"), None), "Alacritty");
         assert_eq!(format_app_name(None, None), "Aether");
+    }
+
+    #[test]
+    fn browser_pwa_uses_its_window_title_and_skips_browser_menus() {
+        let pwa_id = "Brave-hnpfjngllonbngcfapefaidbnjnm-Default";
+
+        assert!(is_browser_pwa_app_id(Some(pwa_id)));
+        assert_eq!(format_app_name(Some(pwa_id), Some("Sick Boy")), "Sick Boy");
+        assert_eq!(format_app_name(Some(pwa_id), Some(pwa_id)), "Web App");
+        assert!(!should_use_dbus_app_menu(Some(pwa_id)));
+        assert!(should_use_dbus_app_menu(Some("brave-browser")));
+        assert!(!is_browser_pwa_app_id(Some("brave-browser")));
+        assert!(!is_browser_pwa_app_id(Some("google-chrome")));
     }
 }

@@ -30,6 +30,15 @@ pub const VOLUME_FULL: &str = "assets/icons/volume/volume-full.svg";
 pub const MUTE: &str = "assets/icons/volume/mute.svg";
 pub const BLUETOOTH: &str = "assets/icons/bluetooth/bluetooth.svg";
 pub const BLUETOOTH_OFF: &str = "assets/icons/bluetooth/bluetooth-off.svg";
+pub const MEDIA_PLAY: &str = "assets/icons/media/play.svg";
+pub const MEDIA_PAUSE: &str = "assets/icons/media/pause.svg";
+pub const MEDIA_FAST_FORWARD: &str = "assets/icons/media/fast-forward.svg";
+pub const MEDIA_SEARCH: &str = "assets/icons/media/search.svg";
+pub const MEDIA_FAST_BACKWARD: &str = "assets/icons/media/fast-backward.svg";
+pub const MEDIA_FILE: &str = "assets/icons/media/file.svg";
+pub const MEDIA_FOLDER: &str = "assets/icons/media/folder.svg";
+pub const MEDIA_COPY: &str = "assets/icons/media/copy.svg";
+pub const MEDIA_APPS: &str = "assets/icons/media/apps.svg";
 
 pub fn svg_data(path: &str) -> &'static [u8] {
     match path {
@@ -59,6 +68,15 @@ pub fn svg_data(path: &str) -> &'static [u8] {
         MUTE => include_bytes!("../assets/icons/volume/mute.svg"),
         BLUETOOTH => include_bytes!("../assets/icons/bluetooth/bluetooth.svg"),
         BLUETOOTH_OFF => include_bytes!("../assets/icons/bluetooth/bluetooth-off.svg"),
+        MEDIA_PLAY => include_bytes!("../assets/icons/media/play.svg"),
+        MEDIA_PAUSE => include_bytes!("../assets/icons/media/pause.svg"),
+        MEDIA_FAST_FORWARD => include_bytes!("../assets/icons/media/fast-forward.svg"),
+        MEDIA_FAST_BACKWARD => include_bytes!("../assets/icons/media/fast-backward.svg"),
+        MEDIA_SEARCH => include_bytes!("../assets/icons/media/search.svg"),
+        MEDIA_FILE => include_bytes!("../assets/icons/media/file.svg"),
+        MEDIA_FOLDER => include_bytes!("../assets/icons/media/folder.svg"),
+        MEDIA_COPY => include_bytes!("../assets/icons/media/copy.svg"),
+        MEDIA_APPS => include_bytes!("../assets/icons/media/apps.svg"),
         _ => panic!("unknown bundled SVG asset: {path}"),
     }
 }
@@ -92,7 +110,17 @@ impl AssetSource for AetherAssets {
             | BRIGHTNESS
             | VOLUME_FULL
             | MUTE
-             => Some(svg_data(path)),
+            | BLUETOOTH
+            | BLUETOOTH_OFF
+            | MEDIA_PLAY
+            | MEDIA_PAUSE
+            | MEDIA_FAST_FORWARD
+            | MEDIA_FAST_BACKWARD
+            | MEDIA_SEARCH
+            | MEDIA_FILE
+            | MEDIA_FOLDER
+            | MEDIA_COPY
+            | MEDIA_APPS => Some(svg_data(path)),
             _ => None,
         };
         if let Some(icon) = local_icon {
@@ -143,12 +171,30 @@ mod tests {
             BATTERY_FULL,
             BATTERY_CHARGING,
             SETTINGS,
+            MENU_LABEL,
+            BRIGHTNESS,
+            VOLUME_FULL,
+            MUTE,
+            BLUETOOTH,
+            BLUETOOTH_OFF,
+            MEDIA_PLAY,
+            MEDIA_PAUSE,
+            MEDIA_FAST_FORWARD,
+            MEDIA_FAST_BACKWARD,
+            MEDIA_SEARCH,
+            MEDIA_FILE,
+            MEDIA_FOLDER,
+            MEDIA_COPY,
+            MEDIA_APPS,
         ];
 
         for path in paths {
             let svg = std::str::from_utf8(svg_data(path)).unwrap();
             assert!(svg.starts_with("<svg "), "invalid SVG asset: {path}");
-            assert!(svg.contains("<path"), "SVG has no path data: {path}");
+            assert!(
+                svg.contains("<path") || svg.contains("<rect"),
+                "SVG has no drawable shape data: {path}"
+            );
             assert!(
                 assets.load(path).unwrap().is_some(),
                 "missing SVG asset: {path}"

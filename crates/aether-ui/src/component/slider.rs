@@ -1,4 +1,3 @@
-
 use crate::gfx::{Canvas, Color, Rect, SvgCache};
 use aether_themes::{ThemeKind, assets};
 
@@ -21,8 +20,7 @@ fn slider_geometry(bounds: Rect, scale: f32) -> (i32, i32, i32, i32) {
     let max_center = bounds.x + bounds.w - (knob_size - half);
 
     // Keep the icon area reserved.
-    let start = (bounds.x + icon_padding + icon_size + icon_padding)
-        .max(min_center);
+    let start = (bounds.x + icon_padding + icon_size + icon_padding).max(min_center);
 
     let end = max_center.max(start);
 
@@ -66,15 +64,13 @@ pub fn draw(
     cv.fill_rounded_rect(track, radius, track_color);
 
     // Calculate the center, constrained to the inner track edges.
-    let knob_center_x = start
-        + (((end - start) as f32 * value as f32 / 100.0).round() as i32);
+    let knob_center_x = start + (((end - start) as f32 * value as f32 / 100.0).round() as i32);
 
     let knob_x = knob_center_x - knob_size / 2;
     let knob_y = track.y + (track.h - knob_size) / 2;
 
     // Fill extends underneath the knob.
-    let fill_width = (knob_center_x + knob_size / 2 - track.x)
-        .clamp(0, track.w);
+    let fill_width = (knob_center_x + knob_size / 2 - track.x).clamp(0, track.w);
 
     if fill_width > 0 {
         cv.fill_rounded_rect(
@@ -114,7 +110,5 @@ pub fn value_from_x(bounds: Rect, x: f64, scale: f32) -> u8 {
     let width = (end - start).max(1) as f64;
     let relative = (x - start as f64).clamp(0.0, width);
 
-    ((relative / width) * 100.0)
-        .round()
-        .clamp(0.0, 100.0) as u8
+    ((relative / width) * 100.0).round().clamp(0.0, 100.0) as u8
 }

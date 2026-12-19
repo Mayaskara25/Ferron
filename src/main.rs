@@ -99,5 +99,6 @@ fn main() {
 
 // cd /home/jegan/Desktop/aether &&
 // sudo install -Dm755 crates/compositor/target/release/aether /usr/local/bin/aether &&
+// sudo install -Dm755 target/release/aether-shell /usr/local/bin/aether-shell &&
 // cmp -s crates/compositor/target/release/aether /usr/local/bin/aether &&
 // echo "Latest compositor installed and verified"

@@ -1,11 +1,9 @@
-use zbus::{Connection, Proxy};
 use crate::services::battery::model::{BatteryInfo, BatteryState};
+use zbus::{Connection, Proxy};
 
 const UPOWER_SERVICE: &str = "org.freedesktop.UPower";
-const BATTERY_PATH: &str =
-    "/org/freedesktop/UPower/devices/battery_BAT0";
-const BATTERY_INTERFACE: &str =
-    "org.freedesktop.UPower.Device";
+const BATTERY_PATH: &str = "/org/freedesktop/UPower/devices/battery_BAT0";
+const BATTERY_INTERFACE: &str = "org.freedesktop.UPower.Device";
 
 pub struct BatteryManager;
 
@@ -16,69 +14,59 @@ impl BatteryManager {
 
     pub async fn read_battery(&self) -> zbus::Result<BatteryInfo> {
         let connection = Connection::system().await?;
-        let proxy=Proxy::new(
-            &connection,
-            UPOWER_SERVICE,
-            BATTERY_PATH,
-            BATTERY_INTERFACE,
-        ).await?;
-            let percentage = proxy.get_property::<f64>("Percentage").await?;
-    let capacity = proxy.get_property::<f64>("Capacity").await?;
-    let voltage = proxy.get_property::<f64>("Voltage").await?;
-    let energy = proxy.get_property::<f64>("Energy").await?;
-    let energy_full = proxy.get_property::<f64>("EnergyFull").await?;
-    let energy_full_design =
-        proxy.get_property::<f64>("EnergyFullDesign").await?;
+        let proxy =
+            Proxy::new(&connection, UPOWER_SERVICE, BATTERY_PATH, BATTERY_INTERFACE).await?;
+        let percentage = proxy.get_property::<f64>("Percentage").await?;
+        let capacity = proxy.get_property::<f64>("Capacity").await?;
+        let voltage = proxy.get_property::<f64>("Voltage").await?;
+        let energy = proxy.get_property::<f64>("Energy").await?;
+        let energy_full = proxy.get_property::<f64>("EnergyFull").await?;
+        let energy_full_design = proxy.get_property::<f64>("EnergyFullDesign").await?;
 
-    let energy_rate = proxy.get_property::<f64>("EnergyRate").await?;
+        let energy_rate = proxy.get_property::<f64>("EnergyRate").await?;
 
-    let time_to_empty =
-        proxy.get_property::<i64>("TimeToEmpty").await?;
+        let time_to_empty = proxy.get_property::<i64>("TimeToEmpty").await?;
 
-    let time_to_full =
-        proxy.get_property::<i64>("TimeToFull").await?;
+        let time_to_full = proxy.get_property::<i64>("TimeToFull").await?;
 
-    let charge_cycles =
-        proxy.get_property::<i32>("ChargeCycles").await?;
+        let charge_cycles = proxy.get_property::<i32>("ChargeCycles").await?;
 
-    let state = proxy.get_property::<u32>("State").await?;
+        let state = proxy.get_property::<u32>("State").await?;
 
-    let present = proxy.get_property::<bool>("IsPresent").await?;
+        let present = proxy.get_property::<bool>("IsPresent").await?;
 
-    let vendor = proxy.get_property::<String>("Vendor").await?;
-    let model = proxy.get_property::<String>("Model").await?;
+        let vendor = proxy.get_property::<String>("Vendor").await?;
+        let model = proxy.get_property::<String>("Model").await?;
 
-    let technology = proxy.get_property::<u32>("Technology").await?;
-     let state = match state {
-        1 => BatteryState::Charging,
-        2 => BatteryState::Discharging,
-        3 => BatteryState::Empty,
-        4 => BatteryState::FullyCharged,
-        5 => BatteryState::PendingCharge,
-        6 => BatteryState::PendingDischarge,
-        _ => BatteryState::Unknown,
-    };
+        let technology = proxy.get_property::<u32>("Technology").await?;
+        let state = match state {
+            1 => BatteryState::Charging,
+            2 => BatteryState::Discharging,
+            3 => BatteryState::Empty,
+            4 => BatteryState::FullyCharged,
+            5 => BatteryState::PendingCharge,
+            6 => BatteryState::PendingDischarge,
+            _ => BatteryState::Unknown,
+        };
 
-    Ok(BatteryInfo {
-        present,
-        percentage,
-        capacity,
-        voltage,
-        energy,
-        energy_full,
-        energy_full_design,
-        energy_rate,
-        time_to_empty,
-        time_to_full,
-        charge_cycles,
-        state,
-        vendor,
-        model,
-        technology,
-    })
-    }   
-
-    
+        Ok(BatteryInfo {
+            present,
+            percentage,
+            capacity,
+            voltage,
+            energy,
+            energy_full,
+            energy_full_design,
+            energy_rate,
+            time_to_empty,
+            time_to_full,
+            charge_cycles,
+            state,
+            vendor,
+            model,
+            technology,
+        })
+    }
 }
 
 #[cfg(test)]

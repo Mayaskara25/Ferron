@@ -37,7 +37,12 @@ pub enum PopupHit {
     Item(usize),
 }
 
-pub fn logical_size(fonts: &mut Fonts, items: &[MenuItem], has_back: bool) -> (i32, i32) {
+pub fn logical_size(
+    fonts: &mut Fonts,
+    items: &[MenuItem],
+    has_back: bool,
+    density: f32,
+) -> (i32, i32) {
     let font_px = 13u16;
     let mut max_row_w = 0i32;
 
@@ -75,9 +80,15 @@ pub fn logical_size(fonts: &mut Fonts, items: &[MenuItem], has_back: bool) -> (i
         }
     }
 
-    let w = (inner_w + OUTER_PAD * 2.0).ceil() as i32;
-    let h = (inner_h + OUTER_PAD * 2.0).ceil() as i32;
+    let density = density.clamp(0.5, 1.0);
+    let w = ((inner_w + OUTER_PAD * 2.0) * density).ceil() as i32;
+    let h = ((inner_h + OUTER_PAD * 2.0) * density).ceil() as i32;
     (w, h)
+}
+
+pub fn density_to_fit(width: i32, height: i32, max_width: i32, max_height: i32) -> f32 {
+    ((max_width as f32 / width.max(1) as f32).min(max_height as f32 / height.max(1) as f32))
+        .clamp(0.5, 1.0)
 }
 
 pub fn hit_test(
@@ -87,32 +98,39 @@ pub fn hit_test(
     logical_h: i32,
     items: &[MenuItem],
     has_back: bool,
+    density: f32,
 ) -> Option<PopupHit> {
-    if x < OUTER_PAD as f64
-        || x >= (logical_w as f32 - OUTER_PAD) as f64
-        || y < (OUTER_PAD + INNER_PAD_Y) as f64
-        || y >= (logical_h as f32 - OUTER_PAD - INNER_PAD_Y) as f64
+    let density = density.clamp(0.5, 1.0) as f64;
+    let outer_pad = OUTER_PAD as f64 * density;
+    let inner_pad_y = INNER_PAD_Y as f64 * density;
+    let row_h = ROW_H as f64 * density;
+    let sep_h = SEP_H as f64 * density;
+
+    if x < outer_pad
+        || x >= logical_w as f64 - outer_pad
+        || y < outer_pad + inner_pad_y
+        || y >= logical_h as f64 - outer_pad - inner_pad_y
     {
         return None;
     }
 
-    let mut cur_y = (OUTER_PAD + INNER_PAD_Y) as f64;
+    let mut cur_y = outer_pad + inner_pad_y;
     if has_back {
-        if y >= cur_y && y < cur_y + ROW_H as f64 {
+        if y >= cur_y && y < cur_y + row_h {
             return Some(PopupHit::Back);
         }
-        cur_y += (ROW_H + SEP_H) as f64;
+        cur_y += row_h + sep_h;
     }
 
     for (idx, item) in items.iter().enumerate() {
-        let row_h = if item.separator { SEP_H } else { ROW_H } as f64;
-        if y >= cur_y && y < cur_y + row_h {
+        let item_height = if item.separator { sep_h } else { row_h };
+        if y >= cur_y && y < cur_y + item_height {
             if item.separator || !item.enabled {
                 return None;
             }
             return Some(PopupHit::Item(idx));
         }
-        cur_y += row_h;
+        cur_y += item_height;
     }
 
     None
@@ -125,8 +143,10 @@ pub fn draw(
     has_back: bool,
     hovered: Option<PopupHit>,
     scale: f32,
+    density: f32,
     theme: ThemeKind,
 ) {
+    let scale = scale * density.clamp(0.5, 1.0);
     let pad = (OUTER_PAD * scale).round() as i32;
     let card = Rect::new(pad, pad, (cv.w - pad * 2).max(1), (cv.h - pad * 2).max(1));
     let (text_color, muted_text_color, separator_color) = match theme {
@@ -276,13 +296,28 @@ mod tests {
     }
 
     #[test]
+    fn popup_density_keeps_menus_inside_small_outputs() {
+        assert_eq!(density_to_fit(300, 200, 250, 150), 0.75);
+        assert_eq!(density_to_fit(200, 100, 250, 150), 1.0);
+    }
+
+    #[test]
     fn popup_uses_light_surface_for_white_theme() {
         fn center_pixel(theme: ThemeKind) -> u32 {
             let (width, height) = (240, 100);
             let mut pixels = vec![0; width * height];
             let mut canvas = Canvas::new(&mut pixels, width as i32, height as i32);
             canvas.clear(Color::TRANSPARENT);
-            draw(&mut canvas, &mut Fonts::new(), &[], false, None, 1.0, theme);
+            draw(
+                &mut canvas,
+                &mut Fonts::new(),
+                &[],
+                false,
+                None,
+                1.0,
+                1.0,
+                theme,
+            );
             pixels[(height / 2 * width + width / 2) as usize]
         }
 

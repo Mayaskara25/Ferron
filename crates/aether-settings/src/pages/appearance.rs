@@ -4,6 +4,7 @@ use aether_themes::{ThemePalette, typography};
 use gpui_kit::{
     base::Selectable,
     component::{Theme, ThemeConfig, button::Button},
+    component::scroll::ScrollableElement,
     *,
 };
 
@@ -12,6 +13,7 @@ pub fn render(
     themes: Vec<Rc<ThemeConfig>>,
     error: Option<String>,
     palette: ThemePalette,
+    wallpaper: AnyElement,
     on_change: impl Fn(Rc<ThemeConfig>, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
     let on_change: Rc<dyn Fn(Rc<ThemeConfig>, &mut Window, &mut App)> = Rc::new(on_change);
@@ -23,35 +25,46 @@ pub fn render(
         .font_family(typography::LABEL)
         .flex()
         .size_full()
-        .flex_col()
-        .gap_4()
-        .p_6()
+        .min_h_0()
+        .overflow_y_scrollbar()
         .child(
-            div()
-                .font_family(typography::HEADING)
-                .text_xl()
-                .child("Appearance"),
-        )
-        .child(
-            div()
-                .font_family(typography::LABEL)
-                .text_sm()
-                .child(format!("Current theme: {current}")),
-        )
-        .children(error.map(|error| {
-            div()
-                .font_family(typography::LABEL)
-                .text_sm()
-                .text_color(rgb(palette.danger))
-                .child(format!("Could not update the Aether theme: {error}"))
-        }))
-        .child(
-            div()
-                .id("appearance-theme-list")
-                .flex_1()
-                .min_h_0()
-                .overflow_y_scroll()
-                .child(div().flex().flex_wrap().gap_3().children(theme_cards)),
+            div().w_full().flex().justify_center().child(
+                div()
+                    .w_full()
+                    .max_w(px(1100.0))
+                    .flex()
+                    .flex_col()
+                    .gap_4()
+                    .p_6()
+                    .child(
+                        div()
+                            .font_family(typography::HEADING)
+                            .text_xl()
+                            .child("Appearance"),
+                    )
+                    .child(
+                        div()
+                            .font_family(typography::LABEL)
+                            .text_sm()
+                            .child(format!("Current theme: {current}")),
+                    )
+                    .children(error.map(|error| {
+                        div()
+                            .font_family(typography::LABEL)
+                            .text_sm()
+                            .text_color(rgb(palette.danger))
+                            .child(format!("Could not update the Aether theme: {error}"))
+                    }))
+                    .child(
+                        div()
+                            .id("appearance-theme-list")
+                            .flex()
+                            .flex_wrap()
+                            .gap_3()
+                            .children(theme_cards),
+                    )
+                    .child(wallpaper),
+            ),
         )
         .into_any_element()
 }

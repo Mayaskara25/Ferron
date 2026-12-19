@@ -1,4 +1,4 @@
-use std::{error::Error, rc::Rc, time::Duration};
+use std::{error::Error, path::PathBuf, rc::Rc, time::Duration};
 
 use crate::{
     components::sidebar::SettingsSidebar,
@@ -9,7 +9,7 @@ use crate::{
         client::{ConnectedNetwork, WifiNetwork},
     },
 };
-use aether_themes::{ThemeKind, ThemeService, typography};
+use aether_themes::{ThemeKind, ThemeService, WallpaperConfig, typography};
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::base::Disableable;
 use gpui_kit::base::{
@@ -63,6 +63,8 @@ pub struct SettingsApp {
     theme: SharedString,
     appearance_error: Option<String>,
     appearance_changed: bool,
+    wallpaper: WallpaperConfig,
+    wallpaper_error: Option<String>,
     wifi: WifiConfig,
     network_dialog: DialogHandle,
     _theme_subscription: Subscription,
@@ -249,6 +251,8 @@ impl SettingsApp {
             theme,
             appearance_error: None,
             appearance_changed: false,
+            wallpaper: WallpaperConfig::load_saved().unwrap_or_default(),
+            wallpaper_error: None,
 
             wifi: WifiConfig {
                 wifi_client: None,
@@ -269,6 +273,54 @@ impl SettingsApp {
             network_dialog,
             _theme_subscription: theme_subscription,
         }
+    }
+
+    fn add_wallpaper(&mut self, cx: &mut Context<Self>) {
+        let rx = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Select Wallpaper".into()),
+        });
+
+        cx.spawn(async move |entity, cx| {
+            let result = rx.await;
+            let _ = entity.update(cx, |this, cx| {
+                match result {
+                    Ok(Ok(Some(paths))) => {
+                        if let Some(path) = paths.into_iter().next() {
+                            this.apply_wallpaper(path, cx);
+                        }
+                    }
+                    Ok(Ok(None)) => {}
+                    Ok(Err(error)) => {
+                        this.wallpaper_error = Some(error.to_string());
+                        cx.notify();
+                    }
+                    Err(error) => {
+                        this.wallpaper_error = Some(error.to_string());
+                        cx.notify();
+                    }
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn apply_wallpaper(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        match self.wallpaper.add_and_apply(path) {
+            Ok(()) => self.wallpaper_error = None,
+            Err(error) => self.wallpaper_error = Some(error.to_string()),
+        }
+        cx.notify();
+    }
+
+    fn remove_wallpaper(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        match self.wallpaper.remove(&path) {
+            Ok(()) => self.wallpaper_error = None,
+            Err(error) => self.wallpaper_error = Some(error.to_string()),
+        }
+        cx.notify();
     }
 
     fn set_theme(&mut self, theme: Rc<gpui_kit::component::ThemeConfig>, cx: &mut Context<Self>) {
@@ -520,11 +572,29 @@ impl Render for SettingsApp {
             SettingsPage::Appearance => {
                 let appearance_error = self.appearance_error.clone();
                 let appearance_app = app.clone();
+                let add_app = app.clone();
+                let apply_app = app.clone();
+                let remove_app = app.clone();
+                let wallpaper = pages::wallpaper::render_section(
+                    self.wallpaper.clone(),
+                    self.wallpaper_error.clone(),
+                    palette,
+                    move |_, cx| {
+                        add_app.update(cx, |this, cx| this.add_wallpaper(cx));
+                    },
+                    move |path, _, cx| {
+                        apply_app.update(cx, |this, cx| this.apply_wallpaper(path, cx));
+                    },
+                    move |path, _, cx| {
+                        remove_app.update(cx, |this, cx| this.remove_wallpaper(path, cx));
+                    },
+                );
                 pages::appearance::render(
                     theme,
                     available_themes,
                     appearance_error,
                     palette,
+                    wallpaper,
                     move |next, _, cx| {
                         appearance_app.update(cx, |this, cx| this.set_theme(next, cx));
                     },

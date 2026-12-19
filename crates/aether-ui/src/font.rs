@@ -1,9 +1,9 @@
 use std::collections::HashMap;
 use std::process::Command;
 
+use swash::FontRef;
 use swash::scale::{Render, ScaleContext, Source};
 use swash::zeno::Format;
-use swash::FontRef;
 
 use crate::gfx::{Canvas, Color};
 
@@ -74,10 +74,7 @@ impl Fonts {
     fn rasterize(&mut self, bold: bool, px: u16, ch: char) -> Option<Glyph> {
         let font = self.face(bold)?;
         let gid = font.charmap().map(ch);
-        let adv = font
-            .glyph_metrics(&[])
-            .scale(px as f32)
-            .advance_width(gid);
+        let adv = font.glyph_metrics(&[]).scale(px as f32).advance_width(gid);
 
         let mut scaler = self
             .scale_ctx

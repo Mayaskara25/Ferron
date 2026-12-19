@@ -1,9 +1,4 @@
-
-use std::{
-    fs,
-    path::PathBuf,
-    process::Command,
-};
+use std::{fs, path::PathBuf, process::Command};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BrightnessState {
@@ -50,13 +45,12 @@ impl BrightnessBackend {
             return Err("Invalid maximum brightness".into());
         }
 
-        let percent = ((current * 100 + maximum / 2) / maximum)
-            .min(100) as u8;
+        let percent = ((current * 100 + maximum / 2) / maximum).min(100) as u8;
 
         Ok(BrightnessState { percent })
     }
 
-     pub fn set(percent: u8) -> Result<BrightnessState, String> {
+    pub fn set(percent: u8) -> Result<BrightnessState, String> {
         let percent = percent.min(100);
 
         let output = Command::new("brightnessctl")

@@ -1,15 +1,8 @@
-
 use aether_themes::ThemeKind;
 
 use crate::gfx::{Canvas, Color, Rect};
 
-pub fn draw(
-    cv: &mut Canvas<'_>,
-    bounds: Rect,
-    enabled: bool,
-    theme: ThemeKind,
-    scale: f32,
-) {
+pub fn draw(cv: &mut Canvas<'_>, bounds: Rect, enabled: bool, theme: ThemeKind, scale: f32) {
     let active = Color::rgb(45, 130, 255);
 
     let inactive = match theme {
@@ -34,18 +27,9 @@ pub fn draw(
         bounds.x + inset
     };
 
-    let knob = Rect::new(
-        knob_x,
-        bounds.y + inset,
-        knob_size,
-        knob_size,
-    );
+    let knob = Rect::new(knob_x, bounds.y + inset, knob_size, knob_size);
 
-    cv.fill_rounded_rect(
-        knob,
-        knob_size as f32 / 2.0,
-        Color::WHITE,
-    );
+    cv.fill_rounded_rect(knob, knob_size as f32 / 2.0, Color::WHITE);
 }
 
 #[cfg(test)]
