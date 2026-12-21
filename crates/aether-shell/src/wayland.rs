@@ -330,11 +330,23 @@ impl ShellApp {
             width,
             bar.scale as f32,
         );
-        self.show_popup(bar_id, 0, PopupKind::Battery, (width, height), anchor_x, 1.0);
+        self.show_popup(
+            bar_id,
+            0,
+            PopupKind::Battery,
+            (width, height),
+            anchor_x,
+            1.0,
+        );
     }
 
     fn open_settings_popup(&mut self, bar_id: u32) {
-        let (width, height) = settings::popup_size();
+        let media_available = self
+            .media_info
+            .as_ref()
+            .is_some_and(|info| info.is_active());
+
+        let (width, height) = settings::popup_size(media_available);
         let Some(bar) = self.bars.get(&bar_id) else {
             return;
         };
@@ -346,7 +358,14 @@ impl ShellApp {
             width,
             bar.scale as f32,
         );
-        self.show_popup(bar_id, 0, PopupKind::Settings, (width, height), anchor_x, 1.0);
+        self.show_popup(
+            bar_id,
+            0,
+            PopupKind::Settings,
+            (width, height),
+            anchor_x,
+            1.0,
+        );
     }
 
     fn show_popup(
@@ -460,6 +479,33 @@ impl ShellApp {
             popup.dirty = true;
             popup.drawn_hash = 0;
             popup.layer.set_size(lw as u32, lh as u32);
+            popup.layer.commit();
+        }
+    }
+
+    fn resize_settings_popup_for_media(&mut self) {
+        let Some(popup) = self.popup.as_ref() else {
+            return;
+        };
+        if popup.kind != PopupKind::Settings {
+            return;
+        }
+
+        let media_available = self
+            .media_info
+            .as_ref()
+            .is_some_and(|info| info.is_active());
+        let (width, height) = settings::popup_size(media_available);
+        if popup.w == width && popup.h == height {
+            return;
+        }
+
+        if let Some(popup) = self.popup.as_mut() {
+            popup.w = width;
+            popup.h = height;
+            popup.dirty = true;
+            popup.drawn_hash = 0;
+            popup.layer.set_size(width as u32, height as u32);
             popup.layer.commit();
         }
     }
@@ -936,6 +982,7 @@ pub fn run(
                             app.media_artwork = None;
                         }
                         app.media_info = info;
+                        app.resize_settings_popup_for_media();
                         app.mark_all_dirty();
                     }
                     MediaUpdate::Artwork {
@@ -1392,7 +1439,10 @@ impl PointerHandler for ShellApp {
                                 event.position.1,
                                 scale,
                             ) {
-                                if self.media_info.is_some()
+                                if self
+                                    .media_info
+                                    .as_ref()
+                                    .is_some_and(|info| info.is_active())
                                     && self
                                         .media_control_tx
                                         .send(MediaRequest { control })

@@ -1,8 +1,9 @@
 use std::{
     cmp::Ordering,
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     fs,
     path::{Path, PathBuf},
+    process::Command,
     sync::{Arc, mpsc},
     thread,
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -17,15 +18,87 @@ use serde::{Deserialize, Serialize};
 use crate::clients::applications::{ApplicationInfo, ApplicationsClient};
 
 const MAX_RESULTS: usize = 50;
+const MAX_FS_DEPTH: usize = 4;
+const MAX_FS_ENTRIES: usize = 12_000;
 const FRECENCY_DECAY_SECONDS: f64 = 14.0 * 24.0 * 60.0 * 60.0;
 const RETAIN_LAUNCH_DAYS: i64 = 180;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LauncherEntryKind {
+    Application,
+    Folder,
+    File,
+}
+
+impl LauncherEntryKind {
+    pub const fn priority_rank(self) -> u8 {
+        match self {
+            Self::Application => 2,
+            Self::Folder => 1,
+            Self::File => 0,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LauncherItem {
+    pub kind: LauncherEntryKind,
+    pub id: String,
+    pub title: String,
+    pub subtitle: String,
+    pub path: Option<PathBuf>,
+    pub executable: String,
+    pub keywords: Vec<String>,
+    pub categories: Vec<String>,
+}
+
+impl LauncherItem {
+    pub fn from_application(app: ApplicationInfo) -> Self {
+        let subtitle = if app.description.trim().is_empty() {
+            app.executable.clone()
+        } else {
+            app.description
+        };
+        Self {
+            kind: LauncherEntryKind::Application,
+            id: app.id,
+            title: app.name,
+            subtitle,
+            path: None,
+            executable: app.executable,
+            keywords: app.keywords,
+            categories: app.categories,
+        }
+    }
+
+    pub fn from_path(kind: LauncherEntryKind, path: PathBuf, home: Option<&Path>) -> Self {
+        let title = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .map(str::to_owned)
+            .unwrap_or_else(|| path.to_string_lossy().into_owned());
+        let subtitle = display_path(&path, home);
+        let id = path.to_string_lossy().into_owned();
+        Self {
+            kind,
+            id,
+            title,
+            subtitle,
+            path: Some(path),
+            executable: String::new(),
+            keywords: Vec::new(),
+            categories: Vec::new(),
+        }
+    }
+}
+
 #[derive(Debug)]
 pub enum SearchUpdate {
-    IndexReady(usize),
+    IndexReady(Vec<LauncherItem>),
+    Recents(Vec<LauncherItem>),
     Results {
         query: String,
-        applications: Vec<ApplicationInfo>,
+        items: Vec<LauncherItem>,
     },
     Error {
         message: String,
@@ -36,7 +109,7 @@ pub enum SearchUpdate {
 
 enum SearchCommand {
     Query(String),
-    Launch(String),
+    Launch(LauncherItem),
     Wake,
     Stop,
 }
@@ -69,9 +142,9 @@ impl SearchWorker {
             .map_err(|_| "Launcher search worker has stopped unexpectedly".to_owned())
     }
 
-    pub fn launch(&self, desktop_id: String) -> Result<(), String> {
+    pub fn launch(&self, item: LauncherItem) -> Result<(), String> {
         self.command_tx
-            .send(SearchCommand::Launch(desktop_id))
+            .send(SearchCommand::Launch(item))
             .map_err(|_| "Launcher search worker has stopped unexpectedly".to_owned())
     }
 
@@ -87,28 +160,35 @@ impl Drop for SearchWorker {
 }
 
 #[derive(Clone)]
-struct IndexedApplication {
-    info: ApplicationInfo,
+struct IndexedEntry {
+    item: LauncherItem,
     matcher_text: String,
 }
 
-impl IndexedApplication {
-    fn new(info: ApplicationInfo) -> Self {
-        let acronym = acronym(&info.name);
-        let matcher_text = [
-            info.name.as_str(),
-            info.executable.as_str(),
-            info.description.as_str(),
-            info.id.as_str(),
-            acronym.as_str(),
-        ]
-        .into_iter()
-        .chain(info.keywords.iter().map(String::as_str))
-        .chain(info.categories.iter().map(String::as_str))
-        .collect::<Vec<_>>()
-        .join(" ");
+impl IndexedEntry {
+    fn new(item: LauncherItem) -> Self {
+        let matcher_text = match item.kind {
+            LauncherEntryKind::Application => {
+                let acronym = acronym(&item.title);
+                [
+                    item.title.as_str(),
+                    item.executable.as_str(),
+                    item.subtitle.as_str(),
+                    item.id.as_str(),
+                    acronym.as_str(),
+                ]
+                .into_iter()
+                .chain(item.keywords.iter().map(String::as_str))
+                .chain(item.categories.iter().map(String::as_str))
+                .collect::<Vec<_>>()
+                .join(" ")
+            }
+            LauncherEntryKind::Folder | LauncherEntryKind::File => {
+                format!("{} {}", item.title, item.subtitle)
+            }
+        };
 
-        Self { info, matcher_text }
+        Self { item, matcher_text }
     }
 }
 
@@ -174,11 +254,18 @@ fn run_worker(
                             });
                         }
                     }
-                    Ok(SearchCommand::Launch(desktop_id)) => {
-                        let _ = updates_tx.send(SearchUpdate::LaunchResult(Err(format!(
-                            "Applications service is unavailable; could not launch {desktop_id}"
-                        ))));
-                    }
+                    Ok(SearchCommand::Launch(item)) => match item.kind {
+                        LauncherEntryKind::Application => {
+                            let _ = updates_tx.send(SearchUpdate::LaunchResult(Err(format!(
+                                "Applications service is unavailable; could not launch {}",
+                                item.id
+                            ))));
+                        }
+                        LauncherEntryKind::Folder | LauncherEntryKind::File => {
+                            let result = open_path_target(item.path.as_deref(), &item.id);
+                            let _ = updates_tx.send(SearchUpdate::LaunchResult(result));
+                        }
+                    },
                     Ok(SearchCommand::Stop) | Err(mpsc::RecvTimeoutError::Disconnected) => return,
                     Ok(SearchCommand::Wake) | Err(mpsc::RecvTimeoutError::Timeout) => {}
                 }
@@ -210,15 +297,36 @@ fn run_worker(
         .map(|count| count.get().clamp(1, 4))
         .unwrap_or(1);
     let mut matcher = Nucleo::new(Config::DEFAULT, wake, Some(thread_count), 1);
-    let application_count = applications.len();
+    let mut apps = Vec::with_capacity(applications.len());
     let injector = matcher.injector();
     for application in applications {
-        injector.push(IndexedApplication::new(application), |item, columns| {
-            columns[0] = Utf32String::from(item.matcher_text.as_str());
+        let item = LauncherItem::from_application(application);
+        apps.push(item.clone());
+        injector.push(IndexedEntry::new(item), |entry, columns| {
+            columns[0] = Utf32String::from(entry.matcher_text.as_str());
         });
     }
-    drop(injector);
-    let _ = updates_tx.send(SearchUpdate::IndexReady(application_count));
+    apps.sort_by_cached_key(|app| app.title.to_lowercase());
+    let _ = updates_tx.send(SearchUpdate::IndexReady(apps));
+    let recent_tx = updates_tx.clone();
+    let launches: HashMap<_, _> = usage
+        .iter()
+        .filter(|(id, _)| id.starts_with('/'))
+        .map(|(id, r)| (id.clone(), r.last_launched))
+        .collect();
+
+    // Index user folders and files in the background so apps remain immediately searchable.
+    let worker = thread::Builder::new()
+        .name("aether-launcher-fs".into())
+        .spawn(move || {
+            let items = home_dir()
+                .map(|home| index_home_entries(&home, &injector, &launches))
+                .unwrap_or_default();
+            let _ = recent_tx.send(SearchUpdate::Recents(items));
+        });
+    if worker.is_err() {
+        let _ = updates_tx.send(SearchUpdate::Recents(vec![]));
+    }
 
     let mut current_query = pending_query.trim().to_owned();
     let mut previous_normalized_query = String::new();
@@ -269,13 +377,20 @@ fn run_worker(
                     send_results(&matcher, &current_query, &usage, &updates_tx);
                 }
             }
-            SearchCommand::Launch(desktop_id) => {
-                let result = runtime.block_on(client.launch_application(&desktop_id));
+            SearchCommand::Launch(item) => {
+                let result = match item.kind {
+                    LauncherEntryKind::Application => {
+                        runtime.block_on(client.launch_application(&item.id))
+                    }
+                    LauncherEntryKind::Folder | LauncherEntryKind::File => {
+                        open_path_target(item.path.as_deref(), &item.id)
+                    }
+                };
                 if result.is_ok() {
-                    record_launch(&mut usage, &desktop_id);
+                    record_launch(&mut usage, &item.id);
                     if let Some(path) = &usage_path {
                         if let Err(error) = save_usage(path, &usage) {
-                            eprintln!("Aether Launcher: could not save application usage: {error}");
+                            eprintln!("Aether Launcher: could not save launcher usage: {error}");
                         }
                     }
                 }
@@ -287,7 +402,7 @@ fn run_worker(
 }
 
 fn send_results(
-    matcher: &Nucleo<IndexedApplication>,
+    matcher: &Nucleo<IndexedEntry>,
     query: &str,
     usage: &HashMap<String, UsageRecord>,
     updates_tx: &mpsc::Sender<SearchUpdate>,
@@ -300,15 +415,16 @@ fn send_results(
         .matched_items(..)
         .enumerate()
         .map(|(fuzzy_rank, item)| {
-            let application = item.data;
-            let priority = match_priority(application, &query);
+            let entry = item.data;
+            let kind_rank = entry.item.kind.priority_rank();
+            let priority = match_priority(entry, &query);
             let frecency = usage
-                .get(&application.info.id)
+                .get(&entry.item.id)
                 .map(|record| frecency_score(record, now))
                 .unwrap_or_default();
             let relevance = 1.0 / (fuzzy_rank as f64 + 1.0) + frecency * 0.05;
 
-            (priority, relevance, application.info.clone())
+            (kind_rank, priority, relevance, entry.item.clone())
         })
         .collect::<Vec<_>>();
 
@@ -316,34 +432,63 @@ fn send_results(
         right
             .0
             .cmp(&left.0)
-            .then_with(|| right.1.partial_cmp(&left.1).unwrap_or(Ordering::Equal))
-            .then_with(|| left.2.name.to_lowercase().cmp(&right.2.name.to_lowercase()))
-            .then_with(|| left.2.id.cmp(&right.2.id))
+            .then_with(|| right.1.cmp(&left.1))
+            .then_with(|| right.2.partial_cmp(&left.2).unwrap_or(Ordering::Equal))
+            .then_with(|| {
+                left.3
+                    .title
+                    .to_lowercase()
+                    .cmp(&right.3.title.to_lowercase())
+            })
+            .then_with(|| left.3.id.cmp(&right.3.id))
     });
 
-    let applications = ranked
+    let items = ranked
         .into_iter()
         .take(MAX_RESULTS)
-        .map(|(_, _, application)| application)
+        .map(|(_, _, _, item)| item)
         .collect();
     let _ = updates_tx.send(SearchUpdate::Results {
         query: result_query,
-        applications,
+        items,
     });
 }
 
-fn match_priority(application: &IndexedApplication, query: &str) -> u8 {
-    let info = &application.info;
-    let name = normalize(&info.name);
-    let executable = normalize(&executable_name(&info.executable));
-    let id = normalize(info.id.trim_end_matches(".desktop"));
-    let description = normalize(&info.description);
-    let keywords = info
+fn match_priority(entry: &IndexedEntry, query: &str) -> u8 {
+    let item = &entry.item;
+    let name = normalize(&item.title);
+    if item.kind != LauncherEntryKind::Application {
+        if name == query {
+            return 100;
+        }
+        if name.starts_with(query) {
+            return 90;
+        }
+        if all_tokens_match(query, |token| {
+            name.split(|character: char| !character.is_alphanumeric())
+                .any(|word| word.starts_with(token))
+        }) {
+            return 80;
+        }
+        let path = normalize(&item.subtitle);
+        if all_tokens_match(query, |token| {
+            path.split(|character: char| !character.is_alphanumeric())
+                .any(|word| word.starts_with(token))
+        }) {
+            return 65;
+        }
+        return 50;
+    }
+
+    let executable = normalize(&executable_name(&item.executable));
+    let id = normalize(item.id.trim_end_matches(".desktop"));
+    let description = normalize(&item.subtitle);
+    let keywords = item
         .keywords
         .iter()
         .map(|value| normalize(value))
         .collect::<Vec<_>>();
-    let categories = info
+    let categories = item
         .categories
         .iter()
         .map(|value| normalize(value))
@@ -372,7 +517,7 @@ fn match_priority(application: &IndexedApplication, query: &str) -> u8 {
     }) {
         return 80;
     }
-    if acronym(&info.name) == query || repeated_initial_match(&name, query) {
+    if acronym(&item.title) == query || repeated_initial_match(&name, query) {
         return 75;
     }
     if description == query || keywords.iter().any(|keyword| keyword == query) {
@@ -395,6 +540,117 @@ fn match_priority(application: &IndexedApplication, query: &str) -> u8 {
     }
 
     50
+}
+
+fn home_dir() -> Option<PathBuf> {
+    std::env::var_os("HOME")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+}
+
+fn display_path(path: &Path, home: Option<&Path>) -> String {
+    if let Some(home) = home {
+        if let Ok(rel) = path.strip_prefix(home) {
+            let rel_str = rel.to_string_lossy();
+            if rel_str.is_empty() {
+                return "~".to_owned();
+            }
+            return format!("~/{rel_str}");
+        }
+    }
+    path.to_string_lossy().into_owned()
+}
+
+fn should_skip_dir_name(name: &str) -> bool {
+    name.starts_with('.')
+        || matches!(
+            name,
+            "node_modules" | "target" | "__pycache__" | "venv" | ".venv" | "dist"
+        )
+}
+
+fn index_home_entries(
+    home: &Path,
+    injector: &nucleo::Injector<IndexedEntry>,
+    launches: &HashMap<String, i64>,
+) -> Vec<LauncherItem> {
+    let mut recent = Vec::new();
+    let mut queue = VecDeque::from([(home.to_path_buf(), 0usize)]);
+    let mut indexed = 0usize;
+
+    while let Some((dir, depth)) = queue.pop_front() {
+        if depth >= MAX_FS_DEPTH || indexed >= MAX_FS_ENTRIES {
+            break;
+        }
+        let Ok(read_dir) = fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in read_dir.flatten() {
+            if indexed >= MAX_FS_ENTRIES {
+                break;
+            }
+            let file_name = entry.file_name();
+            let Some(name_str) = file_name.to_str() else {
+                continue;
+            };
+            if name_str.starts_with('.') {
+                continue;
+            }
+            let Ok(file_type) = entry.file_type() else {
+                continue;
+            };
+            if file_type.is_symlink() {
+                continue;
+            }
+            let path = entry.path();
+            let kind = if file_type.is_dir() {
+                if !should_skip_dir_name(name_str) && depth + 1 < MAX_FS_DEPTH {
+                    queue.push_back((path.clone(), depth + 1));
+                }
+                LauncherEntryKind::Folder
+            } else if file_type.is_file() {
+                LauncherEntryKind::File
+            } else {
+                continue;
+            };
+
+            let item = LauncherItem::from_path(kind, path, Some(home));
+            let opened = launches.get(&item.id).copied();
+            let modified = entry.metadata().and_then(|m| m.modified()).ok();
+            recent.push((opened, modified, item.clone()));
+            injector.push(IndexedEntry::new(item), |entry, columns| {
+                columns[0] = Utf32String::from(entry.matcher_text.as_str());
+            });
+            indexed += 1;
+        }
+    }
+    rank_recent(recent)
+}
+
+fn rank_recent(
+    mut recent: Vec<(Option<i64>, Option<SystemTime>, LauncherItem)>,
+) -> Vec<LauncherItem> {
+    recent.sort_unstable_by_key(|(opened, modified, _)| std::cmp::Reverse((*opened, *modified)));
+    let mut counts = [0usize; 3];
+    recent
+        .into_iter()
+        .filter_map(|(_, _, item)| {
+            let count = &mut counts[item.kind.priority_rank() as usize];
+            *count += 1;
+            (*count <= MAX_RESULTS).then_some(item)
+        })
+        .collect()
+}
+
+fn open_path_target(path: Option<&Path>, fallback: &str) -> Result<(), String> {
+    let target = path
+        .map(|p| p.as_os_str().to_os_string())
+        .unwrap_or_else(|| fallback.into());
+    Command::new("xdg-open")
+        .arg(&target)
+        .spawn()
+        .map(|_| ())
+        .map_err(|error| format!("Failed to open {}: {error}", target.to_string_lossy()))
 }
 
 fn repeated_initial_match(name: &str, query: &str) -> bool {
@@ -527,15 +783,42 @@ fn save_usage(path: &Path, usage: &HashMap<String, UsageRecord>) -> Result<(), S
 mod tests {
     use super::*;
 
-    fn indexed(name: &str, executable: &str, id: &str) -> IndexedApplication {
-        IndexedApplication::new(ApplicationInfo {
+    #[test]
+    fn recents_prioritize_launches_and_limit_each_kind_separately() {
+        use LauncherEntryKind::{File, Folder};
+        let entry = |kind, name: &str| LauncherItem::from_path(kind, name.into(), None);
+        let mut items = vec![
+            (None, Some(UNIX_EPOCH), entry(Folder, "older")),
+            (
+                None,
+                Some(UNIX_EPOCH + Duration::from_secs(1)),
+                entry(Folder, "newer"),
+            ),
+            (Some(1), None, entry(File, "first")),
+            (Some(2), None, entry(File, "last")),
+        ];
+        items.extend((0..MAX_RESULTS).map(|_| (None, None, entry(File, "extra"))));
+        let ranked = rank_recent(items);
+        assert_eq!(ranked.len(), MAX_RESULTS + 2);
+        assert_eq!(
+            ranked
+                .iter()
+                .take(4)
+                .map(|i| i.title.as_str())
+                .collect::<Vec<_>>(),
+            ["last", "first", "newer", "older"]
+        );
+    }
+
+    fn indexed(name: &str, executable: &str, id: &str) -> IndexedEntry {
+        IndexedEntry::new(LauncherItem::from_application(ApplicationInfo {
             id: id.to_owned(),
             name: name.to_owned(),
             description: String::new(),
             executable: executable.to_owned(),
             keywords: Vec::new(),
             categories: Vec::new(),
-        })
+        }))
     }
 
     #[test]
@@ -569,7 +852,11 @@ mod tests {
 
     #[test]
     fn word_prefixes_match_names_and_executables() {
-        let monitor = indexed("System Monitor", "gnome-system-monitor", "monitor.desktop");
+        let monitor = indexed(
+            "System Monitor",
+            "gnome-system-monitor",
+            "org.gnome.Monitor.desktop",
+        );
 
         assert_eq!(match_priority(&monitor, "mon"), 80);
         assert_eq!(match_priority(&monitor, "gnome"), 85);
@@ -578,11 +865,22 @@ mod tests {
     #[test]
     fn keywords_and_categories_are_searchable() {
         let mut browser = indexed("Firefox", "firefox", "firefox.desktop");
-        browser.info.keywords = vec!["web browser".to_owned()];
-        browser.info.categories = vec!["Network".to_owned()];
+        browser.item.keywords = vec!["web browser".to_owned()];
+        browser.item.categories = vec!["Network".to_owned()];
 
         assert_eq!(match_priority(&browser, "web browser"), 70);
         assert_eq!(match_priority(&browser, "network"), 65);
+    }
+
+    #[test]
+    fn priority_orders_apps_then_folders_then_files() {
+        assert!(
+            LauncherEntryKind::Application.priority_rank()
+                > LauncherEntryKind::Folder.priority_rank()
+        );
+        assert!(
+            LauncherEntryKind::Folder.priority_rank() > LauncherEntryKind::File.priority_rank()
+        );
     }
 
     #[test]

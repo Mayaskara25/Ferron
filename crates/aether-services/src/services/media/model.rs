@@ -45,6 +45,13 @@ impl MediaInfo {
     pub fn is_paused(&self) -> bool {
         self.playback_status == PlaybackStatus::Paused
     }
+
+    pub fn is_active(&self) -> bool {
+        matches!(
+            &self.playback_status,
+            PlaybackStatus::Playing | PlaybackStatus::Paused
+        )
+    }
 }
 
 #[cfg(test)]
@@ -83,5 +90,12 @@ mod tests {
         };
         assert!(!info.is_playing());
         assert!(info.is_paused());
+        assert!(info.is_active());
+
+        let info = MediaInfo {
+            playback_status: PlaybackStatus::Stopped,
+            ..MediaInfo::default()
+        };
+        assert!(!info.is_active());
     }
 }

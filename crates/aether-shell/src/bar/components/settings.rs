@@ -67,8 +67,12 @@ pub fn draw(cv: &mut Canvas<'_>, svgs: &mut SvgCache, right_x: i32, bar_h: i32, 
     }
 }
 
-pub fn popup_size() -> (i32, i32) {
-    (320, 436)
+pub fn popup_size(media_available: bool) -> (i32, i32) {
+    if media_available {
+        (320, 436)
+    } else {
+        (320, 352)
+    }
 }
 
 pub fn wifi_toggle_at(x: f64, y: f64) -> bool {
@@ -552,17 +556,19 @@ pub fn draw_popup(
     // NOW PLAYING
     // --------------------------------------------------
 
-    draw_media_card(
-        cv,
-        fonts,
-        svgs,
-        theme,
-        media_info,
-        media_artwork,
-        text,
-        muted,
-        scale,
-    );
+    if media_info.is_some_and(MediaInfo::is_active) {
+        draw_media_card(
+            cv,
+            fonts,
+            svgs,
+            theme,
+            media_info,
+            media_artwork,
+            text,
+            muted,
+            scale,
+        );
+    }
 }
 fn draw_control_card(cv: &mut Canvas<'_>, theme: ThemeKind, bounds: Rect, scale: f32) {
     match theme {
@@ -623,7 +629,7 @@ fn draw_media_card(
     let title_y = card.y + (30.0 * scale).round() as i32;
     let artist_y = card.y + (47.0 * scale).round() as i32;
 
-    let (title, artist, album, playing) = match media {
+    let (title, artist, album, active, playing) = match media {
         Some(info) => (
             if info.title.is_empty() {
                 if info.player.is_empty() {
@@ -636,9 +642,10 @@ fn draw_media_card(
             },
             info.artist.as_str(),
             info.album.as_str(),
+            info.is_active(),
             info.is_playing(),
         ),
-        _ => ("Not Playing", "No active media player", "", false),
+        _ => ("Not Playing", "No active media player", "", false, false),
     };
 
     let title: String = title.chars().take(18).collect();
@@ -653,46 +660,46 @@ fn draw_media_card(
 
     fonts.draw(cv, text_x, artist_y, detail_px, muted, &subtitle);
 
-    // Playback controls.
-    let icon_size = (18.0 * scale).round().max(1.0) as i32;
-    let icon_y = card.y + (MEDIA_CONTROL_CENTER_Y as f32 * scale).round() as i32 - icon_size / 2;
+    if active {
+        let icon_size = (18.0 * scale).round().max(1.0) as i32;
 
-    let control_color = if media.is_some() { text } else { muted };
+        let icon_y =
+            card.y + (MEDIA_CONTROL_CENTER_Y as f32 * scale).round() as i32 - icon_size / 2;
 
-    draw_tinted_svg(
-        cv,
-        svgs,
-        assets::MEDIA_FAST_BACKWARD,
-        card.x + (MEDIA_PREVIOUS_CENTER_X as f32 * scale).round() as i32 - icon_size / 2,
-        icon_y,
-        icon_size,
-        control_color,
-    );
+        draw_tinted_svg(
+            cv,
+            svgs,
+            assets::MEDIA_FAST_BACKWARD,
+            card.x + (MEDIA_PREVIOUS_CENTER_X as f32 * scale).round() as i32 - icon_size / 2,
+            icon_y,
+            icon_size,
+            text,
+        );
 
-    let play_icon = if playing {
-        assets::MEDIA_PAUSE
-    } else {
-        assets::MEDIA_PLAY
-    };
-    draw_tinted_svg(
-        cv,
-        svgs,
-        play_icon,
-        card.x + (MEDIA_PLAY_CENTER_X as f32 * scale).round() as i32 - icon_size / 2,
-        icon_y,
-        icon_size,
-        control_color,
-    );
+        draw_tinted_svg(
+            cv,
+            svgs,
+            if playing {
+                assets::MEDIA_PAUSE
+            } else {
+                assets::MEDIA_PLAY
+            },
+            card.x + (MEDIA_PLAY_CENTER_X as f32 * scale).round() as i32 - icon_size / 2,
+            icon_y,
+            icon_size,
+            text,
+        );
 
-    draw_tinted_svg(
-        cv,
-        svgs,
-        assets::MEDIA_FAST_FORWARD,
-        card.x + (MEDIA_NEXT_CENTER_X as f32 * scale).round() as i32 - icon_size / 2,
-        icon_y,
-        icon_size,
-        control_color,
-    );
+        draw_tinted_svg(
+            cv,
+            svgs,
+            assets::MEDIA_FAST_FORWARD,
+            card.x + (MEDIA_NEXT_CENTER_X as f32 * scale).round() as i32 - icon_size / 2,
+            icon_y,
+            icon_size,
+            text,
+        );
+    }
 }
 
 fn draw_tinted_svg(
@@ -832,13 +839,73 @@ mod tests {
 
     #[test]
     fn media_card_fits_inside_the_settings_popup() {
-        let (_, popup_height) = popup_size();
+        let (_, popup_height) = popup_size(true);
         assert!(MEDIA_Y + MEDIA_HEIGHT <= popup_height - POPUP_OUTER_PAD);
     }
 
     #[test]
-    fn media_card_draws_visible_fallback_when_no_player_is_active() {
-        let (width, height) = popup_size();
+    fn settings_popup_shows_media_card_for_paused_track_but_not_stopped_track() {
+        let mut fonts = Fonts::new();
+        let mut svgs = SvgCache::default();
+
+        let paused = MediaInfo {
+            playback_status: crate::clients::media::PlaybackStatus::Paused,
+            title: "Paused track".to_string(),
+            ..MediaInfo::default()
+        };
+        let stopped = MediaInfo {
+            playback_status: crate::clients::media::PlaybackStatus::Stopped,
+            title: "Stopped track".to_string(),
+            ..MediaInfo::default()
+        };
+
+        let (paused_width, paused_height) = popup_size(paused.is_active());
+        let mut paused_pixels = vec![0; (paused_width * paused_height) as usize];
+        let mut paused_canvas = Canvas::new(&mut paused_pixels, paused_width, paused_height);
+        draw_popup(
+            &mut paused_canvas,
+            &mut fonts,
+            &mut svgs,
+            ThemeKind::Black,
+            None,
+            None,
+            None,
+            None,
+            Some(&paused),
+            None,
+            false,
+            1.0,
+        );
+
+        let (stopped_width, stopped_height) = popup_size(stopped.is_active());
+        let mut stopped_pixels = vec![0; (stopped_width * stopped_height) as usize];
+        let mut stopped_canvas = Canvas::new(&mut stopped_pixels, stopped_width, stopped_height);
+        draw_popup(
+            &mut stopped_canvas,
+            &mut fonts,
+            &mut svgs,
+            ThemeKind::Black,
+            None,
+            None,
+            None,
+            None,
+            Some(&stopped),
+            None,
+            false,
+            1.0,
+        );
+
+        assert_eq!(popup_size(true), (320, 436));
+        assert_eq!(popup_size(false), (320, 352));
+        assert!(
+            paused_canvas.blur_rects.len() > stopped_canvas.blur_rects.len(),
+            "paused media card should register its own blur region"
+        );
+    }
+
+    #[test]
+    fn media_card_draws_visible_fallback_without_track_metadata() {
+        let (width, height) = popup_size(true);
         let mut pixels = vec![0; (width * height) as usize];
         let mut canvas = Canvas::new(&mut pixels, width, height);
         let mut fonts = Fonts::new();
@@ -867,7 +934,7 @@ mod tests {
 
     #[test]
     fn media_card_renders_loaded_cover_art() {
-        let (width, height) = popup_size();
+        let (width, height) = popup_size(true);
         let mut pixels = vec![0; (width * height) as usize];
         let artwork = super::super::media::MediaArtwork {
             size: 1,

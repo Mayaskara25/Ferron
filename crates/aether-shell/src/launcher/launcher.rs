@@ -5,8 +5,8 @@ use aether_ui::{
 };
 
 use super::icons::AppIconCache;
+use super::search::{LauncherEntryKind, LauncherItem};
 use crate::bar::components::utils::{black_blur, white_blur};
-use crate::clients::applications::ApplicationInfo;
 
 const BAR_WIDTH: i32 = 460;
 const INITIAL_BAR_WIDTH: i32 = 620;
@@ -20,6 +20,21 @@ const ROW_WIDTH: i32 =
 const RESULTS_ROW_HEIGHT: i32 = 42;
 const RESULTS_PADDING: i32 = 10;
 const MAX_VISIBLE_RESULTS: usize = 6;
+
+use LauncherEntryKind as Kind;
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Hit {
+    Action(Kind),
+    Item(usize),
+}
+
+pub fn layout(mode: Option<Kind>) -> (usize, usize) {
+    if mode == Some(Kind::Application) {
+        (5, 3)
+    } else {
+        (1, MAX_VISIBLE_RESULTS)
+    }
+}
 
 const OUTER_PAD: i32 = 4;
 
@@ -51,9 +66,13 @@ pub fn draw(
     cursor: usize,
     focused: bool,
     actions_progress: f32,
-    applications: &[ApplicationInfo],
+    items: &[LauncherItem],
     selected_index: usize,
     search_status: Option<&str>,
+    mode: Option<Kind>,
+    hover: Option<Kind>,
+    result_start: usize,
+    hits: &mut Vec<(Rect, Hit)>,
     scale: f32,
 ) {
     let actions_progress = actions_progress.clamp(0.0, 1.0);
@@ -68,15 +87,19 @@ pub fn draw(
     let visible_row_w =
         initial_row_w + ((row_w - initial_row_w) as f32 * actions_progress).round() as i32;
     let x = (cv.w - visible_row_w) / 2;
-    let panel_visible = !query.trim().is_empty();
-    let result_start = selected_index.saturating_sub(MAX_VISIBLE_RESULTS - 1);
-    let result_end = applications
-        .len()
-        .min(result_start.saturating_add(MAX_VISIBLE_RESULTS));
-    let visible_results = result_end.saturating_sub(result_start);
-    let status_row = panel_visible && applications.is_empty();
-    let footer_row = panel_visible && !applications.is_empty() && search_status.is_some();
-    let result_rows = if status_row { 1 } else { visible_results };
+    hits.clear();
+    let panel_visible = mode.is_some() || !query.trim().is_empty();
+    let (cols, rows) = layout(mode);
+    let grid = cols > 1;
+    let result_end = items.len().min(result_start + cols * rows);
+    let visible_results = result_end.saturating_sub(result_start).div_ceil(cols);
+    let status_row = panel_visible && items.is_empty();
+    let footer_row = panel_visible && !items.is_empty() && search_status.is_some();
+    let result_rows = if status_row {
+        1
+    } else {
+        visible_results * if grid { 2 } else { 1 }
+    };
     let panel_h = if panel_visible {
         let total_rows = result_rows + if footer_row { 1 } else { 0 };
         ((RESULTS_PADDING * 2 + RESULTS_ROW_HEIGHT * total_rows as i32) as f32 * scale).round()
@@ -84,10 +107,9 @@ pub fn draw(
     } else {
         0
     };
-    let max_panel_h = ((RESULTS_PADDING * 2 + RESULTS_ROW_HEIGHT * MAX_VISIBLE_RESULTS as i32)
-        as f32
-        * scale)
-        .round() as i32;
+    let max_panel_h =
+        ((RESULTS_PADDING * 2 + RESULTS_ROW_HEIGHT * MAX_VISIBLE_RESULTS as i32) as f32 * scale)
+            .round() as i32;
     // Keep the search header vertically anchored so typing never shifts the input bar.
     let y = ((cv.h - (bar_h + max_panel_h)) / 2).max((24.0 * scale).round() as i32);
 
@@ -147,7 +169,12 @@ pub fn draw(
     let text_height = fonts.cap_height(font_px).round() as i32;
     let baseline_y = y + (bar_h + text_height) / 2;
     if query.is_empty() {
-        let placeholder = "Search applications, files and more...";
+        let placeholder = match hover.or(mode) {
+            Some(Kind::Application) => "All applications",
+            Some(Kind::Folder) => "Recent folders",
+            Some(Kind::File) => "Recent files",
+            None => "Search applications, files and more...",
+        };
         fonts.draw(cv, text_x, baseline_y, font_px, muted_color, placeholder);
     } else {
         fonts.draw(cv, text_x, baseline_y, font_px, text_color, query);
@@ -184,44 +211,59 @@ pub fn draw(
     if actions_progress > 0.0 {
         let action_size = (ACTION_SIZE as f32 * scale).round() as i32;
         let action_gap = (ACTION_GAP as f32 * scale).round() as i32;
-        let input_action_gap = (INPUT_ACTION_GAP as f32 * scale).round() as i32;
-        let action_icon_size = (24.0 * scale).round().max(1.0) as i32;
-        let action_icons = [
-            assets::MEDIA_FILE,
-            assets::MEDIA_FOLDER,
-            assets::MEDIA_COPY,
-            assets::MEDIA_APPS,
+        let input_gap = (INPUT_ACTION_GAP as f32 * scale).round() as i32;
+
+        let icon_size = (24.0 * scale).round().max(1.0) as i32;
+
+        let start_x = x + bar_w + input_gap;
+        let step = action_size + action_gap;
+
+        let actions = [
+            (Some(Kind::Application), assets::MEDIA_APPS),
+            (Some(Kind::Folder), assets::MEDIA_FOLDER),
+            (None, assets::MEDIA_COPY),
+            (Some(Kind::File), assets::MEDIA_FILE),
         ];
 
-        for (index, icon) in action_icons.into_iter().enumerate() {
-            let item_progress =
-                (actions_progress * ACTION_COUNT as f32 - index as f32).clamp(0.0, 1.0);
-            if item_progress == 0.0 {
+        for (index, (kind, icon)) in actions.into_iter().enumerate() {
+            let index = index as i32;
+            let progress = (actions_progress * 4.0 - index as f32).clamp(0.0, 1.0);
+
+            if progress <= 0.0 {
                 continue;
             }
-            let button_size = (action_size as f32 * item_progress).round().max(1.0) as i32;
-            let button_center_x = x
-                + bar_w
-                + input_action_gap
-                + index as i32 * (action_size + action_gap)
-                + (action_size as f32 * item_progress / 2.0).round() as i32;
-            let button_center_y = y + bar_h / 2;
-            let button_x = button_center_x - button_size / 2;
-            let button_y = button_center_y - button_size / 2;
-            let button = Rect::new(button_x, button_y, button_size, button_size);
 
-            launcher_blur(cv, button, button_size as f32 / 2.0, theme);
+            let center_x = start_x + index * step + action_size / 2;
 
-            let icon_size = (action_icon_size as f32 * item_progress).round().max(1.0) as i32;
-            let icon_x = button_center_x - icon_size / 2;
-            let icon_y = button_center_y - icon_size / 2;
+            let center_y = y + bar_h / 2;
+
+            let size = (action_size as f32 * progress).round().max(1.0) as i32;
+
+            let button = Rect::new(center_x - size / 2, center_y - size / 2, size, size);
+
+            launcher_blur(cv, button, size as f32 / 2.0, theme);
+
+            if let Some(kind) = kind {
+                hits.push((button, Hit::Action(kind)));
+                if hover == Some(kind) || mode == Some(kind) {
+                    cv.fill_rounded_rect(button, size as f32 / 2., Color::rgba(80, 150, 245, 65));
+                }
+            }
+            let glyph_size = (icon_size as f32 * progress).round().max(1.0) as i32;
+
             if let Some(pixels) = svg.get_or_render(
                 icon,
                 assets::svg_data(icon),
-                icon_size as u32,
-                icon_size as u32,
+                glyph_size as u32,
+                glyph_size as u32,
             ) {
-                cv.blit_premul(icon_x, icon_y, icon_size, icon_size, pixels);
+                cv.blit_premul(
+                    center_x - glyph_size / 2,
+                    center_y - glyph_size / 2,
+                    glyph_size,
+                    glyph_size,
+                    pixels,
+                );
             }
         }
     }
@@ -232,7 +274,12 @@ pub fn draw(
         let panel_y = y + bar_h;
 
         if status_row {
-            let message = search_status.unwrap_or("No matching applications");
+            let message = search_status.unwrap_or(match mode {
+                Some(Kind::Folder) => "No recent folders",
+                Some(Kind::File) => "No recent files",
+                Some(Kind::Application) => "No applications available",
+                None => "No matches",
+            });
             let font_px = (13.0 * scale).round().clamp(8.0, 256.0) as u16;
             let baseline_y = panel_y + panel_h / 2 + fonts.cap_height(font_px).round() as i32 / 2;
             draw_truncated(
@@ -248,16 +295,25 @@ pub fn draw(
         } else {
             let row_height = (RESULTS_ROW_HEIGHT as f32 * scale).round() as i32;
             let padding = (RESULTS_PADDING as f32 * scale).round() as i32;
-            let icon_size = (26.0 * scale).round() as i32;
-            let name_font = (14.0 * scale).round().clamp(8.0, 256.0) as u16;
+            let icon_size = (if grid { 40.0 } else { 26.0 } * scale).round() as i32;
+            let name_font = (if grid { 12.0 } else { 14.0 } * scale)
+                .round()
+                .clamp(8.0, 256.0) as u16;
             let subtitle_font = (11.0 * scale).round().clamp(8.0, 256.0) as u16;
             let row_x = panel_x + padding;
             let row_width = (panel_w - padding * 2).max(0);
 
-            for (visible_index, application_index) in (result_start..result_end).enumerate() {
-                let application = &applications[application_index];
-                let row_y = panel_y + padding + visible_index as i32 * row_height;
-                let selected = application_index == selected_index;
+            for (visible_index, item_index) in (result_start..result_end).enumerate() {
+                let item = &items[item_index];
+                let row_height = row_height * if grid { 2 } else { 1 };
+                let row_width = row_width / cols as i32;
+                let row_x = row_x + (visible_index % cols) as i32 * row_width;
+                let row_y = panel_y + padding + (visible_index / cols) as i32 * row_height;
+                hits.push((
+                    Rect::new(row_x, row_y, row_width, row_height),
+                    Hit::Item(item_index),
+                ));
+                let selected = item_index == selected_index;
                 if selected {
                     let selection_color = match theme {
                         ThemeKind::Black => Color::rgba(255, 255, 255, 28),
@@ -270,38 +326,107 @@ pub fn draw(
                     );
                 }
 
-                let icon_x = row_x + (8.0 * scale).round() as i32;
-                let icon_y = row_y + (row_height - icon_size) / 2;
-                let icon_radius = (7.0 * scale).round();
-                if let Some(pixels) =
-                    app_icons.get_or_load(&application.id, icon_size as u32, icon_radius)
-                {
-                    cv.blit_premul(icon_x, icon_y, icon_size, icon_size, pixels);
+                let icon_x = if grid {
+                    row_x + (row_width - icon_size) / 2
                 } else {
-                    let icon_color = application_icon_color(&application.id);
-                    cv.fill_rounded_rect(
-                        Rect::new(icon_x, icon_y, icon_size, icon_size),
-                        icon_radius,
-                        icon_color,
-                    );
-                    let initial = application
-                        .name
-                        .chars()
-                        .next()
-                        .map(|character| character.to_uppercase().collect::<String>())
-                        .unwrap_or_else(|| "?".to_owned());
-                    let initial_width = fonts.measure_styled(false, name_font, &initial).0;
-                    let initial_height = fonts.cap_height(name_font).round() as i32;
-                    fonts.draw(
-                        cv,
-                        icon_x + (icon_size - initial_width) / 2,
-                        icon_y + (icon_size + initial_height) / 2,
-                        name_font,
-                        Color::WHITE,
-                        &initial,
-                    );
+                    row_x + (8.0 * scale).round() as i32
+                };
+                let icon_y = row_y
+                    + if grid {
+                        (10. * scale).round() as i32
+                    } else {
+                        (row_height - icon_size) / 2
+                    };
+                let icon_radius = (7.0 * scale).round();
+                match item.kind {
+                    LauncherEntryKind::Application => {
+                        if let Some(pixels) =
+                            app_icons.get_or_load(&item.id, icon_size as u32, icon_radius)
+                        {
+                            cv.blit_premul(icon_x, icon_y, icon_size, icon_size, pixels);
+                        } else {
+                            let icon_color = application_icon_color(&item.id);
+                            cv.fill_rounded_rect(
+                                Rect::new(icon_x, icon_y, icon_size, icon_size),
+                                icon_radius,
+                                icon_color,
+                            );
+                            let initial = item
+                                .title
+                                .chars()
+                                .next()
+                                .map(|character| character.to_uppercase().collect::<String>())
+                                .unwrap_or_else(|| "?".to_owned());
+                            let initial_width = fonts.measure_styled(false, name_font, &initial).0;
+                            let initial_height = fonts.cap_height(name_font).round() as i32;
+                            fonts.draw(
+                                cv,
+                                icon_x + (icon_size - initial_width) / 2,
+                                icon_y + (icon_size + initial_height) / 2,
+                                name_font,
+                                Color::WHITE,
+                                &initial,
+                            );
+                        }
+                    }
+                    LauncherEntryKind::Folder | LauncherEntryKind::File => {
+                        let badge_bg = match (item.kind, theme) {
+                            (LauncherEntryKind::Folder, ThemeKind::Black) => {
+                                Color::rgba(96, 165, 250, 48)
+                            }
+                            (LauncherEntryKind::Folder, ThemeKind::White) => {
+                                Color::rgba(37, 99, 235, 32)
+                            }
+                            (LauncherEntryKind::File, ThemeKind::Black) => {
+                                Color::rgba(255, 255, 255, 28)
+                            }
+                            (LauncherEntryKind::File, ThemeKind::White) => {
+                                Color::rgba(15, 23, 42, 20)
+                            }
+                            _ => Color::TRANSPARENT,
+                        };
+                        cv.fill_rounded_rect(
+                            Rect::new(icon_x, icon_y, icon_size, icon_size),
+                            icon_radius,
+                            badge_bg,
+                        );
+                        let svg_key = if item.kind == LauncherEntryKind::Folder {
+                            assets::MEDIA_FOLDER
+                        } else {
+                            assets::MEDIA_FILE
+                        };
+                        let glyph_size = (16.0 * scale).round().max(1.0) as i32;
+                        let glyph_x = icon_x + (icon_size - glyph_size) / 2;
+                        let glyph_y = icon_y + (icon_size - glyph_size) / 2;
+                        if let Some(pixels) = svg.get_or_render(
+                            svg_key,
+                            assets::svg_data(svg_key),
+                            glyph_size as u32,
+                            glyph_size as u32,
+                        ) {
+                            cv.blit_premul(glyph_x, glyph_y, glyph_size, glyph_size, pixels);
+                        }
+                    }
                 }
 
+                if grid {
+                    let max_width = row_width - (10. * scale).round() as i32;
+                    let width = fonts
+                        .measure_styled(false, name_font, &item.title)
+                        .0
+                        .min(max_width);
+                    draw_truncated(
+                        cv,
+                        fonts,
+                        row_x + (row_width - width) / 2,
+                        row_y + (69. * scale).round() as i32,
+                        name_font,
+                        text_color,
+                        &item.title,
+                        max_width,
+                    );
+                    continue;
+                }
                 let text_x = icon_x + icon_size + (11.0 * scale).round() as i32;
                 let has_open_action = selected;
                 let open_width = if has_open_action {
@@ -318,15 +443,10 @@ pub fn draw(
                     name_baseline,
                     name_font,
                     text_color,
-                    &application.name,
+                    &item.title,
                     text_width,
                 );
 
-                let subtitle = if application.description.trim().is_empty() {
-                    application.executable.as_str()
-                } else {
-                    application.description.as_str()
-                };
                 let subtitle_baseline = row_y + (row_height / 2) + (13.0 * scale).round() as i32;
                 draw_truncated(
                     cv,
@@ -335,19 +455,9 @@ pub fn draw(
                     subtitle_baseline,
                     subtitle_font,
                     muted_color,
-                    subtitle,
+                    &item.subtitle,
                     text_width,
                 );
-
-                if has_open_action {
-                    let open_text = "Open";
-                    let open_font = (11.0 * scale).round().clamp(8.0, 256.0) as u16;
-                    let open_text_width = fonts.measure_styled(false, open_font, open_text).0;
-                    let open_x = panel_x + panel_w - padding - open_text_width;
-                    let open_y =
-                        row_y + (row_height / 2) + fonts.cap_height(open_font).round() as i32 / 2;
-                    fonts.draw(cv, open_x, open_y, open_font, muted_color, open_text);
-                }
             }
 
             if footer_row {
@@ -355,7 +465,7 @@ pub fn draw(
                 let font_px = (11.0 * scale).round().clamp(8.0, 256.0) as u16;
                 let footer_y = panel_y
                     + padding
-                    + visible_results as i32 * row_height
+                    + result_rows as i32 * row_height
                     + (row_height / 2)
                     + fonts.cap_height(font_px).round() as i32 / 2;
                 draw_truncated(
@@ -420,4 +530,41 @@ fn draw_truncated(
         visible.push_str("...");
     }
     fonts.draw(cv, x, baseline_y, font_px, color, &visible);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn expanded_grid_exposes_last_app_without_action_targets() {
+        let mut pixels = vec![0; 800 * 500];
+        let mut canvas = Canvas::with_scale(&mut pixels, 800, 500, 1.);
+        let mut item = LauncherItem::from_path(Kind::Application, "Example".into(), None);
+        item.id.clear();
+        let mut hits = Vec::new();
+        draw(
+            &mut canvas,
+            &mut Fonts::new(),
+            &mut SvgCache::default(),
+            &mut AppIconCache::default(),
+            ThemeKind::Black,
+            "",
+            0,
+            true,
+            0.,
+            &vec![item; 16],
+            15,
+            None,
+            Some(Kind::Application),
+            None,
+            5,
+            &mut hits,
+            1.,
+        );
+        assert_eq!(hits.len(), 11);
+        assert_eq!(hits[0].0.w * 5, INITIAL_BAR_WIDTH - 2 * RESULTS_PADDING);
+        assert!(matches!(hits.last().unwrap().1, Hit::Item(15)));
+        assert_eq!(hits[0].0.y, hits[4].0.y);
+        assert!(hits[5].0.y > hits[4].0.y);
+    }
 }

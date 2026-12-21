@@ -1,6 +1,11 @@
 use std::time::{Duration, Instant};
 
-use crate::clients::applications::ApplicationInfo;
+use super::icons::AppIconCache;
+use super::search::{LauncherItem, SearchUpdate, SearchWorker};
+use super::{
+    launcher::{Hit, layout},
+    search::LauncherEntryKind as Kind,
+};
 use aether_themes::ThemeKind;
 use aether_ui::{
     font::Fonts,
@@ -45,9 +50,6 @@ use wayland_protocols::wp::fractional_scale::v1::client::{
 use wayland_protocols::wp::viewporter::client::{
     wp_viewport::WpViewport, wp_viewporter::WpViewporter,
 };
-
-use super::icons::AppIconCache;
-use super::search::{SearchUpdate, SearchWorker};
 
 fn previous_char_boundary(text: &str, cursor: usize) -> usize {
     text[..cursor]
@@ -182,7 +184,13 @@ struct LauncherApp {
     actions_progress: f32,
     actions_animation: Option<(Instant, f32, f32)>,
     search: SearchWorker,
-    applications: Vec<ApplicationInfo>,
+    mode: Option<Kind>,
+    hover: Option<Kind>,
+    hits: Vec<(Rect, Hit)>,
+    apps: Vec<LauncherItem>,
+    recents: Option<Vec<LauncherItem>>,
+    start: usize,
+    items: Vec<LauncherItem>,
     selected_index: usize,
     index_ready: bool,
     search_pending: bool,
@@ -194,37 +202,101 @@ struct LauncherApp {
 }
 
 impl LauncherApp {
+    fn launch_selected(&mut self) -> bool {
+        if self.launch_pending {
+            return false;
+        }
+        if let Some(item) = self.items.get(self.selected_index).cloned() {
+            match self.search.launch(item) {
+                Ok(()) => {
+                    self.launch_pending = true;
+                    self.search_error = None;
+                }
+                Err(error) => self.search_error = Some(error),
+            }
+            true
+        } else {
+            false
+        }
+    }
+    fn browse(&mut self, mode: Option<Kind>) {
+        self.mode = mode;
+        self.selected_index = 0;
+        self.start = 0;
+        self.items = match mode {
+            Some(Kind::Application) => self.apps.clone(),
+            Some(kind) => self
+                .recents
+                .iter()
+                .flatten()
+                .filter(|item| item.kind == kind)
+                .cloned()
+                .collect(),
+            None => vec![],
+        };
+        self.search_pending = match mode {
+            Some(Kind::Application) => !self.index_ready,
+            Some(_) => self.recents.is_none(),
+            None => false,
+        };
+        self.dirty = true;
+    }
+    fn hit(&self, (x, y): (f64, f64)) -> Option<Hit> {
+        let scale = self.scale.max(1.);
+        let (x, y) = ((x * scale) as i32, (y * scale) as i32);
+        self.hits
+            .iter()
+            .find(|(r, _)| x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h)
+            .map(|(_, hit)| *hit)
+    }
+    fn update_hover(&mut self) {
+        let hover = match self.pointer_position.and_then(|p| self.hit(p)) {
+            Some(Hit::Action(kind)) if self.mode.is_none() => Some(kind),
+            _ => None,
+        };
+        self.dirty |= self.hover != hover;
+        self.hover = hover;
+    }
     fn handle_key_event(&mut self, event: KeyEvent) {
         let previous_query = self.query.clone();
         let changed = match event.keysym {
+            Keysym::BackSpace if self.mode.is_some() => {
+                self.browse(None);
+                self.animate_actions_to(1.0);
+                true
+            }
             Keysym::Escape => {
                 self.closed = true;
                 false
             }
-            Keysym::Return if !self.launch_pending => {
-                if let Some(application) = self.applications.get(self.selected_index) {
-                    match self.search.launch(application.id.clone()) {
-                        Ok(()) => {
-                            self.launch_pending = true;
-                            self.search_error = None;
-                        }
-                        Err(error) => self.search_error = Some(error),
+            Keysym::Return if !self.launch_pending => self.launch_selected(),
+            Keysym::Up | Keysym::Down if !self.items.is_empty() => {
+                let (cols, _) = layout(self.mode);
+                let len = self.items.len();
+                self.selected_index = if event.keysym == Keysym::Up {
+                    if self.selected_index < cols {
+                        len - 1
+                    } else {
+                        self.selected_index - cols
                     }
-                    true
+                } else if self.selected_index / cols == (len - 1) / cols {
+                    0
                 } else {
-                    false
-                }
-            }
-            Keysym::Up if !self.applications.is_empty() => {
-                self.selected_index = if self.selected_index == 0 {
-                    self.applications.len() - 1
-                } else {
-                    self.selected_index - 1
+                    (self.selected_index + cols).min(len - 1)
                 };
                 true
             }
-            Keysym::Down if !self.applications.is_empty() => {
-                self.selected_index = (self.selected_index + 1) % self.applications.len();
+            Keysym::Left | Keysym::Right
+                if self.mode == Some(Kind::Application) && !self.items.is_empty() =>
+            {
+                let len = self.items.len();
+                self.selected_index = (self.selected_index
+                    + if event.keysym == Keysym::Left {
+                        len - 1
+                    } else {
+                        1
+                    })
+                    % len;
                 true
             }
             Keysym::BackSpace if self.modifiers.ctrl => {
@@ -263,11 +335,9 @@ impl LauncherApp {
             _ => false,
         };
         if self.query != previous_query {
+            self.browse(None);
+            self.hover = None;
             self.animate_actions_to(0.0);
-            if self.query.trim().is_empty() {
-                self.applications.clear();
-                self.selected_index = 0;
-            }
             self.search_error = None;
             self.launch_pending = false;
             self.search_pending = !self.query.trim().is_empty();
@@ -313,16 +383,26 @@ impl LauncherApp {
                 }
             };
             match update {
-                SearchUpdate::IndexReady(_) => {
+                SearchUpdate::Recents(items) => {
+                    self.recents = Some(items);
+                    if matches!(self.mode, Some(Kind::Folder | Kind::File)) {
+                        self.browse(self.mode);
+                    }
+                }
+                SearchUpdate::IndexReady(apps) => {
+                    self.apps = apps;
                     self.index_ready = true;
+                    if self.mode == Some(Kind::Application) {
+                        self.browse(self.mode);
+                    }
                     self.search_error = None;
                     self.dirty = true;
                 }
-                SearchUpdate::Results {
-                    query,
-                    applications,
-                } if query.trim() == self.query.trim() => {
-                    self.applications = applications;
+                SearchUpdate::Results { query, items }
+                    if self.mode.is_none() && query.trim() == self.query.trim() =>
+                {
+                    self.items = items;
+                    self.start = 0;
                     self.selected_index = 0;
                     self.search_pending = false;
                     self.search_error = None;
@@ -377,6 +457,9 @@ impl LauncherApp {
         let blur_rects = {
             let mut canvas = Canvas::with_scale(pixels, pw, ph, scale as f32);
             canvas.clear(Color::TRANSPARENT);
+            let (cols, rows) = layout(self.mode);
+            let row = self.selected_index / cols;
+            self.start = (self.start / cols).clamp((row + 1).saturating_sub(rows), row) * cols;
             super::launcher::draw(
                 &mut canvas,
                 &mut self.fonts,
@@ -387,16 +470,19 @@ impl LauncherApp {
                 self.cursor,
                 true,
                 self.actions_progress,
-                &self.applications,
+                &self.items,
                 self.selected_index,
                 self.search_error
                     .as_deref()
                     .or_else(|| (!self.index_ready).then_some("Loading applications..."))
                     .or_else(|| {
-                        (self.search_pending && self.applications.is_empty())
-                            .then_some("Searching...")
+                        (self.search_pending && self.items.is_empty()).then_some("Searching...")
                     })
-                    .or_else(|| self.launch_pending.then_some("Opening application...")),
+                    .or_else(|| self.launch_pending.then_some("Opening...")),
+                self.mode,
+                self.hover,
+                self.start,
+                &mut self.hits,
                 scale as f32,
             );
             std::mem::take(&mut canvas.blur_rects)
@@ -427,6 +513,7 @@ impl LauncherApp {
             return;
         }
         self.layer.commit();
+        self.update_hover();
     }
 
     fn advance_actions_animation(&mut self) {
@@ -686,10 +773,47 @@ impl PointerHandler for LauncherApp {
                         .is_none_or(|position| position != event.position);
                     self.pointer_position = Some(event.position);
                 }
+                PointerEventKind::Press { button: 0x110, .. } => match self.hit(event.position) {
+                    Some(Hit::Action(kind)) if self.query.is_empty() && self.mode.is_none() => {
+                        self.browse(Some(kind));
+                        self.animate_actions_to(0.0);
+                    }
+                    Some(Hit::Item(i)) if i < self.items.len() => {
+                        self.selected_index = i;
+                        self.launch_selected();
+                        self.dirty = true;
+                    }
+                    _ => {}
+                },
+                PointerEventKind::Axis { vertical, .. }
+                    if vertical.absolute != 0. && !self.items.is_empty() =>
+                {
+                    let (cols, rows) = layout(self.mode);
+                    let max = self.items.len().div_ceil(cols).saturating_sub(rows) * cols;
+                    self.start = if vertical.absolute > 0. {
+                        (self.start + cols).min(max)
+                    } else {
+                        self.start.saturating_sub(cols)
+                    };
+                    self.selected_index = self
+                        .selected_index
+                        .clamp(self.start, self.start + cols * rows - 1);
+                    self.dirty = true;
+                }
                 _ => {}
             }
+            let hit = self.pointer_position.and_then(|p| self.hit(p));
+            self.update_hover();
+            if matches!(event.kind, PointerEventKind::Motion { .. }) {
+                if let Some(Hit::Item(i)) = hit {
+                    if i < self.items.len() && i != self.selected_index {
+                        self.selected_index = i;
+                        self.dirty = true;
+                    }
+                }
+            }
         }
-        if moved && self.query.is_empty() && self.actions_progress < 1.0 {
+        if moved && self.mode.is_none() && self.query.is_empty() && self.actions_progress < 1.0 {
             self.animate_actions_to(1.0);
             self.dirty = true;
         }
@@ -768,7 +892,13 @@ pub fn run() {
         actions_progress: 0.0,
         actions_animation: None,
         search: SearchWorker::start(),
-        applications: Vec::new(),
+        mode: None,
+        hover: None,
+        hits: vec![],
+        apps: vec![],
+        recents: None,
+        start: 0,
+        items: Vec::new(),
         selected_index: 0,
         index_ready: false,
         search_pending: false,
@@ -789,7 +919,10 @@ pub fn run() {
         app.poll_search_updates();
         app.advance_actions_animation();
         app.draw();
-        let timeout = if app.actions_animation.is_some() || app.search_pending || app.launch_pending
+        let timeout = if app.dirty
+            || app.actions_animation.is_some()
+            || app.search_pending
+            || app.launch_pending
         {
             Some(Duration::from_millis(16))
         } else {

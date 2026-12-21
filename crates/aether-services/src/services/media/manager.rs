@@ -1,6 +1,6 @@
 use std::{collections::HashMap, sync::Mutex};
 
-use zbus::{Connection, Proxy, zvariant::OwnedValue};
+use zbus::{Connection, Proxy, OwnedVariant};
 
 use super::model::{MediaInfo, PlaybackStatus};
 
@@ -83,7 +83,7 @@ impl MediaManager {
             .await
             .map_err(|error| format!("Failed to read playback status: {error}"))?;
 
-        let metadata: HashMap<String, OwnedValue> = proxy
+        let metadata: HashMap<String, OwnedVariant> = proxy
             .get_property("Metadata")
             .await
             .map_err(|error| format!("Failed to read metadata: {error}"))?;
