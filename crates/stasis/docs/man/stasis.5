@@ -1,0 +1,505 @@
+.TH STASIS 5 "October 2026" "Stasis 1.7.0" "File Formats"
+.SH NAME
+stasis \- configuration format for the Stasis idle manager
+.SH SYNOPSIS
+Configuration file written in \fBrune-cfg\fR.
+.SH DESCRIPTION
+Stasis reads a single configuration file containing:
+.IP \(bu 2
+A base \fBdefault\fR configuration.
+.IP \(bu 2
+Optional profile blocks (e.g. \fBgaming\fR, \fBwork\fR).
+.PP
+Configuration defines global knobs (inhibitors, debounce, notifications) and
+an ordered plan of steps. Steps are executed strictly in file order.
+
+Stasis supports plan sources:
+.IP \(bu 2
+Desktop plan (from step blocks directly under \fBdefault:\fR).
+.IP \(bu 2
+Laptop AC plan (from \fBdefault:\fR \-> \fBac:\fR).
+.IP \(bu 2
+Laptop battery plan (from \fBdefault:\fR \-> \fBbattery:\fR).
+
+Profiles may override globals and steps using \fBoverlay\fR or \fBfresh\fR mode.
+.PP
+Stasis creates a missing user config on first run. Existing configs are never
+rewritten, migrated, or backed up. Omitted settings use built-in defaults in
+memory; explicit values are preserved. Edit the config and run
+\fBstasis reload\fR to apply changes.
+.PP
+Legacy \fBenable_loginctl\fR and \fBlisten_browser_dbus_inhibit\fR names remain
+readable as aliases for \fBenable_loginctl_integration\fR and
+\fBenable_dbus_inhibit\fR. Current names take precedence when both are present.
+
+.SH GLOBAL KEYS
+Global keys live directly under a config block (typically \fBdefault:\fR or a profile).
+
+.TP
+.B enable_loginctl_integration true|false
+Controls optional login1 sleep/wake integration through systemd-logind or elogind.
+.PP
+When enabled, Stasis subscribes to \fBPrepareForSleep\fR on the login1 manager.
+The existing key name is retained for configuration compatibility.
+.PP
+\fBNote:\fR login1's \fBLockedHint\fR property is tracked \fIseparately\fR and
+automatically (see below); it does not require this flag. The login1 \fBLock\fR
+and \fBUnlock\fR signals are requests, not completed lock-state notifications.
+.PP
+\fBImportant:\fR this does \fInot\fR lock your screen. Locking the screen is always
+done by your configured \fBlock_screen\fR step \fBcommand\fR (e.g. \fBhyprlock\fR) if you set one.
+
+.TP
+.B pre_suspend_command \fICOMMAND\fR | None
+Optional command run immediately before a suspend step fires. If set, it runs
+before the suspend step command (or before the built-in suspend action).
+
+.TP
+.B enable_dbus_inhibit true|false
+Controls whether Stasis honors D-Bus inhibitors. When enabled (default),
+session-bus inhibitors can hold the full idle plan. Stasis also discovers
+blocking login1 \fBidle\fR inhibitors on the system bus and maps them to
+suspend-only holds: lock, DPMS, and earlier plan steps remain available.
+.PP
+This does not affect
+\fBmonitor_media\fR audio/media detection or \fBmedia_blacklist\fR filtering.
+.PP
+Use this for browser and other app inhibit requests carried over session D-Bus,
+and for lifetime-scoped login1 idle holds such as an active Codex turn.
+Browser/media-tab inhibit is handled here, not by \fBmonitor_media\fR.
+.PP
+\fBImportant:\fR this requires the compositor to be started in a real D-Bus session
+(for example \fBniri-session\fR, \fBdbus-run-session\fR, or compositor-specific
+session launcher guidance).
+
+.TP
+.B monitor_gamepad true|false
+Counts Linux gamepad input as user activity (default true). Supports controller
+hotplug, buttons, D-pad, sticks, and triggers. Digital buttons keep resetting
+the idle timer while held. Axis-based controls count meaningful movement
+without assuming a stick/trigger layout or resting position. Axis values at
+connection never count as input, even if a stick or trigger is already held.
+.PP
+Axis movement resets idle timers for up to two minutes after the last meaningful
+change, then normal idle countdowns run unless another input or inhibitor keeps
+the session active. This window includes axis-based D-pad directions and applies
+after release too: release and deflection cannot reliably be distinguished
+without a known layout. Unchanged axes cannot prevent idle forever.
+There are no additional configuration options.
+.PP
+Movement must exceed 7.5% of the full axis range, or the driver's flat/fuzz value
+if larger, measured from connection or the last meaningful movement. Small
+changes accumulate against that reference; small jitter and repeated identical
+values do not renew the activity window. Motion sensors and touchpads are
+ignored. Requires read access to the controller's
+\fB/dev/input/event*\fR device; inaccessible devices are logged and retried.
+Devices are never grabbed, so games receive input normally.
+.PP
+May be overridden by profiles. Reload and profile selection update monitoring
+without restarting Stasis. An omitted setting defaults to true in memory
+without changing the config file; explicit false values are preserved.
+.PP
+Controller input also works outside games. The tray and \fBstasis info\fR show
+controller names and recent input. \fBstasis info --json\fR includes a
+\fBgamepad\fR object with monitoring, devices, input_recent, and last_activity_ms.
+Input resets idle timers without setting a manual pause; \fBPaused: no\fR is
+normal during controller use. Recent input is shown for three seconds.
+
+.TP
+.B monitor_media true|false
+If true, non-browser media playback can inhibit idle evaluation.
+.PP
+This setting is separate from D-Bus inhibit monitoring. Browser media inhibit
+is controlled by \fBenable_dbus_inhibit\fR.
+.PP
+Audio monitoring prefers native PipeWire via a persistent
+\fBpw-dump --monitor\fR connection that receives graph changes. If unavailable,
+it can use JSON-capable \fBpactl\fR against a genuine PulseAudio server.
+Stasis does not require \fBpipewire-pulse\fR and rejects it as a PulseAudio
+fallback. Both media monitoring and browser microphone detection use this
+backend selection automatically. Install the native server's tools in the
+Stasis process PATH; server/session environment variables are inherited.
+.PP
+Only running, unmuted playback streams are eligible media sources. Browser
+microphone detection requires a running, unmuted browser capture stream.
+Disconnects and failed queries retain the last valid observation. The initial
+PipeWire snapshot and PulseAudio commands time out within two seconds;
+unavailable backends are rediscovered every five seconds.
+
+.TP
+.B monitor_games true|false
+Automatically pauses the full idle plan while a detected game runs (default
+true). Uses lib_game_detector to discover installed titles from Steam,
+Heroic, Lutris, Bottles, Prism/ATLauncher, Itch, and Faugus. Discovery alone
+does not inhibit idle and never launches a game. The catalogue refreshes every
+60 seconds and on reload/profile changes; runtime observations are polled
+once per second.
+.PP
+Matches game executable/script paths, Proton/Wine game identities, Minecraft
+instance arguments, and Steam app windows. Generic launcher/runtime helpers
+are excluded. Halley, Hyprland, and Niri supply a Steam app-ID window fallback
+when metadata is unavailable. Unsupported sources, missing paths, or ambiguous
+shared directories can still require a supplemental \fBextra_games\fR entry.
+.PP
+May be overridden by profiles. Reload updates the setting without a restart.
+The tray and \fBstasis info\fR show game status; the JSON \fBgames\fR object
+includes monitoring, catalogue_entries, running, ignored, and errors.
+\fBstasis blame\fR reports game holds separately.
+
+.TP
+.B game_blacklist [ \fIPATTERN...\fR ]
+Patterns to ignore for automatic game inhibition (default empty). Uses the
+same syntax as media_blacklist: lowercase-normalized substring literals or
+regular expressions. Matches each game's title, identity, source, or install
+directory. Steam identities support \fBsteam:440\fR and \fBsteam_app_440\fR.
+If metadata is missing, the Steam fallback uses the title \fBSteam app <id>\fR;
+blacklist it by ID.
+.PP
+Profiles replace the list; an empty list clears inherited exclusions. Reload
+applies changes to running observations. Launcher-registered software such as
+Aseprite can also be excluded here.
+.PP
+This filters automatic and supplemental game holds. Explicit inhibit_apps rules, media,
+D-Bus, compositor inhibitors, and controller input remain independent. Remove
+old broad game rules such as \fBr"steam_app_.*"\fR if the blacklist should
+control that game's automatic hold.
+
+.TP
+.B extra_games [ \fIPATTERN...\fR ]
+Supplement automatic discovery with games the catalogue misses (default empty).
+Accepts exact executable names or compositor app IDs, absolute installation
+paths, and regexes matched against executable names/paths or app IDs.
+Names are case-insensitive; omitting .exe also matches a Windows executable.
+A directory matches game executable/script paths or Minecraft instance
+arguments within that directory. Generic Wine/Java hosts and runtime helpers
+alone do not count. For example:
+.nf
+  extra_games ["jazz2.exe" "/games/GOG/My Game" r"^my_game$"]
+.fi
+.PP
+Games installed through supported launchers such as Heroic GOG may already be
+detected automatically. Additional observations use the source \fBExtra games\fR
+and show their executable/app identity or configured directory name.
+.PP
+The game blacklist applies to automatic and extra observations alike;
+monitor_games false disables both. Profiles replace the list or clear it with
+an empty list. Reload applies additions/removals without restarting Stasis.
+
+.TP
+.B ignore_remote_media true|false
+If true, remote players are ignored for media inhibit.
+
+.TP
+.B media_blacklist [ \fIPATTERN...\fR ]
+List of patterns to ignore for media inhibit (case-insensitive).
+Patterns may be literal strings or regular expressions.
+
+.TP
+.B suspend_inhibit_media [ \fIPATTERN...\fR ]
+List of monitored media-source patterns that block only the automatic suspend
+step while playing. Earlier actions such as lock, DPMS, and hardware low-power
+mode continue to run. Eligible media that does not match this list pauses the
+full idle plan. Media blacklist and remote-player filters are applied first.
+
+.TP
+.B debounce_seconds \fIN\fR
+Debounce window in seconds. When non-zero, Stasis adds this delay before each
+step timeout is considered due for the current idle episode.
+
+.TP
+.B notify_on_unpause true|false
+If true, when resuming from an IPC pause expiry (e.g. \fBstasis pause for 5m\fR),
+Stasis emits a notification using the message attached to the expiry event.
+
+.TP
+.B notify_before_action true|false
+If true, per-step notifications are enabled for steps that define a
+\fBnotification\fR string.
+
+.TP
+.B notification_icon \fISTRING\fR | ""
+Icon name or file path passed to \fBnotify-send -i\fR for Stasis-generated
+notifications. Defaults to \fBstasis\fR when the packaged icon is installed.
+Set to an empty string to disable the default icon.
+
+.TP
+.B inhibit_apps [ \fIPATTERN...\fR ]
+List of patterns that inhibit idle behavior while active (case-insensitive).
+Regular expressions are allowed.
+
+.TP
+.B suspend_inhibit_apps [ \fIPATTERN...\fR ]
+List of patterns that block only the automatic suspend step while active.
+Earlier idle-plan actions continue to run. Regular expressions are allowed.
+
+.TP
+.B prepare_sleep_command \fICOMMAND\fR | ""
+Optional command run immediately when logind emits PrepareForSleep(true).
+This triggers when sleep is initiated externally (e.g., closing lid, systemctl suspend), not by stasis's idle plan.
+
+.TP
+.B pause_on_lid_close true|false
+Default \fBtrue\fR pauses the idle plan while the lid is closed.
+With \fBfalse\fR, lid closure starts a fresh countdown using the current plan,
+without waiting for compositor idle or its debounce interval. Manual pauses and
+inhibitors still apply. Lid opening cancels that countdown and resumes normal
+compositor-driven idle handling. Profiles may override this setting.
+The same plan runs for ordinary idle and lid closure; sequential step timeouts
+and notifications still apply.
+Enable \fBenable_loginctl_integration true\fR to restart the countdown and rerun
+the close command when waking with the lid still closed. Current lid state is
+also read at startup. With the default \fBtrue\fR, an already-closed lid is
+recorded without running the close command or pausing timers; normal compositor
+idle handling continues. Opening and then closing the lid applies the usual
+close behavior. With \fBfalse\fR, a closed startup snapshot starts the grace
+period and runs the close command. Opening the lid does not unlock the session.
+Logind and any desktop power manager must permit lid closure without immediately
+suspending; Stasis does not change their settings.
+
+.TP
+.B lid_close_action \fICOMMAND\fR | ""
+Optional command run immediately when the laptop lid closes.
+Setting this to an empty string (\fB""\fR) clears any inherited lid-close action.
+This command must return promptly so plan timers can continue. For a foreground
+locker, use its detach option or a session lock request.
+
+.TP
+.B lid_open_action \fICOMMAND\fR | ""
+Optional command run immediately when the laptop lid opens.
+Setting this to an empty string (\fB""\fR) clears any inherited lid-open action.
+
+.TP
+.B low_power_when_idle true|false
+When true, after the DPMS step fires Stasis applies conservative hardware
+power-saving to supported devices (GPU runtime PM and, for amdgpu, dynamic
+power management). Everything changed is snapshotted first and restored
+\fIexactly\fR on any resume path (activity, unlock, lid open, profile change,
+config reload, or daemon shutdown). Default is \fBfalse\fR.
+
+.PP
+This requires write access to the relevant sysfs files. On most distributions
+that means either running Stasis with elevated privileges or installing a
+\fBudev\fR rule granting write access to the GPU power-control files. If Stasis
+cannot write a file, it skips it and logs a debug message \(em nothing is left
+in a broken state.
+
+.TP
+.B low_power_when_idle_timeout \fISECONDS\fR
+Seconds to wait after the DPMS step fires before entering low-power mode.
+Default is \fB0\fR (fires immediately after DPMS). Only meaningful when
+\fBlow_power_when_idle\fR is \fBtrue\fR.
+
+.SH STEPS AND PLANS
+A plan is a sequence of step blocks. Stasis executes steps strictly in the order
+they appear in the effective configuration.
+
+A step is considered \fIenabled\fR if it has a \fBcommand\fR.
+
+A step with \fBtimeout 0\fR is an \fIinstant one-shot\fR and fires immediately once
+when a plan starts (for example, on startup or when switching power source).
+
+.SS Common step keys
+Each step block supports:
+
+.TP
+.B timeout \fISECONDS\fR
+Seconds relative to the previous enabled step firing. \fB0\fR means instant one-shot.
+
+.TP
+.B command \fICOMMAND\fR
+Command to run when the step fires.
+
+.TP
+.B resume_command \fICOMMAND\fR
+Optional command to run on user activity after this step has fired.
+Resume commands can be deferred until unlock if the session is locked.
+
+.TP
+.B notification \fISTRING\fR
+Optional notification message emitted before firing this step (only if
+\fBnotify_before_action true\fR is set globally).
+
+.TP
+.B notification_icon \fISTRING\fR
+Optional icon name or file path for this step's notification. If omitted, the
+global \fBnotification_icon\fR is used.
+
+.TP
+.B notify_seconds_before \fISECONDS\fR
+Seconds to wait after sending the notification before firing the command.
+Only applies when \fBnotification\fR is set.
+
+.SS Lock step behavior (\fBlock_screen\fR)
+A \fBlock_screen\fR step behaves like a normal step, with extra semantics:
+
+.IP \(bu 2
+Stasis always checks logind's \fBLockedHint\fR session property at startup and
+watches it for changes via \fBPropertiesChanged\fR. Compositors or lock screens
+that set \fBLockedHint\fR (e.g. a Quickshell fork with the lockhint feature) are
+tracked without requiring \fBenable_loginctl_integration\fR.
+.IP \(bu 2
+The configured locker process is the compatibility fallback. If
+\fBLockedHint=true\fR confirms the episode, Stasis follows \fBLockedHint\fR and
+does not treat an early locker-client exit as an unlock.
+.IP \(bu 2
+A locker that forks into the background without publishing \fBLockedHint\fR
+cannot expose a reliable unlock state and should be run in the foreground.
+.IP \(bu 2
+Lock behavior is lock-centric: if the session is already locked when the lock step
+would run, Stasis advances past it without re-running it.
+
+.SS Suspend behavior
+A \fBsuspend\fR step may omit \fBcommand\fR. In that case Stasis performs its built-in
+suspend action. If \fBpre_suspend_command\fR is set, it runs first.
+
+.SS Custom steps
+Arbitrary step blocks are allowed. Internally they are treated as custom plan steps.
+
+Custom step triggering:
+custom steps can be triggered by their normalized name, and also by
+\fBcustom:\fR or \fBcustom-\fR prefixes.
+
+.SH DESKTOP VS LAPTOP PLAN SOURCES
+Stasis selects a plan source:
+
+.TP
+.B Desktop
+Uses step blocks directly under \fBdefault:\fR (including custom steps).
+
+.TP
+.B AC
+On laptops, uses step blocks under \fBdefault:\fR \-> \fBac:\fR.
+
+.TP
+.B Battery
+On laptops, uses step blocks under \fBdefault:\fR \-> \fBbattery:\fR.
+
+If the selected plan source is empty, Stasis falls back to the desktop plan.
+If still empty (older configs), it falls back to the legacy default order:
+startup \-> brightness \-> lock_screen \-> dpms \-> suspend.
+
+.SH PROFILES
+Profiles are top-level blocks alongside \fBdefault\fR.
+
+.TP
+.B mode "overlay" | "fresh"
+Merge strategy.
+
+.IP \(bu 2
+\fBoverlay\fR: starts from the active base (desktop plan OR laptop ac/battery plan)
+and overrides globals and steps it defines. For plans, if a step kind already exists
+it is replaced; otherwise it is appended.
+.IP \(bu 2
+\fBfresh\fR: starts from a fully disabled config; only fields explicitly set in the
+profile apply.
+
+Selecting profile name \fBnone\fR via \fBstasis profile none\fR clears profile overlay.
+
+.SH NOTIFICATION AND TIMING SEMANTICS
+For a non-instant step, Stasis computes a due time as:
+.PP
+\fBdue = step_base + debounce_seconds + step.timeout\fR
+.PP
+If \fBnotify_before_action\fR is true and the step defines \fBnotification\fR:
+
+.IP \(bu 2
+Stasis sends the notification when the due time is reached.
+.IP \(bu 2
+Then it waits \fBnotify_seconds_before\fR seconds after notification before firing the step.
+.PP
+If the step has no notification (or notifications are disabled), it fires when due.
+
+Per-step timers are sequential: after a step fires, the base time resets and the
+next step's timeout begins from that moment.
+
+.SH PAUSING AND RESUMING
+Manual pause is controlled by \fBstasis pause\fR and \fBstasis resume\fR.
+
+.TP
+.B Indefinite pause
+\fBstasis pause\fR with no arguments pauses until \fBstasis resume\fR is run.
+
+.TP
+.B Scheduled resume
+\fBstasis pause for DURATION\fR or \fBstasis pause until TIME\fR schedules an automatic
+resume. New pause/resume requests invalidate older scheduled resumes.
+
+.TP
+.B Unpause notification
+If \fBnotify_on_unpause\fR is enabled, when a scheduled pause expires Stasis emits a
+notification using the message associated with the pause expiry event, such as:
+.IP \(bu 2
+\fBResume idle manager after <duration> pause\fR
+.IP \(bu 2
+\fBResume idle manager: pause-until time reached (<time>)\fR
+
+.SH INHIBITION
+Stasis pauses timers while full-plan inhibitors are active (apps and/or media)
+or while the system is paused (sleep/lid events).
+.PP
+Suspend-only app or media inhibitors freeze the remaining timeout only when
+suspend is the next runnable step. Earlier actions and hardware low-power mode
+continue. When the last suspend-only inhibitor clears, the remaining timeout
+resumes. Explicit \fBstasis trigger suspend\fR commands are not blocked.
+
+Lid closure pauses plan timers by default; \fBpause_on_lid_close false\fR instead
+starts a fresh countdown while closed. Lid opening cancels it.
+If \fBlid_close_action\fR/\fBlid_open_action\fR are set, their commands run immediately
+on the respective lid event.
+
+When resuming from a pause, internal timestamps are adjusted so timers do not
+advance during the paused interval.
+
+.SH PATTERNS
+Lists such as \fBinhibit_apps\fR, \fBsuspend_inhibit_apps\fR,
+\fBsuspend_inhibit_media\fR, \fBmedia_blacklist\fR, and \fBgame_blacklist\fR accept:
+
+.TP
+.B Literal strings
+Matched case-insensitively as substring contains.
+.TP
+.B Regular expressions
+Provided in rune-cfg regex syntax (e.g. \fBr".*\\.exe"\fR). Regex evaluation is applied
+to a normalized lowercase haystack.
+
+.SH EXAMPLE
+A minimal desktop example:
+
+.nf
+default:
+  enable_loginctl_integration true
+  enable_dbus_inhibit true
+  monitor_gamepad true
+  monitor_games true
+  game_blacklist [ ]
+  extra_games [ ]
+  monitor_media true
+  suspend_inhibit_media ["spotify" "mpd"]
+  suspend_inhibit_apps ["handbrake"]
+  debounce_seconds 5
+  notify_before_action true
+
+  lock_screen:
+    timeout 300
+    command "hyprlock"
+    notification "Locking in 10s"
+    notify_seconds_before 10
+  end
+
+  suspend:
+    timeout 1800
+    command "systemctl suspend"
+  end
+end
+.fi
+
+.SH SEE ALSO
+.BR stasis (1),
+.BR loginctl (1),
+.BR systemctl (1)
+
+.SH AUTHOR
+Dustin Pilgrim
+.SH LICENSE
+Stasis source: GPL-3.0-only. Compiled program also includes lib_game_detector
+under AGPL-3.0-only; see THIRD_PARTY.md for combined-work distribution terms.
