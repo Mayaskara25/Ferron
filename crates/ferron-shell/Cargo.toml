@@ -22,3 +22,7 @@ calloop-wayland-source = "0.4"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
 nucleo = "0.5.0"
+
+pam-client2 = { version = "0.5.6", default-features = false }
+zeroize = "1"
+users = "0.11"

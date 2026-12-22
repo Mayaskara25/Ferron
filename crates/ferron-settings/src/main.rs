@@ -34,10 +34,10 @@ fn main() {
                         cx.new(|cx| InputState::new(window, cx).placeholder("Search settings"));
 
                     let wifi_search_input =
-                    cx.new(|cx| InputState::new(window, cx).placeholder("Search networks..."));
-                    
-                    let wifi_password_input =  
-                                        cx.new(|cx| InputState::new(window, cx).placeholder("Search networks..."));
+                        cx.new(|cx| InputState::new(window, cx).placeholder("Search networks..."));
+
+                    let wifi_password_input =
+                        cx.new(|cx| InputState::new(window, cx).placeholder("Search networks..."));
 
                     let view = cx.new(|cx| {
                         app::SettingsApp::new(
@@ -53,8 +53,9 @@ fn main() {
 
                     cx.new(|cx| {
                         let root = base::Root::new(view, window, cx);
+
                         if niri_blur {
-                            root.bg(rgba(0x00000000))
+                            root.bg(rgba(0x000000FF))
                         } else {
                             root
                         }

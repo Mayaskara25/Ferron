@@ -1,6 +1,17 @@
+mod lock;
 use ferron_shell::{bar::spawn_listener, wayland};
 
 fn main() {
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == "--lock")
+    {
+        if let Err(err) = lock::run() {
+            eprintln!("Cannot lock session: {err}");
+            std::process::exit(1)
+        }
+        return;
+    }
     if std::env::args_os().any(|arg| arg == "--launcher") {
         ferron_shell::launcher::run();
         return;
@@ -39,7 +50,6 @@ fn main() {
         media_control_tx,
     );
 }
-
 
 // cargo build --release -p ferron-shell
 // sudo install -Dm755 target/release/ferron-shell /usr/local/bin/ferron-shell

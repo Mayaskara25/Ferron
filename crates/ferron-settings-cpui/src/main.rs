@@ -1,0 +1,137 @@
+mod appearance;
+mod blur;
+mod display;
+mod gallery;
+mod sidebar;
+#[path = "../../ferron-themes/src/wallpaper.rs"]
+mod wallpaper;
+mod wifi;
+
+use cpui::{App, Appearance, Color, Options, Style, Theme, Ui};
+use sidebar::Page;
+
+struct Settings {
+    page: Page,
+    search: String,
+    appearance: appearance::AppearanceSettings,
+    display: display::Display,
+    gallery: gallery::Gallery,
+    wifi: wifi::Wifi,
+    bluetooth_enabled: bool,
+    animations: bool,
+    do_not_disturb: bool,
+    blur: blur::WindowBlur,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            page: Page::Wifi,
+            search: String::new(),
+            appearance: Default::default(),
+            display: Default::default(),
+            gallery: Default::default(),
+            wifi: Default::default(),
+            bluetooth_enabled: false,
+            animations: true,
+            do_not_disturb: false,
+            blur: Default::default(),
+        }
+    }
+}
+
+impl App for Settings {
+    fn ui(&mut self, ui: &mut Ui<'_>) {
+        self.blur.install(ui);
+        if cpui::raw_window_handle::HasWindowHandle::window_handle(ui).is_ok() {
+            self.appearance.sync(ui);
+        }
+        let background = if ui.theme().is_dark() {
+            Color::hex(0x000000).alpha(0.45)
+        } else {
+            Color::hex(0xffffff).alpha(0.65)
+        };
+        ui.container(Style::row().fill().gap(0)).children(|ui| {
+            let old = self.page;
+            sidebar::show(ui, &mut self.page, &mut self.search);
+            if old != self.page {
+                self.wifi.leave();
+            }
+            ui.container(Style::column().fill().gap(0).bg(background))
+                .children(|ui| {
+                    ui.container(Style::row().w_fill().h(52).px(20).items_center())
+                        .children(|ui| {
+                            ui.heading(self.page.label()).text_size(17);
+                            ui.spacer();
+                            if self.page == Page::Wifi {
+                                self.wifi.header(ui);
+                            }
+                        });
+                    ui.separator();
+                    ui.key(self.page.label(), |ui| {
+                        ui.scroll()
+                            .fill()
+                            .p(20)
+                            .gap(16)
+                            .children(|ui| self.content(ui));
+                    });
+                });
+        });
+    }
+}
+impl Settings {
+    fn content(&mut self, ui: &mut Ui<'_>) {
+        match self.page {
+            Page::Wifi => self.wifi.show(ui),
+            Page::Display => self.display.show(ui),
+            Page::Wallpaper => self.gallery.show(ui, &mut self.page),
+            Page::Appearance => {
+                self.appearance.show(ui);
+                ui.separator();
+                ui.switch(&mut self.animations, "Animations");
+            }
+            Page::Bluetooth => {
+                ui.switch(&mut self.bluetooth_enabled, "Bluetooth");
+            }
+            Page::Notifications => {
+                ui.switch(&mut self.do_not_disturb, "Do Not Disturb");
+            }
+            Page::About => {
+                ui.heading("Ferron Desktop");
+                ui.text("Native Wayland desktop").muted();
+                ui.text("Built with Rust and CPUI");
+            }
+            _ => {
+                ui.text("Settings coming soon").muted();
+            }
+        }
+    }
+}
+fn main() -> Result<(), cpui::Error> {
+    let tune = |theme: Theme| {
+        theme
+            .with_accent(Color::hex(0x3478f6))
+            .with_radius(10.)
+            .with_font_size(14.)
+    };
+    let options = Options::new("Ferron Settings")
+        .app_id("ferron-settings-cpui")
+        .size(920, 640)
+        .min_size(680, 440)
+        .transparent(true)
+        .themes(tune(Theme::light()), tune(Theme::dark()))
+        .appearance(Appearance::System);
+    let page = match std::env::args().nth(1).as_deref() {
+        Some("--wallpaper") => Page::Wallpaper,
+        Some("--display") => Page::Display,
+        Some("--appearance") => Page::Appearance,
+        _ => Page::Wifi,
+    };
+    cpui::run(
+        options,
+        Settings {
+            page,
+            ..Settings::default()
+        },
+    )
+}

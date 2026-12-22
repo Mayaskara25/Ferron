@@ -16,16 +16,12 @@ ferron-themes = { path = "crates/ferron-themes" }
 futures-timer = "3"
 
 [workspace]
+
 members = [
-    "crates/ferron-services",
-    "crates/ferron-settings",
-    "crates/ferron-shell",
-    "crates/ferron-themes",
-    "crates/ferron-ui",
-    "crates/bustd",
-    "crates/oo7",
+    "crates/*",
 ]
-exclude = ["crates/compositor"]
+
+exclude = ["crates/compositor", "crates/oo7","crates/ferron-settings-cpui", "crates/stasis"]
 
 [workspace.package]
 version = "0.1.0"

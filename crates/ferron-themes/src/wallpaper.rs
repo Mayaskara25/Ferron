@@ -4,7 +4,24 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crate::palette::settings_path;
+use std::{env, io};
+
+pub(crate) fn settings_path() -> io::Result<PathBuf> {
+    let config_dir = match env::var_os("XDG_CONFIG_HOME") {
+        Some(path) => PathBuf::from(path),
+        None => {
+            let home = env::var_os("HOME").ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::NotFound,
+                    "HOME environment variable not found",
+                )
+            })?;
+            PathBuf::from(home).join(".config")
+        }
+    };
+
+    Ok(config_dir.join("ferron").join("settings.toml"))
+}
 
 type ConfigResult<T> = Result<T, Box<dyn Error + Send + Sync>>;
 
@@ -154,10 +171,7 @@ mod tests {
             .unwrap();
         let config = WallpaperConfig {
             current: Some(PathBuf::from("/tmp/one.png")),
-            wallpapers: vec![
-                PathBuf::from("/tmp/one.png"),
-                PathBuf::from("/tmp/two.jpg"),
-            ],
+            wallpapers: vec![PathBuf::from("/tmp/one.png"), PathBuf::from("/tmp/two.jpg")],
         };
 
         update_toml(&mut settings, &config).unwrap();
@@ -194,6 +208,12 @@ mod tests {
         let config = WallpaperConfig::default();
         update_toml(&mut settings, &config).unwrap();
         assert!(settings["wallpaper"].get("current").is_none());
-        assert_eq!(settings["wallpaper"]["wallpapers"].as_array().unwrap().len(), 0);
+        assert_eq!(
+            settings["wallpaper"]["wallpapers"]
+                .as_array()
+                .unwrap()
+                .len(),
+            0
+        );
     }
 }

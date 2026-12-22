@@ -1,4 +1,5 @@
-use std::{env, error::Error, fs, io, path::PathBuf, rc::Rc};
+use std::{error::Error, fs, rc::Rc};
+use crate::wallpaper::settings_path;
 
 use gpui_kit::{
     App, Hsla, SharedString,
@@ -61,23 +62,6 @@ impl ThemeKind {
         fs::rename(temporary_path, path)?;
         Ok(())
     }
-}
-
-pub(crate) fn settings_path() -> io::Result<PathBuf> {
-    let config_dir = match env::var_os("XDG_CONFIG_HOME") {
-        Some(path) => PathBuf::from(path),
-        None => {
-            let home = env::var_os("HOME").ok_or_else(|| {
-                io::Error::new(
-                    io::ErrorKind::NotFound,
-                    "HOME environment variable not found",
-                )
-            })?;
-            PathBuf::from(home).join(".config")
-        }
-    };
-
-    Ok(config_dir.join("ferron").join("settings.toml"))
 }
 
 fn update_saved_theme(
