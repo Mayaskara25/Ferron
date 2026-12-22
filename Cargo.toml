@@ -22,6 +22,7 @@ members = [
     "crates/ferron-shell",
     "crates/ferron-themes",
     "crates/ferron-ui",
+    "crates/bustd",
 ]
 exclude = ["crates/compositor"]
 
