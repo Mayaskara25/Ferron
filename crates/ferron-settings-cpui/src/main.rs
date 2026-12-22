@@ -1,5 +1,7 @@
+mod alerts;
 mod appearance;
 mod blur;
+mod credentials;
 mod display;
 mod gallery;
 mod sidebar;
@@ -11,6 +13,7 @@ use cpui::{App, Appearance, Color, Options, Style, Theme, Ui};
 use sidebar::Page;
 
 struct Settings {
+    credentials: credentials::Credentials,
     page: Page,
     search: String,
     appearance: appearance::AppearanceSettings,
@@ -27,6 +30,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             page: Page::Wifi,
+            credentials: Default::default(),
             search: String::new(),
             appearance: Default::default(),
             display: Default::default(),
@@ -47,9 +51,9 @@ impl App for Settings {
             self.appearance.sync(ui);
         }
         let background = if ui.theme().is_dark() {
-            Color::hex(0x000000).alpha(0.45)
+            Color::hex(0x000000).alpha(0.78)
         } else {
-            Color::hex(0xffffff).alpha(0.65)
+            Color::hex(0xffffff).alpha(0.85)
         };
         ui.container(Style::row().fill().gap(0)).children(|ui| {
             let old = self.page;
@@ -82,6 +86,7 @@ impl App for Settings {
 impl Settings {
     fn content(&mut self, ui: &mut Ui<'_>) {
         match self.page {
+            Page::Credentials => self.credentials.show(ui),
             Page::Wifi => self.wifi.show(ui),
             Page::Display => self.display.show(ui),
             Page::Wallpaper => self.gallery.show(ui, &mut self.page),
@@ -122,6 +127,9 @@ fn main() -> Result<(), cpui::Error> {
         .themes(tune(Theme::light()), tune(Theme::dark()))
         .appearance(Appearance::System);
     let page = match std::env::args().nth(1).as_deref() {
+        Some("--watch-alerts") => alerts::watch(),
+        Some("--fingerprint") => return alerts::popup(),
+        Some("--credentials") => Page::Credentials,
         Some("--wallpaper") => Page::Wallpaper,
         Some("--display") => Page::Display,
         Some("--appearance") => Page::Appearance,

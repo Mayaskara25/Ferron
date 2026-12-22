@@ -1,0 +1,13 @@
+[Unit]
+Description=Ferron fingerprint reminders and low memory alerts
+PartOf=graphical-session.target
+After=graphical-session-pre.target
+
+[Service]
+ExecStart=%h/.local/bin/ferron-settings-cpui --watch-alerts
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=graphical-session.target

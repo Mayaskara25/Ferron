@@ -4,6 +4,7 @@ pub const WIDTH: i32 = 212;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Page {
+    Credentials,
     Appearance,
     Wallpaper,
     Display,
@@ -21,6 +22,7 @@ const PAGES: &[(Page, &str, IconName, u32)] = &[
     (Page::Bluetooth, "Bluetooth", IconName::Bluetooth, 0x368bee),
     (Page::Ethernet, "Network", IconName::Globe, 0x3478f6),
     (Page::Power, "Battery", IconName::Battery, 0x48c45c),
+    (Page::Credentials, "Passwords", IconName::Lock, 0x3478f6),
     (Page::About, "General", IconName::Settings, 0x858991),
     (Page::Appearance, "Appearance", IconName::Palette, 0x555abb),
     (Page::Display, "Displays", IconName::Monitor, 0x3a9bdd),
@@ -45,9 +47,9 @@ fn normalize(text: &str) -> String {
 pub fn show(ui: &mut Ui<'_>, page: &mut Page, search: &mut String) {
     let theme = ui.theme();
     let tint = if theme.is_dark() {
-        Color::hex(0x000000).alpha(0.65)
+        Color::hex(0x000000).alpha(0.55)
     } else {
-        Color::hex(0xffffff).alpha(0.80)
+        Color::hex(0xffffff).alpha(0.66)
     };
     ui.container(Style::column().w(WIDTH - 1).h_fill().gap(0).bg(tint))
         .children(|ui| {

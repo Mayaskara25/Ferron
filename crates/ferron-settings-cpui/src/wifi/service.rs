@@ -1,4 +1,4 @@
-#[path = "../../../ferron-settings/src/services/wifi/client.rs"]
+#[path = "../../../ferron-shell/src/clients/wifi.rs"]
 mod client;
 use client::WifiClient;
 pub use client::{ConnectedNetwork, WifiNetwork};

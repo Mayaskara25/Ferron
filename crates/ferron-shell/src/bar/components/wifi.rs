@@ -1,6 +1,6 @@
 use std::time::{Duration, Instant};
 
-use ferron_settings::clients::wifi::{ConnectedNetwork, WifiClient, WifiNetwork};
+use crate::clients::wifi::{ConnectedNetwork, WifiClient, WifiNetwork};
 use ferron_themes::assets::{self, WIFI_BAR_CONNECTED, WIFI_BAR_DISCONNECTED};
 use ferron_ui::gfx::{Canvas, SvgCache};
 use calloop::channel::Sender;

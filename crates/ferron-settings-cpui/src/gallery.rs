@@ -334,7 +334,7 @@ mod tests {
         }
         let mut renderer = Offscreen::new_transparent(920., 640., 1.).unwrap();
         let mut ctx = Context::new(Theme::dark());
-        for page in [Page::Wallpaper, Page::Display] {
+        for page in [Page::Wallpaper, Page::Display, Page::Credentials] {
             app.page = page;
             for _ in 0..3 {
                 ctx.frame(&mut renderer, &mut app);

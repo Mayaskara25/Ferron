@@ -671,3 +671,12 @@ binds {
     // moving the mouse or pressing any other key.
     Mod+Shift+P { power-off-monitors; }
 }
+
+window-rule {
+    match app-id="^ferron-auth$"
+    open-floating true
+    open-focused false
+    draw-border-with-background false
+    geometry-corner-radius 20
+    clip-to-geometry true
+}

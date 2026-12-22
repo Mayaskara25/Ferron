@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use ferron_services::services::battery::model::{BatteryInfo, BatteryState};
-use ferron_settings::clients::battery::BatteryClient;
+use crate::clients::battery::BatteryClient;
 use ferron_themes::ThemeKind;
 use ferron_themes::assets;
 use ferron_ui::font::Fonts;
