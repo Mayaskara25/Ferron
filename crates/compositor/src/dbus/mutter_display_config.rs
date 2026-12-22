@@ -245,7 +245,7 @@ impl DisplayConfig {
             return Ok(());
         }
         if let Err(err) = self.to_niri.send(new_conf) {
-            warn!("error sending message to aether: {err:?}");
+            warn!("error sending message to ferron: {err:?}");
             return Err(fdo::Error::Failed("internal error".to_owned()));
         }
         Ok(())

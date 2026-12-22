@@ -1,0 +1,11 @@
+[package]
+name = "ferron-ui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+swash = "0.2"
+resvg = { version = "0.45", default-features = false }
+ferron-themes = { path = "../ferron-themes" }

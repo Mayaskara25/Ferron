@@ -1,0 +1,6 @@
+[Desktop Entry]
+Name=Ferron
+Comment=A scrollable-tiling Wayland compositor
+Exec=ferron-session
+Type=Application
+DesktopNames=ferron

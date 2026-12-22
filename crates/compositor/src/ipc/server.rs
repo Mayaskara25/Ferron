@@ -35,7 +35,7 @@ use crate::backend::IpcOutputMap;
 use crate::handlers::image_copy_capture::{source_mapped_id, source_output};
 use crate::input::pick_window_grab::PickWindowGrab;
 use crate::layout::workspace::WorkspaceId;
-use crate::aether::State;
+use crate::ferron::State;
 use crate::protocols::appmenu::app_menu_for_surface;
 use crate::utils::{version, with_toplevel_role};
 use crate::window::Mapped;
@@ -81,7 +81,7 @@ impl IpcServer {
 
         let socket_path = if let Some(wayland_socket_name) = wayland_socket_name {
             let wayland_socket_name = wayland_socket_name.to_string_lossy();
-            let socket_name = format!("aether.{wayland_socket_name}.{}.sock", process::id());
+            let socket_name = format!("ferron.{wayland_socket_name}.{}.sock", process::id());
             let mut socket_path = socket_dir();
             socket_path.push(socket_name);
 
@@ -159,7 +159,7 @@ fn on_new_ipc_client(state: &mut State, stream: UnixStream) {
     let _span = tracy_client::span!("on_new_ipc_client");
     trace!("new IPC client connected");
 
-    let stream = match state.aether.event_loop.adapt_io(stream) {
+    let stream = match state.ferron.event_loop.adapt_io(stream) {
         Ok(stream) => stream,
         Err(err) => {
             warn!("error making IPC stream async: {err:?}");
@@ -167,11 +167,11 @@ fn on_new_ipc_client(state: &mut State, stream: UnixStream) {
         }
     };
 
-    let ipc_server = state.aether.ipc_server.as_ref().unwrap();
+    let ipc_server = state.ferron.ipc_server.as_ref().unwrap();
 
     let ctx = ClientCtx {
-        event_loop: state.aether.event_loop.clone(),
-        scheduler: state.aether.scheduler.clone(),
+        event_loop: state.ferron.event_loop.clone(),
+        scheduler: state.ferron.scheduler.clone(),
         ipc_outputs: state.backend.ipc_outputs(),
         event_streams: ipc_server.event_streams.clone(),
         event_stream_state: ipc_server.event_stream_state.clone(),
@@ -182,7 +182,7 @@ fn on_new_ipc_client(state: &mut State, stream: UnixStream) {
             warn!("error handling IPC client: {err:?}");
         }
     };
-    if let Err(err) = state.aether.scheduler.schedule(future) {
+    if let Err(err) = state.ferron.scheduler.schedule(future) {
         warn!("error scheduling IPC stream future: {err:?}");
     }
 }
@@ -294,7 +294,7 @@ async fn process(ctx: &ClientCtx, request: Request) -> Reply {
             let (tx, rx) = async_channel::bounded(1);
             ctx.event_loop.insert_idle(move |state| {
                 let mut layers = Vec::new();
-                for output in state.aether.global_space.outputs() {
+                for output in state.ferron.global_space.outputs() {
                     let name = output.name();
                     for surface in layer_map_for_output(output).layers() {
                         let layer = match surface.layer() {
@@ -346,7 +346,7 @@ async fn process(ctx: &ClientCtx, request: Request) -> Reply {
         Request::PickWindow => {
             let (tx, rx) = async_channel::bounded(1);
             ctx.event_loop.insert_idle(move |state| {
-                let pointer = state.aether.seat.get_pointer().unwrap();
+                let pointer = state.ferron.seat.get_pointer().unwrap();
                 let start_data = PointerGrabStartData {
                     focus: None,
                     button: 0,
@@ -356,13 +356,13 @@ async fn process(ctx: &ClientCtx, request: Request) -> Reply {
                 // The `WindowPickGrab` ungrab handler will cancel the previous ongoing pick, if
                 // any.
                 pointer.set_grab(state, grab, SERIAL_COUNTER.next_serial(), Focus::Clear);
-                state.aether.pick_window = Some(tx);
+                state.ferron.pick_window = Some(tx);
                 state
-                    .aether
+                    .ferron
                     .cursor_manager
                     .set_cursor_image(CursorImageStatus::Named(CursorIcon::Crosshair));
                 // Redraw to update the cursor.
-                state.aether.queue_redraw_all();
+                state.ferron.queue_redraw_all();
             });
             let result = rx.recv().await;
             let id = result.map_err(|_| String::from("error getting picked window info"))?;
@@ -390,7 +390,7 @@ async fn process(ctx: &ClientCtx, request: Request) -> Reply {
             ctx.event_loop.insert_idle(move |state| {
                 // Make sure some logic like workspace clean-up has a chance to run before doing
                 // actions.
-                state.aether.advance_animations();
+                state.ferron.advance_animations();
                 // This action didn't come from an input, so just use the current time.
                 let time = InputTime::now();
                 state.do_action(action, false, time);
@@ -427,7 +427,7 @@ async fn process(ctx: &ClientCtx, request: Request) -> Reply {
             let (tx, rx) = async_channel::bounded(1);
             ctx.event_loop.insert_idle(move |state| {
                 let active_output = state
-                    .aether
+                    .ferron
                     .layout
                     .active_output()
                     .map(|output| output.name());
@@ -472,7 +472,7 @@ fn validate_action(action: &Action) -> Result<(), String> {
     | Action::LoadConfigFile { path } = action
     {
         if let Some(path) = path {
-            // Relative paths are resolved against the aether compositor's working directory, which
+            // Relative paths are resolved against the ferron compositor's working directory, which
             // is almost certainly not what you want.
             if !Path::new(path).is_absolute() {
                 return Err(format!("path must be absolute: {path}"));
@@ -541,7 +541,7 @@ fn make_ipc_window(
 
 impl State {
     pub fn ipc_keyboard_layouts_changed(&mut self) {
-        let keyboard = self.aether.seat.get_keyboard().unwrap();
+        let keyboard = self.ferron.seat.get_keyboard().unwrap();
         let keyboard_layouts = keyboard.with_xkb_state(self, |context| {
             let xkb = context.xkb().lock().unwrap();
             let layouts = xkb.layouts();
@@ -553,7 +553,7 @@ impl State {
             }
         });
 
-        let Some(server) = &self.aether.ipc_server else {
+        let Some(server) = &self.ferron.ipc_server else {
             return;
         };
 
@@ -566,13 +566,13 @@ impl State {
     }
 
     pub fn ipc_refresh_keyboard_layout_index(&mut self) {
-        let keyboard = self.aether.seat.get_keyboard().unwrap();
+        let keyboard = self.ferron.seat.get_keyboard().unwrap();
         let idx = keyboard.with_xkb_state(self, |context| {
             let xkb = context.xkb().lock().unwrap();
             xkb.active_layout().0 as u8
         });
 
-        let Some(server) = &self.aether.ipc_server else {
+        let Some(server) = &self.ferron.ipc_server else {
             return;
         };
 
@@ -595,7 +595,7 @@ impl State {
     }
 
     fn ipc_refresh_workspaces(&mut self) {
-        let Some(server) = &self.aether.ipc_server else {
+        let Some(server) = &self.ferron.ipc_server else {
             return;
         };
 
@@ -605,7 +605,7 @@ impl State {
         let state = &mut state.workspaces;
 
         let mut events = Vec::new();
-        let layout = &self.aether.layout;
+        let layout = &self.ferron.layout;
         let focused_ws_id = layout.active_workspace().map(|ws| ws.id().get());
 
         // Check for workspace changes.
@@ -694,7 +694,7 @@ impl State {
     }
 
     fn ipc_refresh_windows(&mut self) {
-        let Some(server) = &self.aether.ipc_server else {
+        let Some(server) = &self.ferron.ipc_server else {
             return;
         };
 
@@ -704,7 +704,7 @@ impl State {
         let state = &mut state.windows;
 
         let mut events = Vec::new();
-        let layout = &self.aether.layout;
+        let layout = &self.ferron.layout;
 
         let mut batch_change_layouts: Vec<(u64, WindowLayout)> = Vec::new();
 
@@ -798,13 +798,13 @@ impl State {
     }
 
     pub fn ipc_refresh_overview(&mut self) {
-        let Some(server) = &self.aether.ipc_server else {
+        let Some(server) = &self.ferron.ipc_server else {
             return;
         };
 
         let mut state = server.event_stream_state.borrow_mut();
         let state = &mut state.overview;
-        let is_open = self.aether.layout.is_overview_open();
+        let is_open = self.ferron.layout.is_overview_open();
 
         if state.is_open == is_open {
             return;
@@ -816,7 +816,7 @@ impl State {
     }
 
     pub fn ipc_refresh_casts(&mut self) {
-        let Some(server) = &self.aether.ipc_server else {
+        let Some(server) = &self.ferron.ipc_server else {
             return;
         };
 
@@ -832,7 +832,7 @@ impl State {
         #[cfg(feature = "xdp-gnome-screencast")]
         {
             // Check pending dynamic casts.
-            for pending in &self.aether.casting.pending_dynamic_casts {
+            for pending in &self.ferron.casting.pending_dynamic_casts {
                 let stream_id = pending.stream_id.get();
                 seen.insert(stream_id);
 
@@ -854,7 +854,7 @@ impl State {
             }
 
             // Check active casts.
-            for cast in &self.aether.casting.casts {
+            for cast in &self.ferron.casting.casts {
                 let stream_id = cast.stream_id.get();
                 seen.insert(stream_id);
 
@@ -884,9 +884,9 @@ impl State {
         //
         // First, clear expired casts. Ideally we'd have a deadline timer, but our 1 second frame
         // callback timer calls refresh regularly, so that's fine as is.
-        self.aether.screencopy_state.clear_expired_casts();
+        self.ferron.screencopy_state.clear_expired_casts();
 
-        for queue in self.aether.screencopy_state.queues() {
+        for queue in self.ferron.screencopy_state.queues() {
             if let Some(cast_info) = queue.cast() {
                 let stream_id = cast_info.stream_id.get();
                 seen.insert(stream_id);
@@ -922,7 +922,7 @@ impl State {
         // refresh_image_copy_capture(), which runs before this. Sessions which
         // have requested only one frame are screenshots, not casts.
         let output_sessions = self
-            .aether
+            .ferron
             .image_copy_sessions
             .iter()
             .filter(|s| s.is_cast())
@@ -936,7 +936,7 @@ impl State {
                 )
             });
         let cursor_sessions = self
-            .aether
+            .ferron
             .image_copy_cursor_sessions
             .iter()
             .filter(|s| s.is_cast())
@@ -996,13 +996,13 @@ impl State {
     }
 
     pub fn ipc_refresh_touchpad(&mut self) {
-        let Some(server) = &self.aether.ipc_server else {
+        let Some(server) = &self.ferron.ipc_server else {
             return;
         };
 
         let mut state = server.event_stream_state.borrow_mut();
         let state = &mut state.touchpad;
-        let on = !self.aether.touchpad_disabled_by_toggle;
+        let on = !self.ferron.touchpad_disabled_by_toggle;
 
         if state.on == on {
             return;
@@ -1014,7 +1014,7 @@ impl State {
     }
 
     pub fn ipc_config_loaded(&mut self, failed: bool) {
-        let Some(server) = &self.aether.ipc_server else {
+        let Some(server) = &self.ferron.ipc_server else {
             return;
         };
         let mut state = server.event_stream_state.borrow_mut();
@@ -1025,7 +1025,7 @@ impl State {
     }
 
     pub fn ipc_screenshot_taken(&mut self, path: Option<String>) {
-        let Some(server) = &self.aether.ipc_server else {
+        let Some(server) = &self.ferron.ipc_server else {
             return;
         };
         let mut state = server.event_stream_state.borrow_mut();

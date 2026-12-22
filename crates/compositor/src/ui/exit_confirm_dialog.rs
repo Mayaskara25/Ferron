@@ -290,7 +290,7 @@ fn text(markup: bool) -> String {
     };
 
     format!(
-        "Are you sure you want to exit aether?\n\n\
+        "Are you sure you want to exit ferron?\n\n\
          Press {key} to confirm."
     )
 }
@@ -298,7 +298,7 @@ fn text(markup: bool) -> String {
 #[cfg(feature = "dbus")]
 pub fn a11y_node() -> accesskit::Node {
     let mut node = accesskit::Node::new(accesskit::Role::AlertDialog);
-    node.set_label("Exit aether");
+    node.set_label("Exit ferron");
     node.set_description(text(false));
     node.set_modal();
     node

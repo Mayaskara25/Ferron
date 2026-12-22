@@ -26,7 +26,7 @@
 
 %global version {{{ git_dir_version }}}
 
-Name:           aether
+Name:           ferron
 Version:        %{version}
 Release:        1%{?dist}
 Summary:        Scrollable-tiling Wayland compositor
@@ -58,7 +58,7 @@ SourceLicense:  GPL-3.0-or-later
 License:        ((MIT OR Apache-2.0) AND BSD-3-Clause) AND ((MIT OR Apache-2.0) AND Unicode-3.0) AND (0BSD OR MIT OR Apache-2.0) AND Apache-2.0 AND (Apache-2.0 AND MIT) AND (Apache-2.0 OR MIT) AND (Apache-2.0 OR MIT OR Unlicense) AND (Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT) AND BSD-2-Clause AND (BSD-2-Clause OR Apache-2.0 OR MIT) AND (BSD-3-Clause OR MIT OR Apache-2.0) AND GPL-3.0-or-later AND ISC AND MIT AND (MIT OR Apache-2.0) AND (MIT OR Apache-2.0 OR LGPL-2.1-or-later) AND (MIT OR Apache-2.0 OR Zlib) AND (MIT OR Zlib OR Apache-2.0) AND MPL-2.0 AND (Unlicense OR MIT) AND Zlib AND (Zlib OR Apache-2.0 OR MIT)
 # LICENSE.dependencies contains a full license breakdown
 
-URL:            https://github.com/jeganxthan/aether
+URL:            https://github.com/jeganxthan/Ferron
 VCS:            {{{ git_dir_vcs }}}
 Source:         {{{ git_dir_pack }}}
 
@@ -114,26 +114,26 @@ sed -i 's/\[env\]/[env]\nNIRI_BUILD_COMMIT="%{version}"/' .cargo/config.toml
 %build
 %cargo_build
 
-target/rpm/aether completions bash > ./aether
-target/rpm/aether completions fish > ./aether.fish
-target/rpm/aether completions zsh > ./_niri
+target/rpm/ferron completions bash > ./ferron
+target/rpm/ferron completions fish > ./ferron.fish
+target/rpm/ferron completions zsh > ./_niri
 
 %install
 %cargo_install
 
-install -Dm755 -t %{buildroot}%{_bindir} ./resources/aether-session
-install -Dm644 -t %{buildroot}%{_datadir}/wayland-sessions ./resources/aether.desktop
-install -Dm644 -t %{buildroot}%{_datadir}/xdg-desktop-portal ./resources/aether-portals.conf
-install -Dm644 -t %{buildroot}%{_userunitdir} ./resources/aether.service
-install -Dm644 -t %{buildroot}%{_userunitdir} ./resources/aether-shutdown.target
+install -Dm755 -t %{buildroot}%{_bindir} ./resources/ferron-session
+install -Dm644 -t %{buildroot}%{_datadir}/wayland-sessions ./resources/ferron.desktop
+install -Dm644 -t %{buildroot}%{_datadir}/xdg-desktop-portal ./resources/ferron-portals.conf
+install -Dm644 -t %{buildroot}%{_userunitdir} ./resources/ferron.service
+install -Dm644 -t %{buildroot}%{_userunitdir} ./resources/ferron-shutdown.target
 
-install -Dm644 -t %{buildroot}%{bash_completions_dir} ./aether
-install -Dm644 -t %{buildroot}%{fish_completions_dir} ./aether.fish
+install -Dm644 -t %{buildroot}%{bash_completions_dir} ./ferron
+install -Dm644 -t %{buildroot}%{fish_completions_dir} ./ferron.fish
 install -Dm644 -t %{buildroot}%{zsh_completions_dir} ./_niri
 
 %if %{with check}
 %check
-%cargo_test -- --workspace --exclude aether-visual-tests
+%cargo_test -- --workspace --exclude ferron-visual-tests
 %endif
 
 %files
@@ -141,15 +141,15 @@ install -Dm644 -t %{buildroot}%{zsh_completions_dir} ./_niri
 %doc README.md
 %doc resources/default-config.kdl
 %doc docs/wiki
-%{_bindir}/aether
-%{_bindir}/aether-session
-%{_datadir}/wayland-sessions/aether.desktop
+%{_bindir}/ferron
+%{_bindir}/ferron-session
+%{_datadir}/wayland-sessions/ferron.desktop
 %dir %{_datadir}/xdg-desktop-portal
-%{_datadir}/xdg-desktop-portal/aether-portals.conf
-%{_userunitdir}/aether.service
-%{_userunitdir}/aether-shutdown.target
-%{bash_completions_dir}/aether
-%{fish_completions_dir}/aether.fish
+%{_datadir}/xdg-desktop-portal/ferron-portals.conf
+%{_userunitdir}/ferron.service
+%{_userunitdir}/ferron-shutdown.target
+%{bash_completions_dir}/ferron
+%{fish_completions_dir}/ferron.fish
 %{zsh_completions_dir}/_niri
 
 %changelog

@@ -1,6 +1,6 @@
 # Contributing
 
-Thanks for considering a contribution to Aether. This repository contains
+Thanks for considering a contribution to Ferron. This repository contains
 several cooperating Rust crates, so please keep changes focused and preserve
 the boundaries between the shell, settings application, shared services, UI,
 and theme assets.
@@ -17,8 +17,8 @@ and theme assets.
 ## Development setup
 
 Use a Rust toolchain that supports edition 2024. The repository root is a
-Cargo workspace for `aether-shell`, `aether-settings`, `aether-services`,
-`aether-ui`, and `aether-themes`. The compositor at `crates/compositor` is a
+Cargo workspace for `ferron-shell`, `ferron-settings`, `ferron-services`,
+`ferron-ui`, and `ferron-themes`. The compositor at `crates/compositor` is a
 separate Cargo project and is not included in the root workspace.
 
 For workspace changes, run the checks relevant to the crates you touched:

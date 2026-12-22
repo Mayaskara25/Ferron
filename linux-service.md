@@ -1,6 +1,6 @@
 # Important Freedesktop/Linux Services
 
-These are the important services worth knowing when building Aether.
+These are the important services worth knowing when building Ferron.
 
 ## 1. Hardware and Power
 

@@ -3,16 +3,6 @@
 version = 4
 
 [[package]]
-name = "Aether"
-version = "0.1.0"
-dependencies = [
- "aether-themes",
- "futures-timer",
- "gpui",
- "gpui_platform",
-]
-
-[[package]]
 name = "accesskit"
 version = "0.24.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -117,83 +107,6 @@ dependencies = [
  "cipher",
  "cpufeatures 0.2.17",
  "zeroize",
-]
-
-[[package]]
-name = "aether-services"
-version = "0.1.0"
-dependencies = [
- "aether-themes",
- "async-process",
- "calloop",
- "calloop-wayland-source",
- "futures-lite",
- "gio",
- "image",
- "nmrs",
- "serde",
- "smithay-client-toolkit",
- "tokio",
- "toml 0.8.23",
- "wayland-client",
- "wayland-protocols",
- "zbus 6.4.0",
-]
-
-[[package]]
-name = "aether-settings"
-version = "0.1.0"
-dependencies = [
- "aether-services",
- "aether-themes",
- "futures",
- "futures-timer",
- "futures-util",
- "gpui-kit",
- "qrcode",
- "serde_json",
- "zbus 6.4.0",
-]
-
-[[package]]
-name = "aether-shell"
-version = "0.1.0"
-dependencies = [
- "aether-services",
- "aether-settings",
- "aether-themes",
- "aether-ui",
- "calloop",
- "calloop-wayland-source",
- "chrono",
- "image",
- "nucleo",
- "reqwest",
- "serde",
- "serde_json",
- "smithay-client-toolkit",
- "tokio",
- "wayland-client",
- "wayland-protocols",
- "zbus 6.4.0",
-]
-
-[[package]]
-name = "aether-themes"
-version = "0.1.0"
-dependencies = [
- "gpui-kit",
- "serde_json",
- "toml 0.8.23",
-]
-
-[[package]]
-name = "aether-ui"
-version = "0.1.0"
-dependencies = [
- "aether-themes",
- "resvg 0.45.1",
- "swash",
 ]
 
 [[package]]
@@ -1678,6 +1591,93 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1e6853b52649d4ac5c0bd02320cddc5ba956bdb407c4b75a2c6b75bf51500f8c"
 dependencies = [
  "simd-adler32",
+]
+
+[[package]]
+name = "ferron"
+version = "0.1.0"
+dependencies = [
+ "ferron-themes",
+ "futures-timer",
+ "gpui",
+ "gpui_platform",
+]
+
+[[package]]
+name = "ferron-services"
+version = "0.1.0"
+dependencies = [
+ "async-process",
+ "calloop",
+ "calloop-wayland-source",
+ "ferron-themes",
+ "futures-lite",
+ "gio",
+ "image",
+ "nmrs",
+ "serde",
+ "smithay-client-toolkit",
+ "tokio",
+ "toml 0.8.23",
+ "wayland-client",
+ "wayland-protocols",
+ "zbus 6.4.0",
+]
+
+[[package]]
+name = "ferron-settings"
+version = "0.1.0"
+dependencies = [
+ "ferron-services",
+ "ferron-themes",
+ "futures",
+ "futures-timer",
+ "futures-util",
+ "gpui-kit",
+ "qrcode",
+ "serde_json",
+ "zbus 6.4.0",
+]
+
+[[package]]
+name = "ferron-shell"
+version = "0.1.0"
+dependencies = [
+ "calloop",
+ "calloop-wayland-source",
+ "chrono",
+ "ferron-services",
+ "ferron-settings",
+ "ferron-themes",
+ "ferron-ui",
+ "image",
+ "nucleo",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "smithay-client-toolkit",
+ "tokio",
+ "wayland-client",
+ "wayland-protocols",
+ "zbus 6.4.0",
+]
+
+[[package]]
+name = "ferron-themes"
+version = "0.1.0"
+dependencies = [
+ "gpui-kit",
+ "serde_json",
+ "toml 0.8.23",
+]
+
+[[package]]
+name = "ferron-ui"
+version = "0.1.0"
+dependencies = [
+ "ferron-themes",
+ "resvg 0.45.1",
+ "swash",
 ]
 
 [[package]]

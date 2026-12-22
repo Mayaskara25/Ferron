@@ -1,8 +1,8 @@
 [workspace]
 members = [
-    "aether-config",
-    "aether-ipc",
-    "aether-visual-tests",
+    "ferron-config",
+    "ferron-ipc",
+    "ferron-visual-tests",
 ]
 
 [workspace.package]
@@ -11,7 +11,7 @@ description = "A scrollable-tiling Wayland compositor"
 authors = ["Ivan Molodetskikh <yalterz@gmail.com>"]
 license = "GPL-3.0-or-later"
 edition = "2021"
-repository = "https://github.com/jeganxthan/aether"
+repository = "https://github.com/jeganxthan/Ferron"
 rust-version = "1.87"
 
 [workspace.dependencies]
@@ -38,7 +38,7 @@ rev = "65aa86fa5236e41775c313408102a5d5c2d1e2ca"
 # path = "../smithay/smithay-drm-extras"
 
 [package]
-name = "aether"
+name = "ferron"
 version.workspace = true
 description.workspace = true
 authors.workspace = true
@@ -75,8 +75,8 @@ keyframe = { version = "1.1.1", default-features = false }
 libc = "0.2.189"
 libdisplay-info = "0.3.0"
 log = { version = "0.4", features = ["max_level_trace", "release_max_level_debug"] }
-niri-config = { package = "aether-config", version = "26.4.0", path = "aether-config" }
-niri-ipc = { package = "aether-ipc", version = "26.4.0", path = "aether-ipc", features = ["clap"] }
+niri-config = { package = "ferron-config", version = "26.4.0", path = "ferron-config" }
+niri-ipc = { package = "ferron-ipc", version = "26.4.0", path = "ferron-ipc", features = ["clap"] }
 ordered-float = "5"
 pango = { version = "0.21.5", features = ["v1_44"] }
 pangocairo = "0.21.5"
@@ -155,7 +155,7 @@ debug = "line-tables-only"
 overflow-checks = true
 lto = "thin"
 
-[profile.release.package.aether-config]
+[profile.release.package.ferron-config]
 # knuffel with chomsky generates a metric ton of debuginfo.
 debug = false
 
@@ -167,12 +167,12 @@ png.opt-level = 3
 [package.metadata.generate-rpm]
 version = "26.04"
 assets = [
-    { source = "target/release/aether", dest = "/usr/bin/", mode = "755" },
-    { source = "resources/aether-session", dest = "/usr/bin/", mode = "755" },
-    { source = "resources/aether.desktop", dest = "/usr/share/wayland-sessions/", mode = "644" },
-    { source = "resources/aether-portals.conf", dest = "/usr/share/xdg-desktop-portal/", mode = "644" },
-    { source = "resources/aether.service", dest = "/usr/lib/systemd/user/", mode = "644" },
-    { source = "resources/aether-shutdown.target", dest = "/usr/lib/systemd/user/", mode = "644" },
+    { source = "target/release/ferron", dest = "/usr/bin/", mode = "755" },
+    { source = "resources/ferron-session", dest = "/usr/bin/", mode = "755" },
+    { source = "resources/ferron.desktop", dest = "/usr/share/wayland-sessions/", mode = "644" },
+    { source = "resources/ferron-portals.conf", dest = "/usr/share/xdg-desktop-portal/", mode = "644" },
+    { source = "resources/ferron.service", dest = "/usr/lib/systemd/user/", mode = "644" },
+    { source = "resources/ferron-shutdown.target", dest = "/usr/lib/systemd/user/", mode = "644" },
 ]
 [package.metadata.generate-rpm.requires]
 alacritty = "*"
@@ -181,10 +181,10 @@ fuzzel = "*"
 [package.metadata.deb]
 depends = "alacritty, fuzzel"
 assets = [
-    ["target/release/aether", "usr/bin/", "755"],
-    ["resources/aether-session", "usr/bin/", "755"],
-    ["resources/aether.desktop", "/usr/share/wayland-sessions/", "644"],
-    ["resources/aether-portals.conf", "/usr/share/xdg-desktop-portal/", "644"],
-    ["resources/aether.service", "/usr/lib/systemd/user/", "644"],
-    ["resources/aether-shutdown.target", "/usr/lib/systemd/user/", "644"],
+    ["target/release/ferron", "usr/bin/", "755"],
+    ["resources/ferron-session", "usr/bin/", "755"],
+    ["resources/ferron.desktop", "/usr/share/wayland-sessions/", "644"],
+    ["resources/ferron-portals.conf", "/usr/share/xdg-desktop-portal/", "644"],
+    ["resources/ferron.service", "/usr/lib/systemd/user/", "644"],
+    ["resources/ferron-shutdown.target", "/usr/lib/systemd/user/", "644"],
 ]

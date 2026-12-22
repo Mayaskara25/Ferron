@@ -1,5 +1,5 @@
 [package]
-name = "Aether"
+name = "ferron"
 version = "0.1.0"
 edition = "2024"
 license = "Apache-2.0"
@@ -12,16 +12,16 @@ gpui = { git = "https://github.com/zed-industries/zed.git", rev = "b51ffab0153f3
 gpui_platform = { git = "https://github.com/zed-industries/zed.git", rev = "b51ffab0153f3372b71d1bd565d48d5203fefe6a", default-features = false, features = [
     "wayland",
 ] }
-aether-themes = { path = "crates/aether-themes" }
+ferron-themes = { path = "crates/ferron-themes" }
 futures-timer = "3"
 
 [workspace]
 members = [
-    "crates/aether-services",
-    "crates/aether-settings",
-    "crates/aether-shell",
-    "crates/aether-themes",
-    "crates/aether-ui",
+    "crates/ferron-services",
+    "crates/ferron-settings",
+    "crates/ferron-shell",
+    "crates/ferron-themes",
+    "crates/ferron-ui",
 ]
 exclude = ["crates/compositor"]
 

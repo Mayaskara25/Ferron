@@ -25,7 +25,7 @@ use smithay::wayland::image_copy_capture::{
 use smithay::wayland::shm;
 use wayland_backend::server::Credentials;
 
-use crate::aether::{Aether, State};
+use crate::ferron::{Ferron, State};
 use crate::render_helpers::CaptureBuffer;
 use crate::utils::{get_credentials_for_client, CastSessionId, CastStreamId};
 use crate::window::mapped::{Mapped, MappedId};
@@ -113,13 +113,13 @@ pub fn source_mapped_id(source: &ImageCaptureSource) -> Option<MappedId> {
 }
 
 /// Output of a session's source.
-pub fn source_session_output(aether: &Aether, source: &ImageCaptureSource) -> Option<Output> {
+pub fn source_session_output(ferron: &Ferron, source: &ImageCaptureSource) -> Option<Output> {
     if let Some(output) = source_output(source) {
         return Some(output);
     }
 
     let id = source_mapped_id(source)?;
-    let (_, out) = aether.find_mapped_output_by_id(id)?;
+    let (_, out) = ferron.find_mapped_output_by_id(id)?;
     Some(out?.clone())
 }
 
@@ -268,7 +268,7 @@ impl ImageCaptureSourceHandler for State {}
 
 impl OutputCaptureSourceHandler for State {
     fn output_capture_source_state(&mut self) -> &mut OutputCaptureSourceState {
-        &mut self.aether.output_capture_source_state
+        &mut self.ferron.output_capture_source_state
     }
 
     fn output_source_created(&mut self, source: ImageCaptureSource, output: &Output) {
@@ -278,15 +278,15 @@ impl OutputCaptureSourceHandler for State {
 
 impl ImageCopyCaptureHandler for State {
     fn image_copy_capture_state(&mut self) -> &mut ImageCopyCaptureState {
-        &mut self.aether.image_copy_capture_state
+        &mut self.ferron.image_copy_capture_state
     }
 
     fn capture_constraints(&mut self, source: &ImageCaptureSource) -> Option<BufferConstraints> {
         if let Some(id) = source_mapped_id(source) {
-            let Some((mapped, Some(output))) = self.aether.find_mapped_output_by_id(id) else {
+            let Some((mapped, Some(output))) = self.ferron.find_mapped_output_by_id(id) else {
                 return None;
             };
-            if !self.aether.output_state.contains_key(output) {
+            if !self.ferron.output_state.contains_key(output) {
                 return None;
             }
 
@@ -295,7 +295,7 @@ impl ImageCopyCaptureHandler for State {
                 window_capture_constraints(renderer, render_node, mapped, output)
             })
         } else if let Some(output) = source_output(source) {
-            if !self.aether.output_state.contains_key(&output) {
+            if !self.ferron.output_state.contains_key(&output) {
                 return None;
             }
 
@@ -315,13 +315,13 @@ impl ImageCopyCaptureHandler for State {
         source: &ImageCaptureSource,
         _pointer: &WlPointer,
     ) -> Option<BufferConstraints> {
-        let output = source_session_output(&self.aether, source)?;
-        if !self.aether.output_state.contains_key(&output) {
+        let output = source_session_output(&self.ferron, source)?;
+        if !self.ferron.output_state.contains_key(&output) {
             return None;
         }
 
         let (_, geometry) = self.backend.with_primary_renderer(|renderer| {
-            self.aether.render_cursor_for_capture(renderer, &output)
+            self.ferron.render_cursor_for_capture(renderer, &output)
         })?;
 
         Some(cursor_capture_constraints(geometry.size))
@@ -331,8 +331,8 @@ impl ImageCopyCaptureHandler for State {
         // Will be updated with the output properties before capture.
         let damage_tracker = OutputDamageTracker::new((0, 0), 1.0, Transform::Normal);
         let session_id = source_session_id(&session.source());
-        let credentials = session_credentials(&self.aether.display_handle, session.client());
-        self.aether.image_copy_sessions.push(ImageCopySession {
+        let credentials = session_credentials(&self.ferron.display_handle, session.client());
+        self.ferron.image_copy_sessions.push(ImageCopySession {
             session,
             damage_tracker,
             pending_frame: None,
@@ -347,8 +347,8 @@ impl ImageCopyCaptureHandler for State {
         // Will be updated with the output properties before capture.
         let damage_tracker = OutputDamageTracker::new((0, 0), 1.0, Transform::Normal);
         let session_id = source_session_id(&session.source());
-        let credentials = session_credentials(&self.aether.display_handle, session.client());
-        self.aether
+        let credentials = session_credentials(&self.ferron.display_handle, session.client());
+        self.ferron
             .image_copy_cursor_sessions
             .push(ImageCopyCursorSession {
                 session,
@@ -360,12 +360,12 @@ impl ImageCopyCaptureHandler for State {
                 frames_requested: 0,
             });
         // Send the initial cursor position.
-        self.aether.refresh_image_copy_cursor_sessions();
+        self.ferron.refresh_image_copy_cursor_sessions();
     }
 
     fn frame(&mut self, session: &SessionRef, frame: Frame) {
         let Some(s) = self
-            .aether
+            .ferron
             .image_copy_sessions
             .iter_mut()
             .find(|s| s.session == *session)
@@ -388,17 +388,17 @@ impl ImageCopyCaptureHandler for State {
         s.frames_requested = s.frames_requested.saturating_add(1);
 
         // The frame is captured on the next redraw with damage.
-        if let Some(output) = source_session_output(&self.aether, &session.source()) {
+        if let Some(output) = source_session_output(&self.ferron, &session.source()) {
             // The output may be gone already (the global lingers).
-            if self.aether.output_exists(&output) {
-                self.aether.queue_redraw(&output);
+            if self.ferron.output_exists(&output) {
+                self.ferron.queue_redraw(&output);
             }
         }
     }
 
     fn cursor_frame(&mut self, session: &CursorSessionRef, frame: Frame) {
         let Some(s) = self
-            .aether
+            .ferron
             .image_copy_cursor_sessions
             .iter_mut()
             .find(|s| s.session == *session)
@@ -417,21 +417,21 @@ impl ImageCopyCaptureHandler for State {
         s.frames_requested = s.frames_requested.saturating_add(1);
 
         // The frame is captured on the next redraw when the cursor image changes.
-        if let Some(output) = source_session_output(&self.aether, &session.source()) {
+        if let Some(output) = source_session_output(&self.ferron, &session.source()) {
             // The output may be gone already (the global lingers).
-            if self.aether.output_exists(&output) {
-                self.aether.queue_redraw(&output);
+            if self.ferron.output_exists(&output) {
+                self.ferron.queue_redraw(&output);
             }
         }
     }
 
     fn frame_aborted(&mut self, frame: FrameRef) {
-        for s in &mut self.aether.image_copy_sessions {
+        for s in &mut self.ferron.image_copy_sessions {
             if s.pending_frame.as_deref() == Some(&frame) {
                 s.pending_frame = None;
             }
         }
-        for s in &mut self.aether.image_copy_cursor_sessions {
+        for s in &mut self.ferron.image_copy_cursor_sessions {
             if s.pending_frame.as_deref() == Some(&frame) {
                 s.pending_frame = None;
             }
@@ -439,7 +439,7 @@ impl ImageCopyCaptureHandler for State {
     }
 
     fn session_destroyed(&mut self, session: SessionRef) {
-        let sessions = &mut self.aether.image_copy_sessions;
+        let sessions = &mut self.ferron.image_copy_sessions;
         if let Some(idx) = sessions.iter().position(|s| s.session == session) {
             let s = sessions.remove(idx);
             if let Some(frame) = s.pending_frame {
@@ -447,14 +447,14 @@ impl ImageCopyCaptureHandler for State {
                 frame.fail(CaptureFailureReason::Stopped);
             }
         }
-        self.aether.image_copy_capture_state.cleanup();
+        self.ferron.image_copy_capture_state.cleanup();
     }
 
     fn cursor_session_destroyed(&mut self, session: CursorSessionRef) {
         // FIXME: this doesn't get called by smithay when the underlying
         // ext_image_copy_capture_session_v1 is destroyed, only when the
         // ext_image_copy_capture_cursor_session_v1 is destroyed
-        let sessions = &mut self.aether.image_copy_cursor_sessions;
+        let sessions = &mut self.ferron.image_copy_cursor_sessions;
         if let Some(idx) = sessions.iter().position(|s| s.session == session) {
             let s = sessions.remove(idx);
             if let Some(frame) = s.pending_frame {
@@ -462,6 +462,6 @@ impl ImageCopyCaptureHandler for State {
                 frame.fail(CaptureFailureReason::Stopped);
             }
         }
-        self.aether.image_copy_capture_state.cleanup();
+        self.ferron.image_copy_capture_state.cleanup();
     }
 }

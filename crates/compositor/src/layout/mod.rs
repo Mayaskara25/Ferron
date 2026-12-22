@@ -1,6 +1,6 @@
 //! Window layout logic.
 //!
-//! Aether implements scrollable tiling with dynamic workspaces. The scrollable tiling is mostly
+//! Ferron implements scrollable tiling with dynamic workspaces. The scrollable tiling is mostly
 //! orthogonal to any particular workspace system, though outputs living in separate coordinate
 //! spaces suggest per-output workspaces.
 //!
@@ -12,7 +12,7 @@
 //! workspaces from disconnected outputs will move. Currently, the primary output has no other
 //! distinction from other outputs.
 //!
-//! Where possible, aether tries to follow these principles with regards to outputs:
+//! Where possible, ferron tries to follow these principles with regards to outputs:
 //!
 //! 1. Disconnecting and reconnecting the same output must not change the layout.
 //!    * This includes both secondary outputs and the primary output.

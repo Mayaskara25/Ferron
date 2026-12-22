@@ -7,11 +7,11 @@ use wayland_client::protocol::wl_surface::WlSurface;
 use super::client::ClientId;
 use super::*;
 use crate::layout::LayoutElement;
-use crate::aether::Aether;
+use crate::ferron::Ferron;
 
-fn format_window_sizes(aether: &Aether) -> String {
+fn format_window_sizes(ferron: &Ferron) -> String {
     let mut buf = String::new();
-    for (_out, mapped) in aether.layout.windows() {
+    for (_out, mapped) in ferron.layout.windows() {
         let size = mapped.size();
         writeln!(&mut buf, "{} × {}", size.w, size.h).unwrap();
     }
@@ -47,7 +47,7 @@ fn column_resize_waits_for_both_windows() {
     let _ = f.client(id).window(&surface2).recent_configures();
 
     // Consume into one column.
-    f.aether().layout.consume_or_expel_window_left(None);
+    f.ferron().layout.consume_or_expel_window_left(None);
     f.double_roundtrip(id);
 
     // Commit for the column consume.
@@ -68,13 +68,13 @@ fn column_resize_waits_for_both_windows() {
     f.double_roundtrip(id);
 
     // This should say 100 × 100 and 200 × 200.
-    assert_snapshot!(format_window_sizes(f.aether()), @r"
+    assert_snapshot!(format_window_sizes(f.ferron()), @r"
     100 × 100
     200 × 200
     ");
 
     // Issue a resize.
-    f.aether()
+    f.ferron()
         .layout
         .set_column_width(SizeChange::AdjustFixed(10));
     f.double_roundtrip(id);
@@ -86,7 +86,7 @@ fn column_resize_waits_for_both_windows() {
     f.double_roundtrip(id);
 
     // This should still say 100 × 100 as we're waiting in a transaction for the second window.
-    assert_snapshot!(format_window_sizes(f.aether()), @r"
+    assert_snapshot!(format_window_sizes(f.ferron()), @r"
     100 × 100
     200 × 200
     ");
@@ -98,7 +98,7 @@ fn column_resize_waits_for_both_windows() {
     f.double_roundtrip(id);
 
     // This should say 300 × 300 and 400 × 400 as the transaction completed.
-    assert_snapshot!(format_window_sizes(f.aether()), @r"
+    assert_snapshot!(format_window_sizes(f.ferron()), @r"
     300 × 300
     400 × 400
     ");

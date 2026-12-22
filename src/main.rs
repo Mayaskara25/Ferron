@@ -1,24 +1,24 @@
 use std::time::Duration;
 
-use aether_themes::ThemeKind;
+use ferron_themes::ThemeKind;
 use gpui::{
     App, Context, FontWeight, Window, WindowKind, WindowOptions, div, layer_shell::*, prelude::*,
     px, rgb,
 };
 use gpui_platform::application;
 
-struct AetherShell {
+struct FerronShell {
     theme: ThemeKind,
 }
 
-impl Render for AetherShell {
+impl Render for FerronShell {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         let (background, foreground) = match self.theme {
             ThemeKind::Black => (0x20232b, 0xffffff),
             ThemeKind::White => (0xe9ebef, 0x303740),
         };
         div()
-            .font_family(aether_themes::typography::UI)
+            .font_family(ferron_themes::typography::UI)
             .size_full()
             .flex()
             .items_center()
@@ -27,14 +27,14 @@ impl Render for AetherShell {
             .bg(rgb(background))
             .text_color(rgb(foreground))
             .font_weight(FontWeight::MEDIUM)
-            .child("Aether shell running on Aether")
+            .child("Ferron shell running on Ferron")
     }
 }
 
 fn main() {
     application().run(|cx: &mut App| {
-        let initial_theme = ThemeKind::load_saved().expect("Failed to load the saved Aether theme");
-        let shell = cx.new(|_| AetherShell {
+        let initial_theme = ThemeKind::load_saved().expect("Failed to load the saved Ferron theme");
+        let shell = cx.new(|_| FerronShell {
             theme: initial_theme,
         });
         let shell_for_theme_updates = shell.downgrade();
@@ -63,7 +63,7 @@ fn main() {
                     Err(error) => {
                         let error = error.to_string();
                         if last_error.as_deref() != Some(error.as_str()) {
-                            eprintln!("Failed to reload the saved Aether theme: {error}");
+                            eprintln!("Failed to reload the saved Ferron theme: {error}");
                             last_error = Some(error);
                         }
                     }
@@ -77,7 +77,7 @@ fn main() {
                 titlebar: None,
                 window_background: gpui::WindowBackgroundAppearance::Transparent,
                 kind: WindowKind::LayerShell(LayerShellOptions {
-                    namespace: "aether".to_string(),
+                    namespace: "ferron".to_string(),
                     layer: Layer::Top,
                     anchor: Anchor::LEFT | Anchor::RIGHT | Anchor::TOP,
                     exclusive_zone: Some(px(52.)),
@@ -93,12 +93,12 @@ fn main() {
             },
             move |_, _| shell,
         )
-        .expect("failed to open Aether layer-shell window");
+        .expect("failed to open Ferron layer-shell window");
     });
 }
 
-// cd /home/jegan/Desktop/aether &&
-// sudo install -Dm755 crates/compositor/target/release/aether /usr/local/bin/aether &&
-// sudo install -Dm755 target/release/aether-shell /usr/local/bin/aether-shell &&
-// cmp -s crates/compositor/target/release/aether /usr/local/bin/aether &&
-// echo "Latest compositor installed and verified"
+// From the repository root:
+// cargo build --release --manifest-path crates/compositor/Cargo.toml
+// cargo build --release -p ferron-shell
+// sudo install -Dm755 crates/compositor/target/release/ferron /usr/local/bin/ferron
+// sudo install -Dm755 target/release/ferron-shell /usr/local/bin/ferron-shell

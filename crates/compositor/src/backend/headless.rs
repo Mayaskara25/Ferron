@@ -20,7 +20,7 @@ use smithay::utils::Size;
 use smithay::wayland::presentation::Refresh;
 
 use super::{IpcOutputMap, OutputId, RenderResult};
-use crate::aether::{Aether, RedrawState};
+use crate::ferron::{Ferron, RedrawState};
 use crate::render_helpers::{resources, shaders};
 use crate::utils::{get_monotonic_time, logical_output};
 
@@ -37,7 +37,7 @@ impl Headless {
         }
     }
 
-    pub fn init(&mut self, _niri: &mut Aether) {}
+    pub fn init(&mut self, _niri: &mut Ferron) {}
 
     pub fn add_renderer(&mut self) -> anyhow::Result<()> {
         if self.renderer.is_some() {
@@ -59,9 +59,9 @@ impl Headless {
         Ok(())
     }
 
-    pub fn add_output(&mut self, aether: &mut Aether, n: u8, size: (u16, u16)) {
+    pub fn add_output(&mut self, ferron: &mut Ferron, n: u8, size: (u16, u16)) {
         let connector = format!("headless-{n}");
-        let make = "aether".to_string();
+        let make = "ferron".to_string();
         let model = "headless".to_string();
         let serial = n.to_string();
 
@@ -114,7 +114,7 @@ impl Headless {
             },
         );
 
-        aether.add_output(output, None, false);
+        ferron.add_output(output, None, false);
     }
 
     pub fn seat_name(&self) -> String {
@@ -132,9 +132,9 @@ impl Headless {
         None
     }
 
-    pub fn render(&mut self, aether: &mut Aether, output: &Output) -> RenderResult {
+    pub fn render(&mut self, ferron: &mut Ferron, output: &Output) -> RenderResult {
         let states = RenderElementStates::default();
-        let mut presentation_feedbacks = aether.take_presentation_feedbacks(output, &states);
+        let mut presentation_feedbacks = ferron.take_presentation_feedbacks(output, &states);
         presentation_feedbacks.presented::<_, smithay::utils::Monotonic>(
             get_monotonic_time(),
             Refresh::Unknown,
@@ -142,7 +142,7 @@ impl Headless {
             wp_presentation_feedback::Kind::empty(),
         );
 
-        let output_state = aether.output_state.get_mut(output).unwrap();
+        let output_state = ferron.output_state.get_mut(output).unwrap();
         match mem::replace(&mut output_state.redraw_state, RedrawState::Idle) {
             RedrawState::Idle => unreachable!(),
             RedrawState::Queued => (),

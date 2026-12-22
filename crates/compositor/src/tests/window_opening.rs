@@ -378,8 +378,8 @@ window-rule {{
         f.double_roundtrip(id);
     }
 
-    let aether = f.aether();
-    let (mon, ws_idx, ws, mapped) = aether
+    let ferron = f.ferron();
+    let (mon, ws_idx, ws, mapped) = ferron
         .layout
         .workspaces()
         .find_map(|(mon, ws_idx, ws)| {
@@ -405,7 +405,7 @@ window-rule {{
     // If the window ended up fullscreen, unfullscreen it and output the configure.
     let mut post_unfullscreen = String::new();
     if is_fullscreen {
-        f.aether().layout.set_fullscreen(&win, false);
+        f.ferron().layout.set_fullscreen(&win, false);
         f.double_roundtrip(id);
 
         let window = f.client(id).window(&surface);
@@ -655,11 +655,11 @@ layout {
 
     // If the window ended up fullscreen, unfullscreen it and output the configure.
     let mut post_unfullscreen = String::new();
-    let mapped = f.aether().layout.windows().next().unwrap().1;
+    let mapped = f.ferron().layout.windows().next().unwrap().1;
     let is_fullscreen = mapped.sizing_mode().is_fullscreen();
     let win = mapped.window.clone();
     if is_fullscreen {
-        f.aether().layout.set_fullscreen(&win, false);
+        f.ferron().layout.set_fullscreen(&win, false);
         f.double_roundtrip(id);
 
         let window = f.client(id).window(&surface);
@@ -838,11 +838,11 @@ window-rule {
 
     // If the window ended up fullscreen, unfullscreen it and output the configure.
     let mut post_unfullscreen = String::new();
-    let mapped = f.aether().layout.windows().next().unwrap().1;
+    let mapped = f.ferron().layout.windows().next().unwrap().1;
     let is_fullscreen = mapped.sizing_mode().is_fullscreen();
     let win = mapped.window.clone();
     if is_fullscreen {
-        f.aether().layout.set_fullscreen(&win, false);
+        f.ferron().layout.set_fullscreen(&win, false);
         f.double_roundtrip(id);
 
         let window = f.client(id).window(&surface);
@@ -858,11 +858,11 @@ window-rule {
 
     // If the window ended up maximized, unmaximize it and output the configure.
     let mut post_unmaximize = String::new();
-    let mapped = f.aether().layout.windows().next().unwrap().1;
+    let mapped = f.ferron().layout.windows().next().unwrap().1;
     let is_maximized = mapped.sizing_mode().is_maximized();
     let win = mapped.window.clone();
     if is_maximized {
-        f.aether().layout.set_maximized(&win, false);
+        f.ferron().layout.set_maximized(&win, false);
         f.double_roundtrip(id);
 
         let window = f.client(id).window(&surface);

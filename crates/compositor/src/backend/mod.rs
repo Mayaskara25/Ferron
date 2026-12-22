@@ -9,7 +9,7 @@ use smithay::backend::renderer::gles::GlesRenderer;
 use smithay::output::Output;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 
-use crate::aether::Aether;
+use crate::ferron::Ferron;
 use crate::utils::id::IdCounter;
 
 pub mod tty;
@@ -56,12 +56,12 @@ impl OutputId {
 }
 
 impl Backend {
-    pub fn init(&mut self, aether: &mut Aether) {
+    pub fn init(&mut self, ferron: &mut Ferron) {
         let _span = tracy_client::span!("Backend::init");
         match self {
-            Backend::Tty(tty) => tty.init(aether),
-            Backend::Winit(winit) => winit.init(aether),
-            Backend::Headless(headless) => headless.init(aether),
+            Backend::Tty(tty) => tty.init(ferron),
+            Backend::Winit(winit) => winit.init(ferron),
+            Backend::Headless(headless) => headless.init(ferron),
         }
     }
 
@@ -98,14 +98,14 @@ impl Backend {
 
     pub fn render(
         &mut self,
-        aether: &mut Aether,
+        ferron: &mut Ferron,
         output: &Output,
         target_presentation_time: Duration,
     ) -> RenderResult {
         match self {
-            Backend::Tty(tty) => tty.render(aether, output, target_presentation_time),
-            Backend::Winit(winit) => winit.render(aether, output),
-            Backend::Headless(headless) => headless.render(aether, output),
+            Backend::Tty(tty) => tty.render(ferron, output, target_presentation_time),
+            Backend::Winit(winit) => winit.render(ferron, output),
+            Backend::Headless(headless) => headless.render(ferron, output),
         }
     }
 
@@ -189,25 +189,25 @@ impl Backend {
         }
     }
 
-    pub fn set_output_on_demand_vrr(&mut self, aether: &mut Aether, output: &Output, enable_vrr: bool) {
+    pub fn set_output_on_demand_vrr(&mut self, ferron: &mut Ferron, output: &Output, enable_vrr: bool) {
         match self {
-            Backend::Tty(tty) => tty.set_output_on_demand_vrr(aether, output, enable_vrr),
+            Backend::Tty(tty) => tty.set_output_on_demand_vrr(ferron, output, enable_vrr),
             Backend::Winit(_) => (),
             Backend::Headless(_) => (),
         }
     }
 
-    pub fn update_ignored_nodes_config(&mut self, aether: &mut Aether) {
+    pub fn update_ignored_nodes_config(&mut self, ferron: &mut Ferron) {
         match self {
-            Backend::Tty(tty) => tty.update_ignored_nodes_config(aether),
+            Backend::Tty(tty) => tty.update_ignored_nodes_config(ferron),
             Backend::Winit(_) => (),
             Backend::Headless(_) => (),
         }
     }
 
-    pub fn on_output_config_changed(&mut self, aether: &mut Aether) {
+    pub fn on_output_config_changed(&mut self, ferron: &mut Ferron) {
         match self {
-            Backend::Tty(tty) => tty.on_output_config_changed(aether),
+            Backend::Tty(tty) => tty.on_output_config_changed(ferron),
             Backend::Winit(_) => (),
             Backend::Headless(_) => (),
         }

@@ -25,7 +25,7 @@ use smithay::wayland::dmabuf::{DmabufFeedbackBuilder, DmabufGlobal};
 use smithay::wayland::presentation::Refresh;
 
 use super::{IpcOutputMap, OutputId, RenderResult};
-use crate::aether::{Aether, RedrawState, State};
+use crate::ferron::{Ferron, RedrawState, State};
 use crate::render_helpers::debug::draw_damage;
 use crate::render_helpers::{resources, shaders, RenderCtx, RenderTarget};
 use crate::utils::{get_monotonic_time, logical_output, WinitScale};
@@ -52,9 +52,9 @@ impl Winit {
         let builder = WindowAttributes::default()
             .with_surface_size(LogicalSize::new(1280.0, 800.0))
             // .with_resizable(false)
-            .with_title("aether")
+            .with_title("ferron")
             .with_platform_attributes(Box::new(
-                WindowAttributesWayland::default().with_name("aether", ""),
+                WindowAttributesWayland::default().with_name("ferron", ""),
             ));
         let (backend, winit) = winit::init_from_attributes(builder)?;
 
@@ -144,27 +144,27 @@ impl Winit {
                         let mode = &mut output.modes[0];
                         mode.width = size.w.clamp(0, u16::MAX as i32) as u16;
                         mode.height = size.h.clamp(0, u16::MAX as i32) as u16;
-                        state.aether.ipc_outputs_changed = true;
+                        state.ferron.ipc_outputs_changed = true;
                     }
 
                     state.reload_output_config();
 
                     // reload_output_config() will call output_resized() for scale changes,
                     // but not for size-only changes. Even if this is the second call, it's fine.
-                    state.aether.output_resized(&output);
+                    state.ferron.output_resized(&output);
                 }
                 WinitEvent::Input(event) => state.process_input_event(event),
                 WinitEvent::Focus(false) => {
                     // Lost focus. Reset key pressed (like alt or windows key)
                     state.release_held_inputs(InputTime::now());
 
-                    if let Some(keyboard) = state.aether.seat.get_keyboard() {
+                    if let Some(keyboard) = state.ferron.seat.get_keyboard() {
                         keyboard.release_source(state, KeyboardSource::MAIN);
                     }
                 }
                 WinitEvent::Focus(true) => (),
-                WinitEvent::Redraw => state.aether.queue_redraw(&state.backend.winit().output),
-                WinitEvent::CloseRequested => state.aether.stop_signal.stop(),
+                WinitEvent::Redraw => state.ferron.queue_redraw(&state.backend.winit().output),
+                WinitEvent::CloseRequested => state.ferron.stop_signal.stop(),
             })
             .unwrap();
 
@@ -181,9 +181,9 @@ impl Winit {
         })
     }
 
-    pub fn init(&mut self, aether: &mut Aether) {
+    pub fn init(&mut self, ferron: &mut Ferron) {
         let renderer = self.backend.renderer();
-        if let Err(err) = renderer.bind_wl_display(&aether.display_handle) {
+        if let Err(err) = renderer.bind_wl_display(&ferron.display_handle) {
             // wl_drm is on its way out so this is expected on most modern distros.
             trace!("error binding legacy EGL to wl_display: {err}");
         } else {
@@ -205,7 +205,7 @@ impl Winit {
         }
         drop(config);
 
-        aether.update_shaders();
+        ferron.update_shaders();
 
         // Winit creates a single EGL display, so its render node cannot change.
         self.render_node = match self.fetch_render_node() {
@@ -224,14 +224,14 @@ impl Winit {
             }
         };
 
-        self.create_dmabuf_global(aether);
+        self.create_dmabuf_global(ferron);
 
         #[cfg(feature = "xdp-gnome-screencast")]
         if let Err(err) = self.create_gbm_device() {
             debug!("couldn't create GBM device for screencasting: {err:?}");
         };
 
-        aether.add_output(self.output.clone(), None, false);
+        ferron.add_output(self.output.clone(), None, false);
     }
 
     fn fetch_render_node(&mut self) -> anyhow::Result<DrmNode> {
@@ -243,7 +243,7 @@ impl Winit {
             .context("failed to query EGL device render node")
     }
 
-    pub fn create_dmabuf_global(&mut self, aether: &mut Aether) {
+    pub fn create_dmabuf_global(&mut self, ferron: &mut Ferron) {
         let renderer = self.backend.renderer();
 
         let default_feedback = || {
@@ -259,14 +259,14 @@ impl Winit {
 
         // Fallback to dmabuf v3 if we failed to build feedback.
         let dmabuf_global = match default_feedback() {
-            Ok(feedback) => aether
+            Ok(feedback) => ferron
                 .dmabuf_state
-                .create_global_with_default_feedback::<State>(&aether.display_handle, &feedback),
+                .create_global_with_default_feedback::<State>(&ferron.display_handle, &feedback),
             Err(err) => {
                 debug!("failed building default dmabuf feedback, falling back to v3: {err:?}");
                 let primary_formats = renderer.dmabuf_formats();
-                aether.dmabuf_state
-                    .create_global::<State>(&aether.display_handle, primary_formats)
+                ferron.dmabuf_state
+                    .create_global::<State>(&ferron.display_handle, primary_formats)
             }
         };
         assert!(self.dmabuf_global.replace(dmabuf_global).is_none());
@@ -319,7 +319,7 @@ impl Winit {
         self.render_node
     }
 
-    pub fn render(&mut self, aether: &mut Aether, output: &Output) -> RenderResult {
+    pub fn render(&mut self, ferron: &mut Ferron, output: &Output) -> RenderResult {
         let _span = tracy_client::span!("Winit::render");
 
         // Render the elements.
@@ -328,11 +328,11 @@ impl Winit {
             target: RenderTarget::Output,
             xray: None,
         };
-        let mut elements = aether.render_to_vec(ctx, output, true);
+        let mut elements = ferron.render_to_vec(ctx, output, true);
 
         // Visualize the damage, if enabled.
-        if aether.debug_draw_damage {
-            let output_state = aether.output_state.get_mut(output).unwrap();
+        if ferron.debug_draw_damage {
+            let output_state = ferron.output_state.get_mut(output).unwrap();
             draw_damage(&mut output_state.debug_damage_tracker, &mut elements);
         }
 
@@ -348,7 +348,7 @@ impl Winit {
                 .unwrap()
         };
 
-        aether.update_primary_scanout_output(output, &res.states);
+        ferron.update_primary_scanout_output(output, &res.states);
 
         let rv;
         if let Some(damage) = res.damage {
@@ -366,7 +366,7 @@ impl Winit {
 
             self.backend.submit(Some(damage)).unwrap();
 
-            let mut presentation_feedbacks = aether.take_presentation_feedbacks(output, &res.states);
+            let mut presentation_feedbacks = ferron.take_presentation_feedbacks(output, &res.states);
             presentation_feedbacks.presented::<_, smithay::utils::Monotonic>(
                 get_monotonic_time(),
                 Refresh::Unknown,
@@ -379,7 +379,7 @@ impl Winit {
             rv = RenderResult::NoDamage;
         }
 
-        let output_state = aether.output_state.get_mut(output).unwrap();
+        let output_state = ferron.output_state.get_mut(output).unwrap();
         match mem::replace(&mut output_state.redraw_state, RedrawState::Idle) {
             RedrawState::Idle => unreachable!(),
             RedrawState::Queued => (),

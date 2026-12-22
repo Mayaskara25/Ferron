@@ -13,7 +13,7 @@ use crate::utils::version;
 #[command(subcommand_value_name = "SUBCOMMAND")]
 #[command(subcommand_help_heading = "Subcommands")]
 pub struct Cli {
-    /// Path to config file (default: `$XDG_CONFIG_HOME/aether/config.kdl`).
+    /// Path to config file (default: `$XDG_CONFIG_HOME/ferron/config.kdl`).
     ///
     /// This can also be set with the `NIRI_CONFIG` environment variable. If both are set, the
     /// command line argument takes precedence.
@@ -36,7 +36,7 @@ pub struct Cli {
 
 #[derive(Subcommand)]
 pub enum Sub {
-    /// Communicate with the running aether instance.
+    /// Communicate with the running ferron instance.
     Msg {
         #[command(subcommand)]
         msg: Msg,
@@ -49,7 +49,7 @@ pub enum Sub {
     },
     /// Validate the config file.
     Validate {
-        /// Path to config file (default: `$XDG_CONFIG_HOME/aether/config.kdl`).
+        /// Path to config file (default: `$XDG_CONFIG_HOME/ferron/config.kdl`).
         ///
         /// This can also be set with the `NIRI_CONFIG` environment variable. If both are set, the
         /// command line argument takes precedence.
@@ -95,7 +95,7 @@ pub enum Msg {
     Output {
         /// Output name.
         ///
-        /// Run `aether msg outputs` to see the output names.
+        /// Run `ferron msg outputs` to see the output names.
         #[arg()]
         output: String,
         /// Configuration to apply.
@@ -104,9 +104,9 @@ pub enum Msg {
     },
     /// Start continuously receiving events from the compositor.
     EventStream,
-    /// Print the version of the running aether instance.
+    /// Print the version of the running ferron instance.
     Version,
-    /// Request an error from the running aether instance.
+    /// Request an error from the running ferron instance.
     RequestError,
     /// Print the overview state.
     OverviewState,

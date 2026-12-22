@@ -10,11 +10,11 @@ use wayland_client::protocol::wl_surface::WlSurface;
 
 use super::client::ClientId;
 use super::*;
-use crate::aether::Aether;
+use crate::ferron::Ferron;
 
-fn format_tiles(aether: &Aether) -> String {
+fn format_tiles(ferron: &Ferron) -> String {
     let mut buf = String::new();
-    let ws = aether.layout.active_workspace().unwrap();
+    let ws = ferron.layout.active_workspace().unwrap();
     let mut tiles: Vec<_> = ws.tiles_with_render_positions().collect();
 
     // We sort by id since that gives us a consistent order (from first opened to last), but we
@@ -44,26 +44,26 @@ fn create_window(f: &mut Fixture, id: ClientId, w: u16, h: u16) -> WlSurface {
     surface
 }
 
-fn set_time(aether: &mut Aether, time: Duration) {
+fn set_time(ferron: &mut Ferron, time: Duration) {
     // This is a bit involved because we're dealing with an AdjustableClock that maintains its own
     // internal current_time.
 
     // First, reset current_time to zero by matching unadjusted time to it (at rate 0.0), then
     // setting unadjusted time to zero at rate 1.0 (causing current_time to also go to zero).
-    let now = aether.clock.now();
-    aether.clock.set_unadjusted(now);
-    let _ = aether.clock.now();
-    aether.clock.set_unadjusted(Duration::ZERO);
-    aether.clock.set_rate(1.0);
-    let _ = aether.clock.now();
+    let now = ferron.clock.now();
+    ferron.clock.set_unadjusted(now);
+    let _ = ferron.clock.now();
+    ferron.clock.set_unadjusted(Duration::ZERO);
+    ferron.clock.set_rate(1.0);
+    let _ = ferron.clock.now();
 
     // Now, set the desired time at rate 1.0.
-    aether.clock.set_unadjusted(time);
-    let _ = aether.clock.now();
+    ferron.clock.set_unadjusted(time);
+    let _ = ferron.clock.now();
 
-    // Freeze the clock so that clear() inside the aether loop callback followed by some get()
+    // Freeze the clock so that clear() inside the ferron loop callback followed by some get()
     // doesn't replace it with the monotonic time.
-    aether.clock.set_rate(0.0);
+    ferron.clock.set_rate(0.0);
 }
 
 // Sets up a fixture with linear animations, a renderer, and an output.
@@ -98,8 +98,8 @@ fn set_up_two_in_column() -> (Fixture, ClientId, WlSurface, WlSurface) {
     let _ = f.client(id).window(&surface2).recent_configures();
 
     // Consume into one column.
-    f.aether().layout.focus_left();
-    f.aether().layout.consume_into_column();
+    f.ferron().layout.focus_left();
+    f.ferron().layout.consume_into_column();
     f.double_roundtrip(id);
 
     // Commit for the column consume.
@@ -111,7 +111,7 @@ fn set_up_two_in_column() -> (Fixture, ClientId, WlSurface, WlSurface) {
 
     f.double_roundtrip(id);
 
-    set_time(f.aether(), Duration::ZERO);
+    set_time(f.ferron(), Duration::ZERO);
     f.niri_complete_animations();
 
     (f, id, surface1, surface2)
@@ -122,7 +122,7 @@ fn egl_height_resize_animates_next_y() {
     let (mut f, id, surface1, surface2) = set_up_two_in_column();
 
     // Issue a resize.
-    f.aether()
+    f.ferron()
         .layout
         .set_window_height(None, SizeChange::AdjustFixed(-50));
     f.double_roundtrip(id);
@@ -138,27 +138,27 @@ fn egl_height_resize_animates_next_y() {
     f.roundtrip(id);
 
     // No time had passed yet, so we're at the initial state.
-    assert_snapshot!(format_tiles(f.aether()), @r"
+    assert_snapshot!(format_tiles(f.ferron()), @r"
     100 × 100 at x:  0 y:  0
     200 × 200 at x:  0 y:100
     ");
 
     // Advance the time halfway.
-    set_time(f.aether(), Duration::from_millis(500));
-    f.aether().advance_animations();
+    set_time(f.ferron(), Duration::from_millis(500));
+    f.ferron().advance_animations();
 
     // Top window is half-resized at 75 px tall, bottom window is at y=75 matching it.
-    assert_snapshot!(format_tiles(f.aether()), @r"
+    assert_snapshot!(format_tiles(f.ferron()), @r"
     100 ×  75 at x:  0 y:  0
     200 × 200 at x:  0 y: 75
     ");
 
     // Advance the time to completion.
-    set_time(f.aether(), Duration::from_millis(1000));
-    f.aether().advance_animations();
+    set_time(f.ferron(), Duration::from_millis(1000));
+    f.ferron().advance_animations();
 
     // Final state at 50 px.
-    assert_snapshot!(format_tiles(f.aether()), @r"
+    assert_snapshot!(format_tiles(f.ferron()), @r"
     100 ×  50 at x:  0 y:  0
     200 × 200 at x:  0 y: 50
     ");
@@ -169,12 +169,12 @@ fn egl_clientside_height_change_doesnt_animate() {
     let (mut f, id, surface1, _surface2) = set_up_two_in_column();
 
     // The initial state.
-    assert_snapshot!(format_tiles(f.aether()), @r"
+    assert_snapshot!(format_tiles(f.ferron()), @r"
     100 × 100 at x:  0 y:  0
     200 × 200 at x:  0 y:100
     ");
 
-    // The top window shrinks by itself, without a aether-issued resize.
+    // The top window shrinks by itself, without a ferron-issued resize.
     let window = f.client(id).window(&surface1);
     window.set_size(100, 50);
     window.commit();
@@ -183,7 +183,7 @@ fn egl_clientside_height_change_doesnt_animate() {
     f.roundtrip(id);
 
     // No time had passed yet, but we are at the final state right away.
-    assert_snapshot!(format_tiles(f.aether()), @r"
+    assert_snapshot!(format_tiles(f.ferron()), @r"
     100 ×  50 at x:  0 y:  0
     200 × 200 at x:  0 y: 50
     ");

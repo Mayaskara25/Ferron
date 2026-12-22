@@ -215,7 +215,7 @@ pub struct SavedKeyboardState {
     pub num_lock: Option<bool>,
 }
 
-pub struct Aether {
+pub struct Ferron {
     pub config: Rc<RefCell<Config>>,
 
     /// Output config from the config file.
@@ -232,12 +232,12 @@ pub struct Aether {
     pub stop_signal: LoopSignal,
     pub display_handle: DisplayHandle,
 
-    /// Whether aether was run with `--session`
+    /// Whether ferron was run with `--session`
     pub is_session_instance: bool,
 
     /// Name of the Wayland socket.
     ///
-    /// This is `None` when creating `Aether` without a Wayland socket.
+    /// This is `None` when creating `Ferron` without a Wayland socket.
     pub socket_name: Option<OsString>,
 
     pub start_time: Instant,
@@ -355,7 +355,7 @@ pub struct Aether {
     // verified that a black single-pixel-buffer background lets the foreground surface to be
     // unredirected.
     //
-    // https://github.com/jeganxthan/aether/issues/619
+    // https://github.com/jeganxthan/Ferron/issues/619
     #[cfg(test)]
     pub single_pixel_buffer_state: SinglePixelBufferState,
 
@@ -580,7 +580,7 @@ pub struct PopupGrabState {
     pub has_keyboard_grab: bool,
 }
 
-// The surfaces here are always toplevel surfaces focused as far as aether's logic is concerned, even
+// The surfaces here are always toplevel surfaces focused as far as ferron's logic is concerned, even
 // when popup grabs are active (which means the real keyboard focus is on a popup descending from
 // that toplevel surface).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -601,7 +601,7 @@ pub struct PointContents {
     pub output: Option<Output>,
     // Surface under point and its location in the global coordinate space.
     //
-    // Can be `None` even when `window` is set, for example when the pointer is over the aether
+    // Can be `None` even when `window` is set, for example when the pointer is over the ferron
     // border around the window.
     pub surface: Option<(WlSurface, Point<f64, Logical>)>,
     // If surface belongs to a window, this is that window.
@@ -770,7 +770,7 @@ impl KeyboardFocus {
 
 pub struct State {
     pub backend: Backend,
-    pub aether: Aether,
+    pub ferron: Ferron,
 }
 
 impl State {
@@ -803,7 +803,7 @@ impl State {
             Backend::Tty(tty)
         };
 
-        let mut aether = Aether::new(
+        let mut ferron = Ferron::new(
             config.clone(),
             event_loop,
             stop_signal,
@@ -812,9 +812,9 @@ impl State {
             create_wayland_socket,
             is_session_instance,
         );
-        backend.init(&mut aether);
+        backend.init(&mut ferron);
 
-        let mut state = Self { backend, aether };
+        let mut state = Self { backend, ferron };
 
         // Load the xkb_file config option if set by the user.
         state.load_xkb_file();
@@ -835,34 +835,34 @@ impl State {
         // in order to clear completed animations and render elements. Even if we're not rendering,
         // it's good to advance every now and then so the workspace clean-up and animations don't
         // build up (the 1 second frame callback timer will call this line).
-        self.aether.advance_animations();
+        self.ferron.advance_animations();
 
-        self.aether.redraw_queued_outputs(&mut self.backend);
+        self.ferron.redraw_queued_outputs(&mut self.backend);
 
         {
             let _span = tracy_client::span!("flush_clients");
-            self.aether.display_handle.flush_clients().unwrap();
+            self.ferron.display_handle.flush_clients().unwrap();
         }
 
         #[cfg(feature = "dbus")]
-        self.aether.update_locked_hint();
+        self.ferron.update_locked_hint();
 
         // Clear the time so it's fetched afresh next iteration.
-        self.aether.clock.clear();
-        self.aether.pointer_inactivity_timer_got_reset = false;
-        self.aether.notified_activity_this_iteration = false;
+        self.ferron.clock.clear();
+        self.ferron.pointer_inactivity_timer_got_reset = false;
+        self.ferron.notified_activity_this_iteration = false;
     }
 
     // We monitor both libinput and logind: libinput is always there (including without DBus), but
     // it misses some switch events (e.g. after unsuspend) on some systems.
     pub fn set_lid_closed(&mut self, is_closed: bool) {
-        if self.aether.is_lid_closed == is_closed {
+        if self.ferron.is_lid_closed == is_closed {
             return;
         }
 
         debug!("laptop lid {}", if is_closed { "closed" } else { "opened" });
-        self.aether.is_lid_closed = is_closed;
-        self.backend.on_output_config_changed(&mut self.aether);
+        self.ferron.is_lid_closed = is_closed;
+        self.backend.on_output_config_changed(&mut self.ferron);
     }
 
     fn refresh(&mut self) {
@@ -873,35 +873,35 @@ impl State {
         self.notify_blocker_cleared();
 
         // These should be called periodically, before flushing the clients.
-        self.aether.popups.cleanup();
+        self.ferron.popups.cleanup();
         self.refresh_popup_grab();
         self.update_keyboard_focus();
 
         // Should be called before refresh_layout() because that one will refresh other window
         // states and then send a pending configure.
-        self.aether.refresh_window_states();
+        self.ferron.refresh_window_states();
 
         // Needs to be called after updating the keyboard focus.
-        self.aether.refresh_layout();
+        self.ferron.refresh_layout();
 
-        self.aether.cursor_manager.check_cursor_image_surface_alive();
-        self.aether.refresh_pointer_outputs();
-        self.aether.global_space.refresh();
-        self.aether.refresh_idle_inhibit();
+        self.ferron.cursor_manager.check_cursor_image_surface_alive();
+        self.ferron.refresh_pointer_outputs();
+        self.ferron.global_space.refresh();
+        self.ferron.refresh_idle_inhibit();
         self.refresh_pointer_contents();
         foreign_toplevel::refresh(self);
         ext_workspace::refresh(self);
         self.refresh_image_copy_capture();
-        self.aether.refresh_image_copy_cursor_sessions();
+        self.ferron.refresh_image_copy_cursor_sessions();
 
         #[cfg(feature = "xdp-gnome-screencast")]
-        self.aether.refresh_mapped_cast_outputs();
+        self.ferron.refresh_mapped_cast_outputs();
         // Should happen before refresh_window_rules(), but after anything that can start or stop
         // screencasts.
-        self.aether.refresh_mapped_cast_window_rules();
+        self.ferron.refresh_mapped_cast_window_rules();
         self.ipc_refresh_casts();
 
-        self.aether.refresh_window_rules();
+        self.ferron.refresh_window_rules();
         self.refresh_ipc_outputs();
         self.ipc_refresh_layout();
         self.ipc_refresh_keyboard_layout_index();
@@ -909,15 +909,15 @@ impl State {
 
         // Needs to be called after updating the keyboard focus.
         #[cfg(feature = "dbus")]
-        self.aether.refresh_a11y();
+        self.ferron.refresh_a11y();
     }
 
     /// Stop sessions whose source is gone and sync buffer constraints. Runs as
     /// part of every refresh so constraints are correct before redrawing and so
     /// missing sources aren't missed.
     pub fn refresh_image_copy_capture(&mut self) {
-        if self.aether.image_copy_sessions.is_empty()
-            && self.aether.image_copy_cursor_sessions.is_empty()
+        if self.ferron.image_copy_sessions.is_empty()
+            && self.ferron.image_copy_cursor_sessions.is_empty()
         {
             return;
         }
@@ -925,12 +925,12 @@ impl State {
         let _span = tracy_client::span!("State::refresh_image_copy_capture");
 
         // Dropping a session sends `stopped` and fails all of its pending frames.
-        fn live_output(aether: &Aether, source: &ImageCaptureSource) -> Option<Output> {
+        fn live_output(ferron: &Ferron, source: &ImageCaptureSource) -> Option<Output> {
             image_copy_capture_impl::source_output(source)
-                .filter(|output| aether.output_state.contains_key(output))
+                .filter(|output| ferron.output_state.contains_key(output))
         }
 
-        let mut sessions = mem::take(&mut self.aether.image_copy_sessions);
+        let mut sessions = mem::take(&mut self.ferron.image_copy_sessions);
         sessions.retain_mut(|s| {
             use image_copy_capture_impl::{output_capture_constraints, window_capture_constraints};
 
@@ -941,7 +941,7 @@ impl State {
             // in the dmabuf formats or device alone doesn't matter to us here
             // (and if it does, polling is not the way to check for it).
             let constraints = if let Some(id) = image_copy_capture_impl::source_mapped_id(&source) {
-                let Some((mapped, o)) = self.aether.find_mapped_output_by_id(id) else {
+                let Some((mapped, o)) = self.ferron.find_mapped_output_by_id(id) else {
                     // The window was closed.
                     return false;
                 };
@@ -950,7 +950,7 @@ impl State {
                     // an output reappears.
                     return true;
                 };
-                if !self.aether.output_state.contains_key(output) {
+                if !self.ferron.output_state.contains_key(output) {
                     return false;
                 }
                 let scale = Scale::from(output.current_scale().fractional_scale());
@@ -968,7 +968,7 @@ impl State {
                 self.backend.with_primary_renderer(|renderer| {
                     window_capture_constraints(renderer, render_node, mapped, output)
                 })
-            } else if let Some(output) = live_output(&self.aether, &source) {
+            } else if let Some(output) = live_output(&self.ferron, &source) {
                 let Some(mode) = output.current_mode() else {
                     return false;
                 };
@@ -1005,40 +1005,40 @@ impl State {
         // This shouldn't be possible since sessions are only added from the
         // ImageCopyCaptureHandler callbacks, which run in dispatch_clients()
         // (i.e., not in here), but append just in case it ever changes...
-        if !self.aether.image_copy_sessions.is_empty() {
+        if !self.ferron.image_copy_sessions.is_empty() {
             error!("session added while refreshing image-copy-capture sessions");
-            sessions.append(&mut self.aether.image_copy_sessions);
+            sessions.append(&mut self.ferron.image_copy_sessions);
         }
-        self.aether.image_copy_sessions = sessions;
+        self.ferron.image_copy_sessions = sessions;
 
         // Cursor session constraints are refreshed in render_cursor_for_capture().
-        let mut cursor_sessions = mem::take(&mut self.aether.image_copy_cursor_sessions);
+        let mut cursor_sessions = mem::take(&mut self.ferron.image_copy_cursor_sessions);
         cursor_sessions.retain(|s| {
             let source = s.session.source();
 
             if let Some(id) = image_copy_capture_impl::source_mapped_id(&source) {
-                self.aether.find_mapped_output_by_id(id).is_some()
+                self.ferron.find_mapped_output_by_id(id).is_some()
             } else {
-                live_output(&self.aether, &source).is_some()
+                live_output(&self.ferron, &source).is_some()
             }
         });
         // This shouldn't be possible since sessions are only added from the
         // ImageCopyCaptureHandler callbacks, which run in dispatch_clients()
         // (i.e., not in here), but append just in case it ever changes...
-        if !self.aether.image_copy_cursor_sessions.is_empty() {
+        if !self.ferron.image_copy_cursor_sessions.is_empty() {
             error!("session added while refreshing image-copy-capture sessions");
-            cursor_sessions.append(&mut self.aether.image_copy_cursor_sessions);
+            cursor_sessions.append(&mut self.ferron.image_copy_cursor_sessions);
         }
-        self.aether.image_copy_cursor_sessions = cursor_sessions;
+        self.ferron.image_copy_cursor_sessions = cursor_sessions;
 
         // Don't leak dead sessions (they take memory and smithay scans them
         // every time).
-        self.aether.image_copy_capture_state.cleanup();
+        self.ferron.image_copy_capture_state.cleanup();
     }
 
     fn notify_blocker_cleared(&mut self) {
-        let dh = self.aether.display_handle.clone();
-        while let Ok(client) = self.aether.blocker_cleared_rx.try_recv() {
+        let dh = self.ferron.display_handle.clone();
+        while let Ok(client) = self.ferron.blocker_cleared_rx.try_recv() {
             trace!("calling blocker_cleared");
             self.client_compositor_state(&client)
                 .blocker_cleared(self, &dh);
@@ -1046,14 +1046,14 @@ impl State {
     }
 
     pub fn move_cursor(&mut self, location: Point<f64, Logical>) {
-        let mut under = match self.aether.pointer_visibility {
+        let mut under = match self.ferron.pointer_visibility {
             PointerVisibility::Disabled => PointContents::default(),
-            _ => self.aether.contents_under(location),
+            _ => self.ferron.contents_under(location),
         };
 
         // Disable the hidden pointer if the contents underneath have changed.
-        if !self.aether.pointer_visibility.is_visible() && self.aether.pointer_contents != under {
-            self.aether.pointer_visibility = PointerVisibility::Disabled;
+        if !self.ferron.pointer_visibility.is_visible() && self.ferron.pointer_contents != under {
+            self.ferron.pointer_visibility = PointerVisibility::Disabled;
 
             // When setting PointerVisibility::Hidden together with pointer contents changing,
             // we can change straight to nothing to avoid one frame of hover. Notably, this can
@@ -1061,9 +1061,9 @@ impl State {
             under = PointContents::default();
         }
 
-        self.aether.pointer_contents.clone_from(&under);
+        self.ferron.pointer_contents.clone_from(&under);
 
-        let pointer = &self.aether.seat.get_pointer().unwrap();
+        let pointer = &self.ferron.seat.get_pointer().unwrap();
         pointer.motion(
             self,
             under.surface,
@@ -1075,17 +1075,17 @@ impl State {
         );
         pointer.frame(self);
 
-        self.aether.maybe_activate_pointer_constraint();
+        self.ferron.maybe_activate_pointer_constraint();
 
         // We do not show the pointer on programmatic or keyboard movement.
 
         // FIXME: granular
-        self.aether.queue_redraw_all();
+        self.ferron.queue_redraw_all();
     }
 
     /// Moves cursor within the specified rectangle, only adjusting coordinates if needed.
     fn move_cursor_to_rect(&mut self, rect: Rectangle<f64, Logical>, mode: CenterCoords) -> bool {
-        let pointer = &self.aether.seat.get_pointer().unwrap();
+        let pointer = &self.ferron.seat.get_pointer().unwrap();
         let cur_loc = pointer.current_location();
         let x_in_bound = cur_loc.x >= rect.loc.x && cur_loc.x <= rect.loc.x + rect.size.w;
         let y_in_bound = cur_loc.y >= rect.loc.y && cur_loc.y <= rect.loc.y + rect.size.h;
@@ -1121,24 +1121,24 @@ impl State {
     }
 
     pub fn move_cursor_to_focused_tile(&mut self, mode: CenterCoords) -> bool {
-        if !self.aether.keyboard_focus.is_layout() {
+        if !self.ferron.keyboard_focus.is_layout() {
             return false;
         }
 
-        if self.aether.tablet_cursor_location.is_some() {
+        if self.ferron.tablet_cursor_location.is_some() {
             return false;
         }
 
-        let Some(output) = self.aether.layout.active_output() else {
+        let Some(output) = self.ferron.layout.active_output() else {
             return false;
         };
-        let monitor = self.aether.layout.monitor_for_output(output).unwrap();
+        let monitor = self.ferron.layout.monitor_for_output(output).unwrap();
 
         let mut rv = false;
         let rect = monitor.active_window_visual_rectangle();
 
         if let Some(rect) = rect {
-            let output_geo = self.aether.global_space.output_geometry(output).unwrap();
+            let output_geo = self.ferron.global_space.output_geometry(output).unwrap();
             let mut rect = rect;
             rect.loc += output_geo.loc.to_f64();
             rv = self.move_cursor_to_rect(rect, mode);
@@ -1149,35 +1149,35 @@ impl State {
 
     pub fn focus_default_monitor(&mut self) {
         // Our default target is the first output in sorted order.
-        let Some(mut target) = self.aether.sorted_outputs.first().cloned() else {
+        let Some(mut target) = self.ferron.sorted_outputs.first().cloned() else {
             // No outputs are connected.
             return;
         };
 
-        let config = self.aether.config.borrow();
+        let config = self.ferron.config.borrow();
         for config in &config.outputs.0 {
             if !config.focus_at_startup {
                 continue;
             }
-            if let Some(output) = self.aether.output_by_name_match(&config.name) {
+            if let Some(output) = self.ferron.output_by_name_match(&config.name) {
                 target = output.clone();
                 break;
             }
         }
         drop(config);
 
-        self.aether.layout.focus_output(&target);
+        self.ferron.layout.focus_output(&target);
         self.move_cursor_to_output(&target);
     }
 
     /// Focus a specific window, taking care of a potential active output change and cursor
     /// warp.
     pub fn focus_window(&mut self, window: &Window) {
-        let active_output = self.aether.layout.active_output().cloned();
+        let active_output = self.ferron.layout.active_output().cloned();
 
-        self.aether.layout.activate_window(window);
+        self.ferron.layout.activate_window(window);
 
-        let new_active = self.aether.layout.active_output().cloned();
+        let new_active = self.ferron.layout.active_output().cloned();
         if new_active != active_output {
             if !self.maybe_warp_cursor_to_focus_centered() {
                 self.move_cursor_to_output(&new_active.unwrap());
@@ -1187,11 +1187,11 @@ impl State {
         }
 
         // FIXME: granular
-        self.aether.queue_redraw_all();
+        self.ferron.queue_redraw_all();
     }
 
     pub fn confirm_mru(&mut self) {
-        if let Some(window) = self.aether.close_mru(MruCloseRequest::Confirm) {
+        if let Some(window) = self.ferron.close_mru(MruCloseRequest::Confirm) {
             // focus_window() will warp the cursor to the window only when the keyboard focus is on
             // the layout. However, right now the keyboard focus is still on the MRU (that we had
             // just closed) since it's only updated at the end of the event loop cycle. Force-update
@@ -1203,7 +1203,7 @@ impl State {
     }
 
     pub fn maybe_warp_cursor_to_focus(&mut self) -> bool {
-        let focused = match self.aether.config.borrow().input.warp_mouse_to_focus {
+        let focused = match self.ferron.config.borrow().input.warp_mouse_to_focus {
             None => return false,
             Some(inner) => match inner.mode {
                 None => CenterCoords::Separately,
@@ -1215,7 +1215,7 @@ impl State {
     }
 
     pub fn maybe_warp_cursor_to_focus_centered(&mut self) -> bool {
-        let focused = match self.aether.config.borrow().input.warp_mouse_to_focus {
+        let focused = match self.ferron.config.borrow().input.warp_mouse_to_focus {
             None => return false,
             Some(inner) => match inner.mode {
                 None => CenterCoords::Both,
@@ -1229,22 +1229,22 @@ impl State {
     pub fn refresh_pointer_contents(&mut self) {
         // Don't move the mouse pointer while the user is interacting with the tablet, as it causes
         // unwanted jumps for the client.
-        if self.aether.tablet_cursor_location.is_some() {
+        if self.ferron.tablet_cursor_location.is_some() {
             return;
         }
 
-        let _span = tracy_client::span!("Aether::refresh_pointer_contents");
+        let _span = tracy_client::span!("Ferron::refresh_pointer_contents");
 
-        let pointer = &self.aether.seat.get_pointer().unwrap();
+        let pointer = &self.ferron.seat.get_pointer().unwrap();
         let location = pointer.current_location();
 
-        if !self.aether.exit_confirm_dialog.is_open()
-            && !self.aether.is_locked()
-            && !self.aether.screenshot_ui.is_open()
+        if !self.ferron.exit_confirm_dialog.is_open()
+            && !self.ferron.is_locked()
+            && !self.ferron.screenshot_ui.is_open()
         {
             // Don't refresh cursor focus during transitions.
-            if let Some((output, _)) = self.aether.output_under(location) {
-                let monitor = self.aether.layout.monitor_for_output(output).unwrap();
+            if let Some((output, _)) = self.ferron.output_under(location) {
+                let monitor = self.ferron.layout.monitor_for_output(output).unwrap();
                 if monitor.are_transitions_ongoing() {
                     return;
                 }
@@ -1261,39 +1261,39 @@ impl State {
         // means we may need to redraw.
 
         // FIXME: granular
-        self.aether.queue_redraw_all();
+        self.ferron.queue_redraw_all();
     }
 
     pub fn update_pointer_contents(&mut self) -> bool {
-        let _span = tracy_client::span!("Aether::update_pointer_contents");
+        let _span = tracy_client::span!("Ferron::update_pointer_contents");
 
-        let pointer = &self.aether.seat.get_pointer().unwrap();
+        let pointer = &self.ferron.seat.get_pointer().unwrap();
         let location = pointer.current_location();
-        let mut under = match self.aether.pointer_visibility {
+        let mut under = match self.ferron.pointer_visibility {
             PointerVisibility::Disabled => PointContents::default(),
-            _ => self.aether.contents_under(location),
+            _ => self.ferron.contents_under(location),
         };
 
         // We're not changing the global cursor location here, so if the contents did not change,
         // then nothing changed.
-        if self.aether.pointer_contents == under {
+        if self.ferron.pointer_contents == under {
             return false;
         }
 
         // Disable the hidden pointer if the contents underneath have changed.
-        if !self.aether.pointer_visibility.is_visible() {
-            self.aether.pointer_visibility = PointerVisibility::Disabled;
+        if !self.ferron.pointer_visibility.is_visible() {
+            self.ferron.pointer_visibility = PointerVisibility::Disabled;
 
             // When setting PointerVisibility::Hidden together with pointer contents changing,
             // we can change straight to nothing to avoid one frame of hover. Notably, this can
             // be triggered through warp-mouse-to-focus combined with hide-when-typing.
             under = PointContents::default();
-            if self.aether.pointer_contents == under {
+            if self.ferron.pointer_contents == under {
                 return false;
             }
         }
 
-        self.aether.pointer_contents.clone_from(&under);
+        self.ferron.pointer_contents.clone_from(&under);
 
         pointer.motion(
             self,
@@ -1305,33 +1305,33 @@ impl State {
             },
         );
 
-        self.aether.maybe_activate_pointer_constraint();
+        self.ferron.maybe_activate_pointer_constraint();
 
         true
     }
 
     pub fn move_cursor_to_output(&mut self, output: &Output) {
-        let geo = self.aether.global_space.output_geometry(output).unwrap();
+        let geo = self.ferron.global_space.output_geometry(output).unwrap();
         self.move_cursor(center(geo).to_f64());
     }
 
     pub fn refresh_popup_grab(&mut self) {
-        if let Some(grab) = &mut self.aether.popup_grab {
+        if let Some(grab) = &mut self.ferron.popup_grab {
             if grab.grab.has_ended() {
-                self.aether.popup_grab = None;
+                self.ferron.popup_grab = None;
             }
         }
     }
 
     pub fn update_keyboard_focus(&mut self) {
         // Clean up on-demand layer surface focus if necessary.
-        if let Some(surface) = &self.aether.layer_shell_on_demand_focus {
+        if let Some(surface) = &self.ferron.layer_shell_on_demand_focus {
             // Still alive and has on-demand interactivity.
             let mut good = surface.alive()
                 && surface.cached_state().keyboard_interactivity
                     == wlr_layer::KeyboardInteractivity::OnDemand;
 
-            if let Some(mapped) = self.aether.mapped_layer_surfaces.get(surface) {
+            if let Some(mapped) = self.ferron.mapped_layer_surfaces.get(surface) {
                 // Check if it moved to the overview backdrop.
                 if mapped.place_within_backdrop() {
                     good = false;
@@ -1342,28 +1342,28 @@ impl State {
             }
 
             if !good {
-                self.aether.layer_shell_on_demand_focus = None;
+                self.ferron.layer_shell_on_demand_focus = None;
             }
         }
 
         // Compute the current focus.
-        let focus = if self.aether.exit_confirm_dialog.is_open() {
+        let focus = if self.ferron.exit_confirm_dialog.is_open() {
             KeyboardFocus::ExitConfirmDialog
-        } else if self.aether.is_locked() {
+        } else if self.ferron.is_locked() {
             KeyboardFocus::LockScreen {
-                surface: self.aether.lock_surface_focus(),
+                surface: self.ferron.lock_surface_focus(),
             }
-        } else if self.aether.screenshot_ui.is_open() {
+        } else if self.ferron.screenshot_ui.is_open() {
             KeyboardFocus::ScreenshotUi
-        } else if self.aether.window_mru_ui.is_open() {
+        } else if self.ferron.window_mru_ui.is_open() {
             KeyboardFocus::Mru
-        } else if let Some(output) = self.aether.layout.active_output() {
-            let mon = self.aether.layout.monitor_for_output(output).unwrap();
+        } else if let Some(output) = self.ferron.layout.active_output() {
+            let mon = self.ferron.layout.monitor_for_output(output).unwrap();
             let layers = layer_map_for_output(output);
 
             // Explicitly check for layer-shell popup grabs here, our keyboard focus will stay on
             // the root layer surface while it has grabs.
-            let layer_grab = self.aether.popup_grab.as_ref().and_then(|g| {
+            let layer_grab = self.ferron.popup_grab.as_ref().and_then(|g| {
                 layers
                     .layer_for_surface(&g.root, WindowSurfaceType::TOPLEVEL)
                     .and_then(|l| l.can_receive_keyboard_focus().then(|| (&g.root, l.layer())))
@@ -1375,7 +1375,7 @@ impl State {
             };
 
             let layout_focus = || {
-                self.aether
+                self.ferron
                     .layout
                     .focus()
                     .map(|win| win.toplevel().wl_surface().clone())
@@ -1392,7 +1392,7 @@ impl State {
                         return None;
                     }
 
-                    let mapped = self.aether.mapped_layer_surfaces.get(surface)?;
+                    let mapped = self.ferron.mapped_layer_surfaces.get(surface)?;
                     if mapped.place_within_backdrop() {
                         return None;
                     }
@@ -1405,7 +1405,7 @@ impl State {
             let on_d_focus_on_layer = |layer| {
                 layers.layers_on(layer).rev().find_map(|surface| {
                     let is_on_demand_surface =
-                        Some(surface) == self.aether.layer_shell_on_demand_focus.as_ref();
+                        Some(surface) == self.ferron.layer_shell_on_demand_focus.as_ref();
                     is_on_demand_surface
                         .then(|| surface.wl_surface().clone())
                         .map(|surface| KeyboardFocus::LayerShell { surface })
@@ -1416,7 +1416,7 @@ impl State {
             let focus_on_layer =
                 |layer| excl_focus_on_layer(layer).or_else(|| on_d_focus_on_layer(layer));
 
-            let is_overview_open = self.aether.layout.is_overview_open();
+            let is_overview_open = self.ferron.layout.is_overview_open();
 
             let mut surface = grab_on_layer(Layer::Overlay);
 
@@ -1454,20 +1454,20 @@ impl State {
             KeyboardFocus::Layout { surface: None }
         };
 
-        let keyboard = self.aether.seat.get_keyboard().unwrap();
-        if self.aether.keyboard_focus != focus {
+        let keyboard = self.ferron.seat.get_keyboard().unwrap();
+        if self.ferron.keyboard_focus != focus {
             trace!(
                 "keyboard focus changed from {:?} to {:?}",
-                self.aether.keyboard_focus,
+                self.ferron.keyboard_focus,
                 focus
             );
 
             // Tell the windows their new focus state for window rule purposes.
             if let KeyboardFocus::Layout {
                 surface: Some(surface),
-            } = &self.aether.keyboard_focus
+            } = &self.ferron.keyboard_focus
             {
-                if let Some((mapped, _)) = self.aether.layout.find_window_and_output_mut(surface) {
+                if let Some((mapped, _)) = self.ferron.layout.find_window_and_output_mut(surface) {
                     mapped.set_is_focused(false);
                 }
             }
@@ -1475,7 +1475,7 @@ impl State {
                 surface: Some(surface),
             } = &focus
             {
-                if let Some((mapped, _)) = self.aether.layout.find_window_and_output_mut(surface) {
+                if let Some((mapped, _)) = self.ferron.layout.find_window_and_output_mut(surface) {
                     mapped.set_is_focused(true);
 
                     // If `mapped` does not have a focus timestamp, then the window is newly
@@ -1485,7 +1485,7 @@ impl State {
                     // period has gone by without the focus having elsewhere.
                     let stamp = get_monotonic_time();
 
-                    let debounce = self.aether.config.borrow().recent_windows.debounce_ms;
+                    let debounce = self.ferron.config.borrow().recent_windows.debounce_ms;
                     let debounce = Duration::from_millis(u64::from(debounce));
 
                     if mapped.get_focus_timestamp().is_none() || debounce.is_zero() {
@@ -1494,27 +1494,27 @@ impl State {
                         let timer = Timer::from_duration(debounce);
 
                         let focus_token = self
-                            .aether
+                            .ferron
                             .event_loop
                             .insert_source(timer, move |_, _, state| {
-                                state.aether.mru_apply_keyboard_commit();
+                                state.ferron.mru_apply_keyboard_commit();
                                 TimeoutAction::Drop
                             })
                             .unwrap();
                         if let Some(PendingMruCommit { token, .. }) =
-                            self.aether.pending_mru_commit.replace(PendingMruCommit {
+                            self.ferron.pending_mru_commit.replace(PendingMruCommit {
                                 id: mapped.id(),
                                 token: focus_token,
                                 stamp,
                             })
                         {
-                            self.aether.event_loop.remove(token);
+                            self.ferron.event_loop.remove(token);
                         }
                     }
                 }
             }
 
-            if let Some(grab) = self.aether.popup_grab.as_mut() {
+            if let Some(grab) = self.ferron.popup_grab.as_mut() {
                 if grab.has_keyboard_grab && Some(&grab.root) != focus.surface() {
                     trace!(
                         "grab root {:?} is not the new focus {:?}, ungrabbing",
@@ -1524,16 +1524,16 @@ impl State {
 
                     grab.grab.ungrab(PopupUngrabStrategy::All);
                     keyboard.unset_grab(self);
-                    self.aether.seat.get_pointer().unwrap().unset_grab(
+                    self.ferron.seat.get_pointer().unwrap().unset_grab(
                         self,
                         SERIAL_COUNTER.next_serial(),
                         InputTime::now(),
                     );
-                    self.aether.popup_grab = None;
+                    self.ferron.popup_grab = None;
                 }
             }
 
-            if self.aether.config.borrow().input.keyboard.track_layout == TrackLayout::Window {
+            if self.ferron.config.borrow().input.keyboard.track_layout == TrackLayout::Window {
                 let current_layout = keyboard.with_xkb_state(self, |context| {
                     let xkb = context.xkb().lock().unwrap();
                     xkb.active_layout()
@@ -1541,7 +1541,7 @@ impl State {
 
                 let mut new_layout = current_layout;
                 // Store the currently active layout for the surface.
-                if let Some(current_focus) = self.aether.keyboard_focus.surface() {
+                if let Some(current_focus) = self.ferron.keyboard_focus.surface() {
                     with_states(current_focus, |data| {
                         let cell = data
                             .data_map
@@ -1568,31 +1568,31 @@ impl State {
                 }
             }
 
-            self.aether.keyboard_focus.clone_from(&focus);
+            self.ferron.keyboard_focus.clone_from(&focus);
             keyboard.set_focus(self, focus.into_surface(), SERIAL_COUNTER.next_serial());
 
             // FIXME: can be more granular.
-            self.aether.queue_redraw_all();
+            self.ferron.queue_redraw_all();
         }
     }
 
     /// Loads the xkb keymap from a file config setting.
     fn set_xkb_file_content(&mut self, keymap: String) -> anyhow::Result<()> {
-        let keyboard = self.aether.seat.get_keyboard().unwrap();
+        let keyboard = self.ferron.seat.get_keyboard().unwrap();
         let restore = self.keyboard_state_to_restore();
 
         keyboard
             .set_keymap_from_string(self, keymap)
             .context("failed to set keymap")?;
-        self.aether.virtual_keyboard_keymap = None;
-        self.aether.configured_keymap = None;
+        self.ferron.virtual_keyboard_keymap = None;
+        self.ferron.configured_keymap = None;
         self.restore_keyboard_state(restore);
 
         Ok(())
     }
 
     fn load_xkb_file(&mut self) {
-        let xkb_file = self.aether.config.borrow().input.keyboard.xkb.file.clone();
+        let xkb_file = self.ferron.config.borrow().input.keyboard.xkb.file.clone();
         if let Some(XkbFile(Some(keymap))) = xkb_file {
             if let Err(err) = self.set_xkb_file_content(keymap) {
                 warn!("error loading xkb_file: {err:?}");
@@ -1601,14 +1601,14 @@ impl State {
     }
 
     pub fn set_xkb_config(&mut self, xkb: XkbConfig) {
-        let keyboard = self.aether.seat.get_keyboard().unwrap();
+        let keyboard = self.ferron.seat.get_keyboard().unwrap();
         let restore = self.keyboard_state_to_restore();
         if let Err(err) = keyboard.set_xkb_config(self, xkb) {
             warn!("error updating xkb config: {err:?}");
             return;
         }
-        self.aether.virtual_keyboard_keymap = None;
-        self.aether.configured_keymap = None;
+        self.ferron.virtual_keyboard_keymap = None;
+        self.ferron.configured_keymap = None;
         self.restore_keyboard_state(restore);
     }
 
@@ -1617,10 +1617,10 @@ impl State {
     /// When switching back from a virtual keyboard's keymap, this is the state from before it was
     /// activated. Otherwise, only Num Lock is carried over.
     pub fn keyboard_state_to_restore(&self) -> SavedKeyboardState {
-        match &self.aether.virtual_keyboard_keymap {
+        match &self.ferron.virtual_keyboard_keymap {
             Some(active) => active.saved,
             None => {
-                let keyboard = self.aether.seat.get_keyboard().unwrap();
+                let keyboard = self.ferron.seat.get_keyboard().unwrap();
                 SavedKeyboardState {
                     num_lock: Some(keyboard.modifier_state().num_lock),
                     ..Default::default()
@@ -1631,7 +1631,7 @@ impl State {
 
     /// Returns the current keyboard state that gets reset by replacing the seat's keymap.
     pub fn current_keyboard_state(&mut self) -> SavedKeyboardState {
-        let keyboard = self.aether.seat.get_keyboard().unwrap();
+        let keyboard = self.ferron.seat.get_keyboard().unwrap();
         let mods = keyboard.modifier_state();
         let layout = keyboard.with_xkb_state(self, |context| {
             context.xkb().lock().unwrap().active_layout()
@@ -1644,7 +1644,7 @@ impl State {
     }
 
     pub fn restore_keyboard_state(&mut self, state: SavedKeyboardState) {
-        let keyboard = self.aether.seat.get_keyboard().unwrap();
+        let keyboard = self.ferron.seat.get_keyboard().unwrap();
 
         let mut mods = keyboard.modifier_state();
         let mut mods_changed = false;
@@ -1684,7 +1684,7 @@ impl State {
 
     pub fn update_keyboard_leds(&mut self, led_state: LedState) {
         let keyboards = self
-            .aether
+            .ferron
             .devices
             .iter()
             .filter(|device| device.has_capability(input::DeviceCapability::Keyboard))
@@ -1698,7 +1698,7 @@ impl State {
     /// Loads the configured keymap (xkb file, xkb config, or locale1's) onto the seat, replacing a
     /// virtual keyboard's if there is one.
     pub fn load_configured_keymap(&mut self) {
-        let mut xkb = self.aether.config.borrow().input.keyboard.xkb.clone();
+        let mut xkb = self.ferron.config.borrow().input.keyboard.xkb.clone();
         let mut set_xkb_config = true;
 
         if let Some(XkbFile(Some(keymap))) = xkb.file.take() {
@@ -1710,10 +1710,10 @@ impl State {
         }
 
         if set_xkb_config {
-            // If xkb is unset in the aether config, use settings from locale1.
+            // If xkb is unset in the ferron config, use settings from locale1.
             if xkb == Xkb::default() {
                 trace!("using xkb from locale1");
-                xkb = self.aether.xkb_from_locale1.clone().unwrap_or_default();
+                xkb = self.ferron.xkb_from_locale1.clone().unwrap_or_default();
             }
 
             self.set_xkb_config(xkb.to_xkb_config());
@@ -1728,42 +1728,42 @@ impl State {
         let mut config = match config {
             Ok(config) => config,
             Err(()) => {
-                self.aether.config_error_notification.show();
-                self.aether.queue_redraw_all();
+                self.ferron.config_error_notification.show();
+                self.ferron.queue_redraw_all();
 
                 #[cfg(feature = "dbus")]
-                self.aether.a11y_announce_config_error();
+                self.ferron.a11y_announce_config_error();
 
                 return;
             }
         };
 
-        self.aether.config_error_notification.hide();
+        self.ferron.config_error_notification.hide();
 
         // Find & orphan removed named workspaces.
         let mut removed_workspaces: Vec<String> = vec![];
-        for ws in &self.aether.config.borrow().workspaces {
+        for ws in &self.ferron.config.borrow().workspaces {
             if !config.workspaces.iter().any(|w| w.name == ws.name) {
                 removed_workspaces.push(ws.name.0.clone());
             }
         }
         for name in removed_workspaces {
-            self.aether.layout.unname_workspace(&name);
+            self.ferron.layout.unname_workspace(&name);
         }
 
-        self.aether.layout.update_config(&config);
-        for mapped in self.aether.mapped_layer_surfaces.values_mut() {
+        self.ferron.layout.update_config(&config);
+        for mapped in self.ferron.mapped_layer_surfaces.values_mut() {
             mapped.update_config(&config);
         }
 
         // Create new named workspaces.
         for ws_config in &config.workspaces {
-            self.aether.layout.ensure_named_workspace(ws_config);
+            self.ferron.layout.ensure_named_workspace(ws_config);
         }
 
         let rate = 1.0 / config.animations.slowdown.max(0.001);
-        self.aether.clock.set_rate(rate);
-        self.aether
+        self.ferron.clock.set_rate(rate);
+        self.ferron
             .clock
             .set_complete_instantly(config.animations.off);
 
@@ -1779,14 +1779,14 @@ impl State {
         let mut cursor_inactivity_timeout_changed = false;
         let mut recent_windows_changed = false;
         let mut xwls_changed = false;
-        let mut old_config = self.aether.config.borrow_mut();
+        let mut old_config = self.ferron.config.borrow_mut();
 
         // Reload the cursor.
         if config.cursor != old_config.cursor {
-            self.aether
+            self.ferron
                 .cursor_manager
                 .reload(&config.cursor.xcursor_theme, config.cursor.xcursor_size);
-            self.aether.cursor_texture_cache.clear();
+            self.ferron.cursor_texture_cache.clear();
         }
 
         if config.debug.nested_show_host_cursor != old_config.debug.nested_show_host_cursor {
@@ -1803,7 +1803,7 @@ impl State {
         if config.input.keyboard.repeat_rate != old_config.input.keyboard.repeat_rate
             || config.input.keyboard.repeat_delay != old_config.input.keyboard.repeat_delay
         {
-            let keyboard = self.aether.seat.get_keyboard().unwrap();
+            let keyboard = self.ferron.seat.get_keyboard().unwrap();
             keyboard.change_repeat_info(
                 config.input.keyboard.repeat_rate.into(),
                 config.input.keyboard.repeat_delay.into(),
@@ -1823,9 +1823,9 @@ impl State {
         let ignored_nodes_changed =
             config.debug.ignored_drm_devices != old_config.debug.ignored_drm_devices;
 
-        if config.outputs != self.aether.config_file_output_config {
+        if config.outputs != self.ferron.config_file_output_config {
             output_config_changed = true;
-            self.aether
+            self.ferron
                 .config_file_output_config
                 .clone_from(&config.outputs);
         } else {
@@ -1840,18 +1840,18 @@ impl State {
             config.hotkey_overlay.hide_not_bound != old_config.hotkey_overlay.hide_not_bound;
         if new_mod_key != self.backend.mod_key(&old_config) || binds_changed {
             hotkey_overlay_changed = true;
-            self.aether.mods_with_mouse_binds = mods_with_mouse_binds(new_mod_key, &config.binds);
-            self.aether.mods_with_horizontal_wheel_binds =
+            self.ferron.mods_with_mouse_binds = mods_with_mouse_binds(new_mod_key, &config.binds);
+            self.ferron.mods_with_horizontal_wheel_binds =
                 mods_with_horizontal_wheel_binds(new_mod_key, &config.binds);
-            self.aether.mods_with_vertical_wheel_binds =
+            self.ferron.mods_with_vertical_wheel_binds =
                 mods_with_vertical_wheel_binds(new_mod_key, &config.binds);
-            self.aether.mods_with_tablet_stylus_binds =
+            self.ferron.mods_with_tablet_stylus_binds =
                 mods_with_tablet_stylus_binds(new_mod_key, &config.binds);
-            self.aether.mods_with_finger_scroll_binds =
+            self.ferron.mods_with_finger_scroll_binds =
                 mods_with_finger_scroll_binds(new_mod_key, &config.binds);
         }
         if hotkey_overlay_changed {
-            self.aether
+            self.ferron
                 .hotkey_overlay
                 .on_hotkey_config_updated(new_mod_key);
         }
@@ -1939,18 +1939,18 @@ impl State {
         }
 
         if libinput_config_changed {
-            let config = self.aether.config.borrow();
-            for mut device in self.aether.devices.iter().cloned() {
+            let config = self.ferron.config.borrow();
+            for mut device in self.ferron.devices.iter().cloned() {
                 apply_libinput_settings(
                     &config.input,
                     &mut device,
-                    self.aether.touchpad_disabled_by_toggle,
+                    self.ferron.touchpad_disabled_by_toggle,
                 );
             }
         }
 
         if ignored_nodes_changed {
-            self.backend.update_ignored_nodes_config(&mut self.aether);
+            self.backend.update_ignored_nodes_config(&mut self.ferron);
         }
 
         if output_config_changed {
@@ -1958,42 +1958,42 @@ impl State {
         }
 
         if window_rules_changed {
-            self.aether.recompute_window_rules();
+            self.ferron.recompute_window_rules();
         }
 
         if layer_rules_changed {
-            self.aether.recompute_layer_rules();
+            self.ferron.recompute_layer_rules();
         }
 
         if shaders_changed {
-            self.aether.update_shaders();
+            self.ferron.update_shaders();
         }
 
         if cursor_inactivity_timeout_changed {
             // Force reset due to timeout change.
-            self.aether.pointer_inactivity_timer_got_reset = false;
-            self.aether.reset_pointer_inactivity_timer();
+            self.ferron.pointer_inactivity_timer_got_reset = false;
+            self.ferron.reset_pointer_inactivity_timer();
         }
 
         if binds_changed {
-            self.aether.window_mru_ui.update_binds();
+            self.ferron.window_mru_ui.update_binds();
         }
 
         if recent_windows_changed {
-            self.aether.window_mru_ui.update_config();
+            self.ferron.window_mru_ui.update_config();
         }
 
         if xwls_changed {
             // If xwl-s was previously working and is now off, we don't try to kill it or stop
             // watching the sockets, for simplicity's sake.
-            let was_working = self.aether.satellite.is_some();
+            let was_working = self.ferron.satellite.is_some();
 
             // Try to start, or restart in case the user corrected the path or something.
             xwayland::satellite::setup(self);
 
-            let config = self.aether.config.borrow();
+            let config = self.ferron.config.borrow();
             let display_name = (!config.xwayland_satellite.off)
-                .then_some(self.aether.satellite.as_ref())
+                .then_some(self.ferron.satellite.as_ref())
                 .flatten()
                 .map(|satellite| satellite.display_name().to_owned());
 
@@ -2012,16 +2012,16 @@ impl State {
         // global suddenly appearing? Either way, right now it's live-reloaded in a sense that new
         // clients will use the new xdg-decoration setting.
 
-        self.aether.queue_redraw_all();
+        self.ferron.queue_redraw_all();
     }
 
     pub fn reload_output_config(&mut self) {
         let mut resized_outputs = vec![];
         let mut recolored_outputs = vec![];
 
-        for output in self.aether.global_space.outputs() {
+        for output in self.ferron.global_space.outputs() {
             let name = output.user_data().get::<OutputName>().unwrap();
-            let full_config = self.aether.config.borrow_mut();
+            let full_config = self.ferron.config.borrow_mut();
             let config = full_config.outputs.find(name);
 
             let scale = config
@@ -2053,7 +2053,7 @@ impl State {
                     Some(output::Scale::Fractional(scale)),
                     None,
                 );
-                self.aether.ipc_outputs_changed = true;
+                self.ferron.ipc_outputs_changed = true;
                 resized_outputs.push(output.clone());
             }
 
@@ -2064,14 +2064,14 @@ impl State {
             backdrop_color[3] = 1.;
             let backdrop_color = Color32F::from(backdrop_color);
 
-            if let Some(state) = self.aether.output_state.get_mut(output) {
+            if let Some(state) = self.ferron.output_state.get_mut(output) {
                 if state.backdrop_buffer.color() != backdrop_color {
                     state.backdrop_buffer.set_color(backdrop_color);
                     recolored_outputs.push(output.clone());
                 }
             }
 
-            for mon in self.aether.layout.monitors_mut() {
+            for mon in self.ferron.layout.monitors_mut() {
                 if mon.output() != output {
                     continue;
                 }
@@ -2093,23 +2093,23 @@ impl State {
         }
 
         for output in resized_outputs {
-            self.aether.output_resized(&output);
+            self.ferron.output_resized(&output);
         }
 
         for output in recolored_outputs {
-            self.aether.queue_redraw(&output);
+            self.ferron.queue_redraw(&output);
         }
 
-        self.backend.on_output_config_changed(&mut self.aether);
+        self.backend.on_output_config_changed(&mut self.ferron);
 
-        self.aether.reposition_outputs(None);
+        self.ferron.reposition_outputs(None);
 
-        if let Some(touch) = self.aether.seat.get_touch() {
+        if let Some(touch) = self.ferron.seat.get_touch() {
             touch.cancel(self);
         }
 
-        let config = self.aether.config.borrow().outputs.clone();
-        self.aether.output_management_state.on_config_changed(config);
+        let config = self.ferron.config.borrow().outputs.clone();
+        self.ferron.output_management_state.on_config_changed(config);
     }
 
     pub fn modify_output_config<F>(&mut self, name: &str, fun: F)
@@ -2120,7 +2120,7 @@ impl State {
         // user. Since if we add a new section and some existing section also matches the
         // output, then our new section won't do anything.
         let temp;
-        let match_name = if let Some(output) = self.aether.output_by_name_match(name) {
+        let match_name = if let Some(output) = self.ferron.output_by_name_match(name) {
             output.user_data().get::<OutputName>().unwrap()
         } else if let Some(output_name) = self
             .backend
@@ -2140,7 +2140,7 @@ impl State {
             &temp
         };
 
-        let mut config = self.aether.config.borrow_mut();
+        let mut config = self.ferron.config.borrow_mut();
         let config = if let Some(config) = config.outputs.find_mut(match_name) {
             config
         } else {
@@ -2233,16 +2233,16 @@ impl State {
     }
 
     pub fn refresh_ipc_outputs(&mut self) {
-        if !self.aether.ipc_outputs_changed {
+        if !self.ferron.ipc_outputs_changed {
             return;
         }
-        self.aether.ipc_outputs_changed = false;
+        self.ferron.ipc_outputs_changed = false;
 
         let _span = tracy_client::span!("State::refresh_ipc_outputs");
 
         for ipc_output in self.backend.ipc_outputs().lock().unwrap().values_mut() {
             let logical = self
-                .aether
+                .ferron
                 .global_space
                 .outputs()
                 .find(|output| output.name() == ipc_output.name)
@@ -2251,30 +2251,30 @@ impl State {
         }
 
         #[cfg(feature = "dbus")]
-        self.aether.on_ipc_outputs_changed();
+        self.ferron.on_ipc_outputs_changed();
 
         let new_config = self.backend.ipc_outputs().lock().unwrap().clone();
-        self.aether.output_management_state.notify_changes(new_config);
+        self.ferron.output_management_state.notify_changes(new_config);
     }
 
     pub fn open_screenshot_ui(&mut self, show_pointer: bool, path: Option<String>) {
-        if self.aether.is_locked() || self.aether.screenshot_ui.is_open() {
+        if self.ferron.is_locked() || self.ferron.screenshot_ui.is_open() {
             return;
         }
 
         let default_output = self
-            .aether
+            .ferron
             .output_under_cursor()
-            .or_else(|| self.aether.layout.active_output().cloned());
+            .or_else(|| self.ferron.layout.active_output().cloned());
         let Some(default_output) = default_output else {
             return;
         };
 
-        self.aether.update_render_elements(None);
+        self.ferron.update_render_elements(None);
 
         let Some(screenshots) = self
             .backend
-            .with_primary_renderer(|renderer| self.aether.capture_screenshots(renderer).collect())
+            .with_primary_renderer(|renderer| self.ferron.capture_screenshots(renderer).collect())
         else {
             return;
         };
@@ -2283,36 +2283,36 @@ impl State {
         self.cancel_pointing_grabs();
 
         self.backend.with_primary_renderer(|renderer| {
-            self.aether
+            self.ferron
                 .screenshot_ui
                 .open(renderer, screenshots, default_output, show_pointer, path)
         });
 
-        self.aether
+        self.ferron
             .cursor_manager
             .set_cursor_image(CursorImageStatus::Named(CursorIcon::Crosshair));
-        self.aether.queue_redraw_all();
+        self.ferron.queue_redraw_all();
     }
 
     /// Cancel pointing device grabs like drag-and-drop, etc.
     pub fn cancel_pointing_grabs(&mut self) {
         let time = InputTime::now();
-        self.aether
+        self.ferron
             .seat
             .get_pointer()
             .unwrap()
             .unset_grab(self, SERIAL_COUNTER.next_serial(), time);
-        if let Some(touch) = self.aether.seat.get_touch() {
+        if let Some(touch) = self.ferron.seat.get_touch() {
             touch.unset_grab(self);
         }
 
-        for tool in self.aether.seat.tablet_seat().get_tools().into_values() {
+        for tool in self.ferron.seat.tablet_seat().get_tools().into_values() {
             tool.unset_grab(self, SERIAL_COUNTER.next_serial(), time);
         }
     }
 
     pub fn handle_pick_color(&mut self, tx: async_channel::Sender<Option<niri_ipc::PickedColor>>) {
-        let pointer = self.aether.seat.get_pointer().unwrap();
+        let pointer = self.ferron.seat.get_pointer().unwrap();
         let start_data = PointerGrabStartData {
             focus: None,
             button: 0,
@@ -2320,23 +2320,23 @@ impl State {
         };
         let grab = PickColorGrab::new(start_data);
         pointer.set_grab(self, grab, SERIAL_COUNTER.next_serial(), Focus::Clear);
-        self.aether.pick_color = Some(tx);
-        self.aether
+        self.ferron.pick_color = Some(tx);
+        self.ferron
             .cursor_manager
             .set_cursor_image(CursorImageStatus::Named(CursorIcon::Crosshair));
-        self.aether.queue_redraw_all();
+        self.ferron.queue_redraw_all();
     }
 
     pub fn confirm_screenshot(&mut self, write_to_disk: bool) {
-        let ScreenshotUi::Open { path, .. } = &mut self.aether.screenshot_ui else {
+        let ScreenshotUi::Open { path, .. } = &mut self.ferron.screenshot_ui else {
             return;
         };
         let path = path.take();
 
         self.backend.with_primary_renderer(|renderer| {
-            match self.aether.screenshot_ui.capture(renderer) {
+            match self.ferron.screenshot_ui.capture(renderer) {
                 Ok((size, pixels)) => {
-                    if let Err(err) = self.aether.save_screenshot(size, pixels, write_to_disk, path) {
+                    if let Err(err) = self.ferron.save_screenshot(size, pixels, write_to_disk, path) {
                         warn!("error saving screenshot: {err:?}");
                     }
                 }
@@ -2346,17 +2346,17 @@ impl State {
             }
         });
 
-        self.aether.screenshot_ui.close();
-        self.aether
+        self.ferron.screenshot_ui.close();
+        self.ferron
             .cursor_manager
             .set_cursor_image(CursorImageStatus::default_named());
-        self.aether.queue_redraw_all();
+        self.ferron.queue_redraw_all();
     }
 
     pub fn store_unmap_snapshot(&mut self, window: &Window, output: Option<&Output>) {
         // The unmapping tile may have an xray background, in which case we will render xray
         // elements, so they need to be updated.
-        self.aether.update_xray_render_elements(output);
+        self.ferron.update_xray_render_elements(output);
 
         self.backend.with_primary_renderer(|renderer| {
             if let Some(output) = output {
@@ -2366,32 +2366,32 @@ impl State {
                     xray: None,
                 };
 
-                self.aether.fill_xray_elements(ctx.r(), output);
+                self.ferron.fill_xray_elements(ctx.r(), output);
 
                 // If any background layer has block_out_from, also fill the Screencast xray
                 // buffer so the unmap snapshot can render a buffer with blocked-out background.
                 //
                 // This will be used in Tile::render_snapshot().
-                let has_blocked_out = self.aether.has_blocked_out_background_layers(output);
+                let has_blocked_out = self.ferron.has_blocked_out_background_layers(output);
                 if has_blocked_out {
                     let screencast_ctx = RenderCtx {
                         target: RenderTarget::Screencast,
                         ..ctx.r()
                     };
-                    self.aether.fill_xray_elements(screencast_ctx, output);
+                    self.ferron.fill_xray_elements(screencast_ctx, output);
                 }
 
-                let state = self.aether.output_state.get_mut(output).unwrap();
-                self.aether.layout.store_unmap_snapshot(
+                let state = self.ferron.output_state.get_mut(output).unwrap();
+                self.ferron.layout.store_unmap_snapshot(
                     renderer,
                     Some(&mut state.xray),
                     has_blocked_out,
                     window,
                 );
 
-                self.aether.clear_xray_elements(output);
+                self.ferron.clear_xray_elements(output);
             } else {
-                self.aether
+                self.ferron
                     .layout
                     .store_unmap_snapshot(renderer, None, false, window);
             }
@@ -2437,7 +2437,7 @@ impl State {
             };
 
             let res = self
-                .aether
+                .ferron
                 .screenshot_all_outputs(renderer, include_cursor, on_done);
 
             if let Err(err) = res {
@@ -2467,7 +2467,7 @@ impl State {
             } => {
                 trace!("GrabAccelerators: requesting grab accelerators: {accelerators:?}");
                 let results = self
-                    .aether
+                    .ferron
                     .global_shortcuts_portal_binds
                     .grab_accelerators(&accelerators);
 
@@ -2482,7 +2482,7 @@ impl State {
             } => {
                 trace!("UngrabAccelerators: requesting ungrab accelerators: {actions:?}",);
                 let result = self
-                    .aether
+                    .ferron
                     .global_shortcuts_portal_binds
                     .ungrab_accelerators(&actions);
 
@@ -2509,14 +2509,14 @@ impl State {
 
         #[cfg(feature = "xdp-gnome-screencast")]
         windows.insert(
-            self.aether.casting.dynamic_cast_id_for_portal.get(),
+            self.ferron.casting.dynamic_cast_id_for_portal.get(),
             gnome_shell_introspect::WindowProperties {
-                title: String::from("aether Dynamic Cast Target"),
-                app_id: String::from("rs.bxt.aether.desktop"),
+                title: String::from("ferron Dynamic Cast Target"),
+                app_id: String::from("rs.bxt.ferron.desktop"),
             },
         );
 
-        self.aether.layout.with_windows(|mapped, _, _, _| {
+        self.ferron.layout.with_windows(|mapped, _, _, _| {
             let id = mapped.id().get();
             let props = with_toplevel_role(mapped.toplevel(), |role| {
                 gnome_shell_introspect::WindowProperties {
@@ -2554,12 +2554,12 @@ impl State {
         let Locale1ToNiri::XkbChanged(xkb) = msg;
 
         trace!("locale1 xkb settings changed: {xkb:?}");
-        let xkb = self.aether.xkb_from_locale1.insert(xkb);
+        let xkb = self.ferron.xkb_from_locale1.insert(xkb);
 
         {
-            let config = self.aether.config.borrow();
+            let config = self.ferron.config.borrow();
             if config.input.keyboard.xkb != Xkb::default() {
-                trace!("ignoring locale1 xkb change because aether config has xkb settings");
+                trace!("ignoring locale1 xkb change because ferron config has xkb settings");
                 return;
             }
         }
@@ -2590,7 +2590,7 @@ fn reset_damage_tracker_if_changed(
     }
 }
 
-impl Aether {
+impl Ferron {
     pub fn new(
         config: Rc<RefCell<Config>>,
         event_loop: LoopHandle<'static, State>,
@@ -2600,7 +2600,7 @@ impl Aether {
         create_wayland_socket: bool,
         is_session_instance: bool,
     ) -> Self {
-        let _span = tracy_client::span!("Aether::new");
+        let _span = tracy_client::span!("Ferron::new");
 
         let (executor, scheduler) = calloop::futures::executor().unwrap();
         event_loop.insert_source(executor, |_, _, _| ()).unwrap();
@@ -2732,7 +2732,7 @@ impl Aether {
             .insert_source(
                 Timer::from_duration(XDG_ACTIVATION_TOKEN_TIMEOUT),
                 |_, _, state| {
-                    state.aether.activation_state.retain_tokens(|_, token_data| {
+                    state.ferron.activation_state.retain_tokens(|_, token_data| {
                         token_data.timestamp.elapsed() < XDG_ACTIVATION_TOKEN_TIMEOUT
                     });
                     TimeoutAction::ToDuration(XDG_ACTIVATION_TOKEN_TIMEOUT)
@@ -2811,7 +2811,7 @@ impl Aether {
             .insert_source(
                 Timer::from_duration(Duration::from_secs(1)),
                 |_, _, state| {
-                    state.aether.send_frame_callbacks_on_fallback_timer();
+                    state.ferron.send_frame_callbacks_on_fallback_timer();
                     TimeoutAction::ToDuration(Duration::from_secs(1))
                 },
             )
@@ -2822,7 +2822,7 @@ impl Aether {
             let socket_name = socket_source.socket_name().to_os_string();
             event_loop
                 .insert_source(socket_source, move |client, _, state| {
-                    state.aether.insert_client(NewClient {
+                    state.ferron.insert_client(NewClient {
                         client,
                         restricted: false,
                         credentials_unknown: false,
@@ -2859,16 +2859,16 @@ impl Aether {
                 Timer::from_duration(Duration::from_secs(60)),
                 |_, _, state| {
                     let _span = tracy_client::span!("startup timeout");
-                    state.aether.is_at_startup = false;
-                    state.aether.recompute_window_rules();
-                    state.aether.recompute_layer_rules();
+                    state.ferron.is_at_startup = false;
+                    state.ferron.recompute_window_rules();
+                    state.ferron.recompute_layer_rules();
                     TimeoutAction::Drop
                 },
             )
             .unwrap();
 
         drop(config_);
-        let mut aether = Self {
+        let mut ferron = Self {
             config,
             config_file_output_config,
             config_file_watcher: None,
@@ -3036,9 +3036,9 @@ impl Aether {
             test_action_count: 0,
         };
 
-        aether.reset_pointer_inactivity_timer();
+        ferron.reset_pointer_inactivity_timer();
 
-        aether
+        ferron
     }
 
     pub fn insert_client(&mut self, client: NewClient) {
@@ -3073,7 +3073,7 @@ impl Aether {
             "/org/freedesktop/login1",
             Some("org.freedesktop.login1.Manager"),
             "Inhibit",
-            &("handle-power-key", "aether", "Power key handling", "block"),
+            &("handle-power-key", "ferron", "Power key handling", "block"),
         )?;
 
         let fd: zbus::zvariant::OwnedFd = message.body().deserialize()?;
@@ -3090,7 +3090,7 @@ impl Aether {
 
     /// Repositions all outputs, optionally adding a new output.
     pub fn reposition_outputs(&mut self, new_output: Option<&Output>) {
-        let _span = tracy_client::span!("Aether::reposition_outputs");
+        let _span = tracy_client::span!("Ferron::reposition_outputs");
 
         #[derive(Debug)]
         struct Data {
@@ -3303,8 +3303,8 @@ impl Aether {
     /// Converts a `WlOutput` to a corresponding `Output` if it exists.
     ///
     /// Compared to raw `Output::from_resource`, this method also verifies that the output still
-    /// exists in aether. Right after the output global is disabled, but before it is removed for
-    /// good, `Output::from_resource` will succeed, but since aether already forgot the output,
+    /// exists in ferron. Right after the output global is disabled, but before it is removed for
+    /// good, `Output::from_resource` will succeed, but since ferron already forgot the output,
     /// accessing it can cause logic bugs.
     pub fn output_from_resource(&self, wl_output: &WlOutput) -> Option<Output> {
         Output::from_resource(wl_output).filter(|output| self.output_exists(output))
@@ -3342,7 +3342,7 @@ impl Aether {
                 Timer::from_duration(Duration::from_secs(10)),
                 move |_, _, state| {
                     state
-                        .aether
+                        .ferron
                         .display_handle
                         .remove_global::<State>(global.clone());
                     TimeoutAction::Drop
@@ -4123,7 +4123,7 @@ impl Aether {
     }
 
     pub fn redraw_queued_outputs(&mut self, backend: &mut Backend) {
-        let _span = tracy_client::span!("Aether::redraw_queued_outputs");
+        let _span = tracy_client::span!("Ferron::redraw_queued_outputs");
 
         while let Some((output, _)) = self.output_state.iter().find(|(_, state)| {
             matches!(
@@ -4143,7 +4143,7 @@ impl Aether {
         output: &Output,
         push: &mut dyn FnMut(PointerRenderElements<R>),
     ) {
-        let _span = tracy_client::span!("Aether::render_pointer");
+        let _span = tracy_client::span!("Ferron::render_pointer");
         let output_scale = output.current_scale();
         let output_pos = self.global_space.output_geometry(output).unwrap().loc;
 
@@ -4285,7 +4285,7 @@ impl Aether {
             return;
         }
 
-        let _span = tracy_client::span!("Aether::refresh_pointer_outputs");
+        let _span = tracy_client::span!("Ferron::refresh_pointer_outputs");
 
         // Check whether we need to draw the tablet cursor or the regular cursor.
         let pointer_pos = self
@@ -4496,7 +4496,7 @@ impl Aether {
     }
 
     pub fn refresh_idle_inhibit(&mut self) {
-        let _span = tracy_client::span!("Aether::refresh_idle_inhibit");
+        let _span = tracy_client::span!("Ferron::refresh_idle_inhibit");
 
         self.idle_inhibiting_surfaces.retain(|s| s.is_alive());
 
@@ -4510,7 +4510,7 @@ impl Aether {
     }
 
     pub fn refresh_window_states(&mut self) {
-        let _span = tracy_client::span!("Aether::refresh_window_states");
+        let _span = tracy_client::span!("Ferron::refresh_window_states");
 
         let config = self.config.borrow();
         self.layout.with_windows_mut(|mapped, _output| {
@@ -4520,7 +4520,7 @@ impl Aether {
     }
 
     pub fn refresh_window_rules(&mut self) {
-        let _span = tracy_client::span!("Aether::refresh_window_rules");
+        let _span = tracy_client::span!("Ferron::refresh_window_rules");
 
         let config = self.config.borrow();
         let window_rules = &config.window_rules;
@@ -4555,7 +4555,7 @@ impl Aether {
     }
 
     pub fn advance_animations(&mut self) {
-        let _span = tracy_client::span!("Aether::advance_animations");
+        let _span = tracy_client::span!("Ferron::advance_animations");
 
         self.layout.advance_animations();
         self.config_error_notification.advance_animations();
@@ -4671,7 +4671,7 @@ impl Aether {
         include_pointer: bool,
         push: &mut dyn FnMut(OutputRenderElements<R>),
     ) {
-        let _span = tracy_client::span!("Aether::render");
+        let _span = tracy_client::span!("Ferron::render");
 
         if ctx.target == RenderTarget::Output {
             if let Some(preview) = self.config.borrow().debug.preview_render {
@@ -4938,7 +4938,7 @@ impl Aether {
     }
 
     pub fn fill_xray_elements(&self, mut ctx: RenderCtx<GlesRenderer>, output: &Output) {
-        let _span = tracy_client::span!("Aether::fill_xray_elements");
+        let _span = tracy_client::span!("Ferron::fill_xray_elements");
 
         // Make sure the xrayed elements themselves cannot use xray by mistake.
         ctx.xray = None;
@@ -5079,7 +5079,7 @@ impl Aether {
     }
 
     fn redraw(&mut self, backend: &mut Backend, output: &Output) {
-        let _span = tracy_client::span!("Aether::redraw");
+        let _span = tracy_client::span!("Ferron::redraw");
 
         // Verify our invariant.
         let state = self.output_state.get_mut(output).unwrap();
@@ -5211,7 +5211,7 @@ impl Aether {
     }
 
     pub fn refresh_on_demand_vrr(&mut self, backend: &mut Backend, output: &Output) {
-        let _span = tracy_client::span!("Aether::refresh_on_demand_vrr");
+        let _span = tracy_client::span!("Ferron::refresh_on_demand_vrr");
 
         let name = output.user_data().get::<OutputName>().unwrap();
         let on_demand = self
@@ -5306,7 +5306,7 @@ impl Aether {
         }
 
         // We're only updating the current output's windows and layer surfaces. This should be fine
-        // as in aether they can only be rendered on a single output at a time.
+        // as in ferron they can only be rendered on a single output at a time.
         //
         // The reason to do this at all is that it keeps track of whether the surface is visible or
         // not in a unified way with the pointer surfaces, which makes the logic elsewhere simpler.
@@ -5449,7 +5449,7 @@ impl Aether {
         feedback: &SurfaceDmabufFeedback,
         render_element_states: &RenderElementStates,
     ) {
-        let _span = tracy_client::span!("Aether::send_dmabuf_feedbacks");
+        let _span = tracy_client::span!("Ferron::send_dmabuf_feedbacks");
 
         // We can unconditionally send the current output's feedback to regular and layer-shell
         // surfaces, as they can only be displayed on a single output at a time. Even if a surface
@@ -5538,7 +5538,7 @@ impl Aether {
             return;
         }
 
-        let _span = tracy_client::span!("Aether::send_frame_callbacks");
+        let _span = tracy_client::span!("Ferron::send_frame_callbacks");
 
         let state = self.output_state.get(output).unwrap();
         let sequence = state.frame_callback_sequence;
@@ -5632,7 +5632,7 @@ impl Aether {
             return;
         }
 
-        let _span = tracy_client::span!("Aether::send_frame_callbacks_on_fallback_timer");
+        let _span = tracy_client::span!("Ferron::send_frame_callbacks_on_fallback_timer");
 
         // Make up a bogus output; we don't care about it here anyway, just the throttling timer.
         let output = Output::new(
@@ -5788,7 +5788,7 @@ impl Aether {
         renderer: &mut GlesRenderer,
         output: &Output,
     ) {
-        let _span = tracy_client::span!("Aether::render_for_screencopy_with_damage");
+        let _span = tracy_client::span!("Ferron::render_for_screencopy_with_damage");
 
         let mut screencopy_state = mem::take(&mut self.screencopy_state);
 
@@ -5861,7 +5861,7 @@ impl Aether {
         manager: &ZwlrScreencopyManagerV1,
         screencopy: Screencopy,
     ) -> anyhow::Result<()> {
-        let _span = tracy_client::span!("Aether::render_for_screencopy");
+        let _span = tracy_client::span!("Ferron::render_for_screencopy");
 
         let output = screencopy.output();
         ensure!(
@@ -5957,7 +5957,7 @@ impl Aether {
             return;
         };
 
-        let _span = tracy_client::span!("Aether::render_for_image_copy_capture");
+        let _span = tracy_client::span!("Ferron::render_for_image_copy_capture");
 
         let size = mode.size;
         let scale: Scale<f64> = output.current_scale().fractional_scale().into();
@@ -6045,7 +6045,7 @@ impl Aether {
         output: &Output,
         target_presentation_time: Duration,
     ) {
-        let _span = tracy_client::span!("Aether::render_windows_for_image_copy_capture");
+        let _span = tracy_client::span!("Ferron::render_windows_for_image_copy_capture");
 
         let scale: Scale<f64> = output.current_scale().fractional_scale().into();
 
@@ -6144,7 +6144,7 @@ impl Aether {
         output: &Output,
         target_presentation_time: Duration,
     ) {
-        let _span = tracy_client::span!("Aether::render_for_image_copy_cursor_capture");
+        let _span = tracy_client::span!("Ferron::render_for_image_copy_cursor_capture");
 
         let scale: Scale<f64> = output.current_scale().fractional_scale().into();
 
@@ -6292,7 +6292,7 @@ impl Aether {
             return;
         }
 
-        let _span = tracy_client::span!("Aether::refresh_image_copy_cursor_sessions");
+        let _span = tracy_client::span!("Ferron::refresh_image_copy_cursor_sessions");
 
         let pointer_pos = self
             .tablet_cursor_location
@@ -6537,7 +6537,7 @@ impl Aether {
         include_pointer: bool,
         path: Option<String>,
     ) -> anyhow::Result<()> {
-        let _span = tracy_client::span!("Aether::screenshot");
+        let _span = tracy_client::span!("Ferron::screenshot");
 
         self.update_render_elements(Some(output));
 
@@ -6575,7 +6575,7 @@ impl Aether {
         show_pointer: bool,
         path: Option<String>,
     ) -> anyhow::Result<()> {
-        let _span = tracy_client::span!("Aether::screenshot_window");
+        let _span = tracy_client::span!("Ferron::screenshot_window");
 
         let scale = Scale::from(output.current_scale().fractional_scale());
         let alpha =
@@ -6663,8 +6663,8 @@ impl Aether {
             .insert_source(rx, move |event, _, state| match event {
                 calloop::channel::Event::Msg(buf) => {
                     set_data_device_selection(
-                        &state.aether.display_handle,
-                        &state.aether.seat,
+                        &state.ferron.display_handle,
+                        &state.ferron.seat,
                         vec![String::from("image/png")],
                         buf.clone(),
                     );
@@ -6753,7 +6753,7 @@ impl Aether {
         use crate::render_helpers::copy_framebuffer;
         use crate::render_helpers::texture::TextureRenderElement;
 
-        let _span = tracy_client::span!("Aether::screenshot_all_outputs");
+        let _span = tracy_client::span!("Ferron::screenshot_all_outputs");
 
         self.update_render_elements(None);
 
@@ -6927,7 +6927,7 @@ impl Aether {
             .event_loop
             .insert_source(timer, |_, _, state| {
                 trace!("lock deadline expired, continuing");
-                state.aether.continue_to_locking();
+                state.ferron.continue_to_locking();
                 TimeoutAction::Drop
             })
             .unwrap();
@@ -7204,7 +7204,7 @@ impl Aether {
 
     #[cfg(feature = "dbus")]
     pub fn on_ipc_outputs_changed(&self) {
-        let _span = tracy_client::span!("Aether::on_ipc_outputs_changed");
+        let _span = tracy_client::span!("Ferron::on_ipc_outputs_changed");
 
         let Some(dbus) = &self.dbus else { return };
         let Some(conn_display_config) = dbus.conn_display_config.clone() else {
@@ -7300,7 +7300,7 @@ impl Aether {
     }
 
     pub fn do_screen_transition(&mut self, renderer: &mut GlesRenderer, delay_ms: Option<u16>) {
-        let _span = tracy_client::span!("Aether::do_screen_transition");
+        let _span = tracy_client::span!("Ferron::do_screen_transition");
 
         self.update_render_elements(None);
 
@@ -7380,7 +7380,7 @@ impl Aether {
     }
 
     pub fn recompute_window_rules(&mut self) {
-        let _span = tracy_client::span!("Aether::recompute_window_rules");
+        let _span = tracy_client::span!("Ferron::recompute_window_rules");
 
         let changed = {
             let window_rules = &self.config.borrow().window_rules;
@@ -7416,7 +7416,7 @@ impl Aether {
     }
 
     pub fn recompute_layer_rules(&mut self) {
-        let _span = tracy_client::span!("Aether::recompute_layer_rules");
+        let _span = tracy_client::span!("Ferron::recompute_layer_rules");
 
         let mut changed = false;
         {
@@ -7442,7 +7442,7 @@ impl Aether {
             return;
         }
 
-        let _span = tracy_client::span!("Aether::reset_pointer_inactivity_timer");
+        let _span = tracy_client::span!("Ferron::reset_pointer_inactivity_timer");
 
         if let Some(token) = self.pointer_inactivity_timer.take() {
             self.event_loop.remove(token);
@@ -7457,13 +7457,13 @@ impl Aether {
         let token = self
             .event_loop
             .insert_source(timer, move |_, _, state| {
-                state.aether.pointer_inactivity_timer = None;
+                state.ferron.pointer_inactivity_timer = None;
 
                 // If the pointer is already invisible, don't reset it back to Hidden causing one
                 // frame of hover.
-                if state.aether.pointer_visibility.is_visible() {
-                    state.aether.pointer_visibility = PointerVisibility::Hidden;
-                    state.aether.queue_redraw_all();
+                if state.ferron.pointer_visibility.is_visible() {
+                    state.ferron.pointer_visibility = PointerVisibility::Hidden;
+                    state.ferron.queue_redraw_all();
                 }
 
                 TimeoutAction::Drop
@@ -7479,7 +7479,7 @@ impl Aether {
             return;
         }
 
-        let _span = tracy_client::span!("Aether::notify_activity");
+        let _span = tracy_client::span!("Ferron::notify_activity");
 
         self.idle_notifier_state.notify_activity(&self.seat);
 

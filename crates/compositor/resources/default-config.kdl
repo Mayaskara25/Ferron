@@ -14,7 +14,7 @@ input {
             // layout "us,ru"
             // options "grp:win_space_toggle,compose:ralt,ctrl:nocaps"
 
-            // If this section is empty, aether will fetch xkb settings
+            // If this section is empty, ferron will fetch xkb settings
             // from org.freedesktop.locale1. You can control these using
             // localectl set-x11-keymap.
         }
@@ -69,7 +69,7 @@ input {
 }
 
 // You can configure outputs by their name, which you can find
-// by running `aether msg outputs` while inside a aether instance.
+// by running `ferron msg outputs` while inside a ferron instance.
 // The built-in laptop monitor is usually called "eDP-1".
 // Find more information on the wiki:
 // Remember to uncomment the node by removing "/-"!
@@ -79,10 +79,10 @@ input {
 
     // Resolution and, optionally, refresh rate of the output.
     // The format is "<width>x<height>" or "<width>x<height>@<refresh rate>".
-    // If the refresh rate is omitted, aether will pick the highest refresh rate
+    // If the refresh rate is omitted, ferron will pick the highest refresh rate
     // for the resolution.
-    // If the mode is omitted altogether or is invalid, aether will pick one automatically.
-    // Run `aether msg outputs` while inside a aether instance to list all outputs and their modes.
+    // If the mode is omitted altogether or is invalid, ferron will pick one automatically.
+    // Run `ferron msg outputs` while inside a ferron instance to list all outputs and their modes.
     mode "1920x1080@120.030"
 
     // You can use integer or fractional scale, for example use 1.5 for 150% scale.
@@ -106,7 +106,6 @@ input {
 
 // Settings that influence how windows are positioned and sized.
 // Find more information on the wiki:
-// https://aether-wm.github.io/aether/Configuration:-Layout
 layout {
     // Set gaps around windows in logical pixels.
     gaps 16
@@ -145,7 +144,7 @@ layout {
     // This is because windows using client-side decorations can have an arbitrary shape.
     //
     // If you don't like that, you should uncomment `prefer-no-csd` below.
-    // Aether will draw focus ring and border *around* windows that agree to omit their
+    // Ferron will draw focus ring and border *around* windows that agree to omit their
     // client-side decorations.
     //
     // Alternatively, you can override it with a window rule called
@@ -218,13 +217,13 @@ layout {
         // By default, the shadow draws only around its window, and not behind it.
         // Uncomment this setting to make the shadow draw behind its window.
         //
-        // Note that aether has no way of knowing about the CSD window corner
+        // Note that ferron has no way of knowing about the CSD window corner
         // radius. It has to assume that windows have square corners, leading to
         // shadow artifacts inside the CSD rounded corners. This setting fixes
         // those artifacts.
         //
         // However, instead you may want to set prefer-no-csd and/or
-        // geometry-corner-radius. Then, aether will know the corner radius and
+        // geometry-corner-radius. Then, ferron will know the corner radius and
         // draw the shadow correctly, without having to draw it behind the
         // window. These will also remove client-side shadows if the window
         // draws any.
@@ -261,7 +260,7 @@ layout {
 }
 
 // Add lines like this to spawn processes at startup.
-// Note that running aether as a session supports xdg-desktop-autostart,
+// Note that running ferron as a session supports xdg-desktop-autostart,
 // which may be more convenient to use.
 // See the binds section below for more spawn examples.
 
@@ -293,7 +292,6 @@ screenshot-path "~/Pictures/Screenshots/Screenshot from %Y-%m-%d %H-%M-%S.png"
 
 // Animation settings.
 // The wiki explains how to configure individual animations:
-// https://aether-wm.github.io/aether/Configuration:-Animations
 animations {
     // Uncomment to turn off all animations.
     // off
@@ -313,20 +311,19 @@ blur {
 
 // Window rules let you adjust behavior for individual windows.
 // Find more information on the wiki:
-// https://aether-wm.github.io/aether/Configuration:-Window-Rules
 
-// Keep the Aether Settings window translucent so its sidebar can show blur.
+// Keep the Ferron Settings window translucent so its sidebar can show blur.
 window-rule {
-    match app-id="aether-settings"
+    match app-id="ferron-settings"
     background-effect {
         blur true
         xray false
     }
 }
 
-// Keep the Aether Shell bar and menu popup translucent so their background can show blur.
+// Keep the Ferron Shell bar and menu popup translucent so their background can show blur.
 layer-rule {
-    match namespace="^aether-(shell(-menu)?|launcher)$"
+    match namespace="^ferron-(shell(-menu)?|launcher)$"
     background-effect {
         blur true
         xray false
@@ -379,7 +376,7 @@ binds {
     // when running as a winit window.
     //
     // Most actions that you can bind here can also be invoked programmatically with
-    // `aether msg action do-something`.
+    // `ferron msg action do-something`.
 
     // Mod-Shift-/, which is usually the same as Mod-?,
     // shows a list of important hotkeys.
@@ -388,7 +385,7 @@ binds {
     // Suggested binds for running programs: terminal, app launcher, screen locker.
     Mod+Enter hotkey-overlay-title="Open a Terminal: alacritty" { spawn "alacritty"; }
     Mod+D hotkey-overlay-title="Run an Application: fuzzel" { spawn "fuzzel"; }
-    Super+Space hotkey-overlay-title="Open the Aether Launcher" { spawn "aether-shell" "--launcher"; }
+    Super+Space hotkey-overlay-title="Open the Ferron Launcher" { spawn "ferron-shell" "--launcher"; }
     Super+Alt+L hotkey-overlay-title="Lock the Screen: swaylock" { spawn "swaylock"; }
 
     // Use spawn-sh to run a shell command. Do this if you need pipes, multiple commands, etc.
@@ -551,7 +548,7 @@ binds {
     // Mod+TouchpadScrollUp   { spawn-sh "wpctl set-volume @DEFAULT_AUDIO_SINK@ 0.02-"; }
 
     // You can refer to workspaces by index. However, keep in mind that
-    // aether is a dynamic workspace system, so these commands are kind of
+    // ferron is a dynamic workspace system, so these commands are kind of
     // "best effort". Trying to refer to a workspace index bigger than
     // the current workspace count will instead refer to the bottommost
     // (empty) workspace.
@@ -647,7 +644,7 @@ binds {
     // Note: if you uncomment these, make sure you do NOT have
     // a matching layout switch hotkey configured in xkb options above.
     // Having both at once on the same hotkey will break the switching,
-    // since it will switch twice upon pressing the hotkey (once by xkb, once by aether).
+    // since it will switch twice upon pressing the hotkey (once by xkb, once by ferron).
     // Mod+Space       { switch-layout "next"; }
     // Mod+Shift+Space { switch-layout "prev"; }
 
@@ -656,13 +653,13 @@ binds {
     Alt+Print { screenshot-window; }
 
     // Applications such as remote-desktop clients and software KVM switches may
-    // request that aether stops processing the keyboard shortcuts defined here
+    // request that ferron stops processing the keyboard shortcuts defined here
     // so they may, for example, forward the key presses as-is to a remote machine.
     // It's a good idea to bind an escape hatch to toggle the inhibitor,
     // so a buggy application can't hold your session hostage.
     //
     // The allow-inhibiting=false property can be applied to other binds as well,
-    // which ensures aether always processes them, even when an inhibitor is active.
+    // which ensures ferron always processes them, even when an inhibitor is active.
     Mod+Escape allow-inhibiting=false { toggle-keyboard-shortcuts-inhibit; }
 
     // The quit action will show a confirmation dialog to avoid accidental exits.

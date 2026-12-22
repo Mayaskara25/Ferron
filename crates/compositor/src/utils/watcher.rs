@@ -9,7 +9,7 @@ use std::{io, thread};
 use niri_config::{Config, ConfigParseResult, ConfigPath};
 use smithay::reexports::calloop::channel::SyncSender;
 
-use crate::aether::State;
+use crate::ferron::State;
 
 const POLLING_INTERVAL: Duration = Duration::from_millis(500);
 
@@ -197,7 +197,7 @@ pub fn setup(state: &mut State, config_path: &ConfigPath, includes: Vec<PathBuf>
 
     let (tx, rx) = calloop::channel::sync_channel(1);
     state
-        .aether
+        .ferron
         .event_loop
         .insert_source(
             rx,
@@ -213,7 +213,7 @@ pub fn setup(state: &mut State, config_path: &ConfigPath, includes: Vec<PathBuf>
         .unwrap();
 
     let watcher = Watcher::new(config_path.clone(), includes, process, tx);
-    state.aether.config_file_watcher = Some(watcher);
+    state.ferron.config_file_watcher = Some(watcher);
 }
 
 #[cfg(test)]
@@ -379,11 +379,11 @@ mod tests {
 
     #[test]
     fn change_file() -> Result {
-        TestPath::Explicit("aether/config.kdl")
-            .setup(|sh| sh.write_file("aether/config.kdl", "a"))
+        TestPath::Explicit("ferron/config.kdl")
+            .setup(|sh| sh.write_file("ferron/config.kdl", "a"))
             .assert_initial("a")
             .run(|sh, test| {
-                sh.write_file("aether/config.kdl", "b")?;
+                sh.write_file("ferron/config.kdl", "b")?;
                 test.assert_changed_to("b");
 
                 Ok(())
@@ -392,11 +392,11 @@ mod tests {
 
     #[test]
     fn overwrite_but_dont_change_file() -> Result {
-        TestPath::Explicit("aether/config.kdl")
-            .setup(|sh| sh.write_file("aether/config.kdl", "a"))
+        TestPath::Explicit("ferron/config.kdl")
+            .setup(|sh| sh.write_file("ferron/config.kdl", "a"))
             .assert_initial("a")
             .run(|sh, test| {
-                sh.write_file("aether/config.kdl", "a")?;
+                sh.write_file("ferron/config.kdl", "a")?;
                 test.assert_changed_to("a");
 
                 Ok(())
@@ -405,11 +405,11 @@ mod tests {
 
     #[test]
     fn touch_file() -> Result {
-        TestPath::Explicit("aether/config.kdl")
-            .setup(|sh| sh.write_file("aether/config.kdl", "a"))
+        TestPath::Explicit("ferron/config.kdl")
+            .setup(|sh| sh.write_file("ferron/config.kdl", "a"))
             .assert_initial("a")
             .run(|sh, test| {
-                cmd!(sh, "touch aether/config.kdl").run()?;
+                cmd!(sh, "touch ferron/config.kdl").run()?;
                 test.assert_changed_to("a");
 
                 Ok(())
@@ -418,11 +418,11 @@ mod tests {
 
     #[test]
     fn create_file() -> Result {
-        TestPath::Explicit("aether/config.kdl")
-            .setup(|sh| sh.create_dir("aether"))
+        TestPath::Explicit("ferron/config.kdl")
+            .setup(|sh| sh.create_dir("ferron"))
             .assert_initial_not_exists()
             .run(|sh, test| {
-                sh.write_file("aether/config.kdl", "a")?;
+                sh.write_file("ferron/config.kdl", "a")?;
                 test.assert_changed_to("a");
 
                 Ok(())
@@ -431,10 +431,10 @@ mod tests {
 
     #[test]
     fn create_dir_and_file() -> Result {
-        TestPath::Explicit("aether/config.kdl")
+        TestPath::Explicit("ferron/config.kdl")
             .without_setup()
             .run(|sh, test| {
-                sh.write_file("aether/config.kdl", "a")?;
+                sh.write_file("ferron/config.kdl", "a")?;
                 test.assert_changed_to("a");
 
                 Ok(())
@@ -443,14 +443,14 @@ mod tests {
 
     #[test]
     fn change_linked_file() -> Result {
-        TestPath::Explicit("aether/config.kdl")
+        TestPath::Explicit("ferron/config.kdl")
             .setup(|sh| {
-                sh.write_file("aether/config2.kdl", "a")?;
-                cmd!(sh, "ln -sf config2.kdl aether/config.kdl").run()
+                sh.write_file("ferron/config2.kdl", "a")?;
+                cmd!(sh, "ln -sf config2.kdl ferron/config.kdl").run()
             })
             .assert_initial("a")
             .run(|sh, test| {
-                sh.write_file("aether/config2.kdl", "b")?;
+                sh.write_file("ferron/config2.kdl", "b")?;
                 test.assert_changed_to("b");
 
                 Ok(())
@@ -459,10 +459,10 @@ mod tests {
 
     #[test]
     fn change_file_in_linked_dir() -> Result {
-        TestPath::Explicit("aether/config.kdl")
+        TestPath::Explicit("ferron/config.kdl")
             .setup(|sh| {
                 sh.write_file("niri2/config.kdl", "a")?;
-                cmd!(sh, "ln -s niri2 aether").run()
+                cmd!(sh, "ln -s niri2 ferron").run()
             })
             .assert_initial("a")
             .run(|sh, test| {
@@ -475,11 +475,11 @@ mod tests {
 
     #[test]
     fn remove_file() -> Result {
-        TestPath::Explicit("aether/config.kdl")
-            .setup(|sh| sh.write_file("aether/config.kdl", "a"))
+        TestPath::Explicit("ferron/config.kdl")
+            .setup(|sh| sh.write_file("ferron/config.kdl", "a"))
             .assert_initial("a")
             .run(|sh, test| {
-                sh.remove_path("aether/config.kdl")?;
+                sh.remove_path("ferron/config.kdl")?;
                 test.assert_unchanged();
 
                 Ok(())
@@ -488,11 +488,11 @@ mod tests {
 
     #[test]
     fn remove_dir() -> Result {
-        TestPath::Explicit("aether/config.kdl")
-            .setup(|sh| sh.write_file("aether/config.kdl", "a"))
+        TestPath::Explicit("ferron/config.kdl")
+            .setup(|sh| sh.write_file("ferron/config.kdl", "a"))
             .assert_initial("a")
             .run(|sh, test| {
-                sh.remove_path("aether")?;
+                sh.remove_path("ferron")?;
                 test.assert_unchanged();
 
                 Ok(())
@@ -501,12 +501,12 @@ mod tests {
 
     #[test]
     fn recreate_file() -> Result {
-        TestPath::Explicit("aether/config.kdl")
-            .setup(|sh| sh.write_file("aether/config.kdl", "a"))
+        TestPath::Explicit("ferron/config.kdl")
+            .setup(|sh| sh.write_file("ferron/config.kdl", "a"))
             .assert_initial("a")
             .run(|sh, test| {
-                sh.remove_path("aether/config.kdl")?;
-                sh.write_file("aether/config.kdl", "b")?;
+                sh.remove_path("ferron/config.kdl")?;
+                sh.write_file("ferron/config.kdl", "b")?;
                 test.assert_changed_to("b");
 
                 Ok(())
@@ -515,14 +515,14 @@ mod tests {
 
     #[test]
     fn recreate_file_with_same_props() -> Result {
-        TestPath::Explicit("aether/config.kdl")
-            .setup(|sh| sh.write_file("aether/config.kdl", "a"))
+        TestPath::Explicit("ferron/config.kdl")
+            .setup(|sh| sh.write_file("ferron/config.kdl", "a"))
             .assert_initial("a")
             .run(|sh, test| {
-                cmd!(sh, "mv aether/config.kdl aether/config2.kdl").run()?;
+                cmd!(sh, "mv ferron/config.kdl ferron/config2.kdl").run()?;
                 test.assert_unchanged();
 
-                cmd!(sh, "mv aether/config2.kdl aether/config.kdl").run()?;
+                cmd!(sh, "mv ferron/config2.kdl ferron/config.kdl").run()?;
                 test.assert_changed_to("a");
 
                 Ok(())
@@ -531,15 +531,15 @@ mod tests {
 
     #[test]
     fn recreate_dir() -> Result {
-        TestPath::Explicit("aether/config.kdl")
+        TestPath::Explicit("ferron/config.kdl")
             .setup(|sh| {
-                sh.write_file("aether/config.kdl", "a")?;
+                sh.write_file("ferron/config.kdl", "a")?;
                 Ok(())
             })
             .assert_initial("a")
             .run(|sh, test| {
-                sh.remove_path("aether")?;
-                sh.write_file("aether/config.kdl", "b")?;
+                sh.remove_path("ferron")?;
+                sh.write_file("ferron/config.kdl", "b")?;
                 test.assert_changed_to("b");
 
                 Ok(())
@@ -548,13 +548,13 @@ mod tests {
 
     #[test]
     fn swap_dir() -> Result {
-        TestPath::Explicit("aether/config.kdl")
-            .setup(|sh| sh.write_file("aether/config.kdl", "a"))
+        TestPath::Explicit("ferron/config.kdl")
+            .setup(|sh| sh.write_file("ferron/config.kdl", "a"))
             .assert_initial("a")
             .run(|sh, test| {
                 sh.write_file("niri2/config.kdl", "b")?;
-                sh.remove_path("aether")?;
-                cmd!(sh, "mv niri2 aether").run()?;
+                sh.remove_path("ferron")?;
+                cmd!(sh, "mv niri2 ferron").run()?;
                 test.assert_changed_to("b");
 
                 Ok(())
@@ -563,16 +563,16 @@ mod tests {
 
     #[test]
     fn swap_dir_link() -> Result {
-        TestPath::Explicit("aether/config.kdl")
+        TestPath::Explicit("ferron/config.kdl")
             .setup(|sh| {
                 sh.write_file("niri2/config.kdl", "a")?;
-                cmd!(sh, "ln -s niri2 aether").run()
+                cmd!(sh, "ln -s niri2 ferron").run()
             })
             .assert_initial("a")
             .run(|sh, test| {
                 sh.write_file("niri3/config.kdl", "b")?;
-                sh.remove_path("aether")?;
-                cmd!(sh, "ln -s niri3 aether").run()?;
+                sh.remove_path("ferron")?;
+                cmd!(sh, "ln -s niri3 ferron").run()?;
                 test.assert_changed_to("b");
 
                 Ok(())
@@ -581,14 +581,14 @@ mod tests {
 
     #[test]
     fn change_included_file() -> Result {
-        TestPath::Explicit("aether/config.kdl")
+        TestPath::Explicit("ferron/config.kdl")
             .setup(|sh| {
-                sh.write_file("aether/config.kdl", "include \"colors.kdl\"")?;
-                sh.write_file("aether/colors.kdl", "// Colors")
+                sh.write_file("ferron/config.kdl", "include \"colors.kdl\"")?;
+                sh.write_file("ferron/colors.kdl", "// Colors")
             })
             .assert_initial("include \"colors.kdl\"")
             .run(|sh, test| {
-                sh.write_file("aether/colors.kdl", "// Updated colors")?;
+                sh.write_file("ferron/colors.kdl", "// Updated colors")?;
                 test.assert_changed_to("include \"colors.kdl\"");
 
                 Ok(())
@@ -597,14 +597,14 @@ mod tests {
 
     #[test]
     fn remove_included_file() -> Result {
-        TestPath::Explicit("aether/config.kdl")
+        TestPath::Explicit("ferron/config.kdl")
             .setup(|sh| {
-                sh.write_file("aether/config.kdl", "include \"colors.kdl\"")?;
-                sh.write_file("aether/colors.kdl", "// Colors")
+                sh.write_file("ferron/config.kdl", "include \"colors.kdl\"")?;
+                sh.write_file("ferron/colors.kdl", "// Colors")
             })
             .assert_initial("include \"colors.kdl\"")
             .run(|sh, test| {
-                sh.remove_path("aether/colors.kdl")?;
+                sh.remove_path("ferron/colors.kdl")?;
                 test.assert_changed_to("include \"colors.kdl\"");
 
                 Ok(())
@@ -613,15 +613,15 @@ mod tests {
 
     #[test]
     fn nested_includes() -> Result {
-        TestPath::Explicit("aether/config.kdl")
+        TestPath::Explicit("ferron/config.kdl")
             .setup(|sh| {
-                sh.write_file("aether/config.kdl", "include \"a.kdl\"")?;
-                sh.write_file("aether/a.kdl", "include \"b.kdl\"")?;
-                sh.write_file("aether/b.kdl", "// b content")
+                sh.write_file("ferron/config.kdl", "include \"a.kdl\"")?;
+                sh.write_file("ferron/a.kdl", "include \"b.kdl\"")?;
+                sh.write_file("ferron/b.kdl", "// b content")
             })
             .assert_initial("include \"a.kdl\"")
             .run(|sh, test| {
-                sh.write_file("aether/b.kdl", "// updated b")?;
+                sh.write_file("ferron/b.kdl", "// updated b")?;
                 test.assert_changed_to("include \"a.kdl\"");
 
                 Ok(())
@@ -630,14 +630,14 @@ mod tests {
 
     #[test]
     fn broken_include_still_gets_watched() -> Result {
-        TestPath::Explicit("aether/config.kdl")
+        TestPath::Explicit("ferron/config.kdl")
             .setup(|sh| {
-                sh.write_file("aether/config.kdl", "include \"colors.kdl\"")?;
-                sh.write_file("aether/colors.kdl", "broken")
+                sh.write_file("ferron/config.kdl", "include \"colors.kdl\"")?;
+                sh.write_file("ferron/colors.kdl", "broken")
             })
             .assert_initial("include \"colors.kdl\"")
             .run(|sh, test| {
-                sh.write_file("aether/colors.kdl", "// Fixed")?;
+                sh.write_file("ferron/colors.kdl", "// Fixed")?;
                 test.assert_changed_to("include \"colors.kdl\"");
 
                 Ok(())
@@ -660,22 +660,22 @@ mod tests {
 
     #[test]
     fn swap_just_link() -> Result {
-        TestPath::Explicit("aether/config.kdl")
+        TestPath::Explicit("ferron/config.kdl")
             .setup_any(|sh| {
-                let dir = sh.current_dir().join("aether");
+                let dir = sh.current_dir().join("ferron");
 
                 sh.create_dir(&dir)?;
 
                 create_epoch(dir.join("config2.kdl"), "a")?;
                 create_epoch(dir.join("config3.kdl"), "b")?;
 
-                cmd!(sh, "ln -s config2.kdl aether/config.kdl").run()?;
+                cmd!(sh, "ln -s config2.kdl ferron/config.kdl").run()?;
 
                 Ok(())
             })
             .assert_initial("a")
             .run(|sh, test| {
-                cmd!(sh, "ln -sf config3.kdl aether/config.kdl").run()?;
+                cmd!(sh, "ln -sf config3.kdl ferron/config.kdl").run()?;
                 test.assert_changed_to("b");
 
                 Ok(())
@@ -685,31 +685,31 @@ mod tests {
     #[test]
     fn swap_many_regular() -> Result {
         TestPath::Regular {
-            user_path: "user-aether/config.kdl",
-            system_path: "system-aether/config.kdl",
+            user_path: "user-ferron/config.kdl",
+            system_path: "system-ferron/config.kdl",
         }
-        .setup(|sh| sh.write_file("system-aether/config.kdl", "system config"))
+        .setup(|sh| sh.write_file("system-ferron/config.kdl", "system config"))
         .assert_initial("system config")
         .run(|sh, test| {
-            sh.write_file("user-aether/config.kdl", "user config")?;
+            sh.write_file("user-ferron/config.kdl", "user config")?;
             test.assert_changed_to("user config");
 
-            cmd!(sh, "touch system-aether/config.kdl").run()?;
+            cmd!(sh, "touch system-ferron/config.kdl").run()?;
             test.assert_unchanged();
 
-            sh.remove_path("system-aether")?;
+            sh.remove_path("system-ferron")?;
             test.assert_unchanged();
 
-            sh.write_file("system-aether/config.kdl", "new system config")?;
+            sh.write_file("system-ferron/config.kdl", "new system config")?;
             test.assert_unchanged();
 
-            sh.remove_path("user-aether")?;
+            sh.remove_path("user-ferron")?;
             test.assert_changed_to("new system config");
 
-            sh.write_file("system-aether/config.kdl", "updated system config")?;
+            sh.write_file("system-ferron/config.kdl", "updated system config")?;
             test.assert_changed_to("updated system config");
 
-            sh.write_file("user-aether/config.kdl", "new user config")?;
+            sh.write_file("user-ferron/config.kdl", "new user config")?;
             test.assert_changed_to("new user config");
 
             Ok(())
@@ -719,8 +719,8 @@ mod tests {
     #[test]
     fn swap_many_links_regular_like_nix() -> Result {
         TestPath::Regular {
-            user_path: "user-aether/config.kdl",
-            system_path: "system-aether/config.kdl",
+            user_path: "user-ferron/config.kdl",
+            system_path: "system-ferron/config.kdl",
         }
         .setup_any(|sh| {
             let store = sh.current_dir().join("store");
@@ -731,8 +731,8 @@ mod tests {
             create_epoch(store.join("gen2"), "gen 2")?;
             create_epoch(store.join("gen3"), "gen 3")?;
 
-            sh.create_dir("user-aether")?;
-            sh.create_dir("system-aether")?;
+            sh.create_dir("user-ferron")?;
+            sh.create_dir("system-ferron")?;
 
             Ok(())
         })
@@ -741,28 +741,28 @@ mod tests {
             let store = sh.current_dir().join("store");
             test.assert_unchanged();
 
-            cmd!(sh, "ln -s {store}/gen1 user-aether/config.kdl").run()?;
+            cmd!(sh, "ln -s {store}/gen1 user-ferron/config.kdl").run()?;
             test.assert_changed_to("gen 1");
 
-            cmd!(sh, "ln -s {store}/gen2 system-aether/config.kdl").run()?;
+            cmd!(sh, "ln -s {store}/gen2 system-ferron/config.kdl").run()?;
             test.assert_unchanged();
 
-            cmd!(sh, "unlink user-aether/config.kdl").run()?;
+            cmd!(sh, "unlink user-ferron/config.kdl").run()?;
             test.assert_changed_to("gen 2");
 
-            cmd!(sh, "ln -s {store}/gen3 user-aether/config.kdl").run()?;
+            cmd!(sh, "ln -s {store}/gen3 user-ferron/config.kdl").run()?;
             test.assert_changed_to("gen 3");
 
-            cmd!(sh, "ln -sf {store}/gen1 system-aether/config.kdl").run()?;
+            cmd!(sh, "ln -sf {store}/gen1 system-ferron/config.kdl").run()?;
             test.assert_unchanged();
 
-            cmd!(sh, "unlink system-aether/config.kdl").run()?;
+            cmd!(sh, "unlink system-ferron/config.kdl").run()?;
             test.assert_unchanged();
 
-            cmd!(sh, "ln -s {store}/gen1 system-aether/config.kdl").run()?;
+            cmd!(sh, "ln -s {store}/gen1 system-ferron/config.kdl").run()?;
             test.assert_unchanged();
 
-            cmd!(sh, "unlink user-aether/config.kdl").run()?;
+            cmd!(sh, "unlink user-ferron/config.kdl").run()?;
             test.assert_changed_to("gen 1");
 
             Ok(())

@@ -4,7 +4,7 @@ on:
   push:
     branches: [main]
     paths:
-      - docs/aether-docs/**
+      - docs/ferron-docs/**
       - .github/workflows/deploy-docs.yml
   workflow_dispatch:
 
@@ -22,7 +22,7 @@ jobs:
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: docs/aether-docs
+        working-directory: docs/ferron-docs
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -32,7 +32,7 @@ jobs:
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: docs/aether-docs/package-lock.json
+          cache-dependency-path: docs/ferron-docs/package-lock.json
 
       - name: Install dependencies
         run: npm ci
@@ -49,7 +49,7 @@ jobs:
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
         with:
-          path: docs/aether-docs/dist
+          path: docs/ferron-docs/dist
 
   deploy:
     needs: build

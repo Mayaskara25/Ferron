@@ -16,7 +16,7 @@ use smithay::utils::{DeviceFd, Physical, Point, Scale, Size};
 use zbus::object_server::SignalEmitter;
 
 use crate::dbus::mutter_screen_cast::{self, CursorMode, ScreenCastToNiri, StreamTargetId};
-use crate::aether::{CastTarget, Aether, OutputRenderElements, PointerRenderElements, State};
+use crate::ferron::{CastTarget, Ferron, OutputRenderElements, PointerRenderElements, State};
 use crate::niri_render_elements;
 use crate::render_helpers::{RenderCtx, RenderTarget};
 use crate::utils::{get_monotonic_time, CastSessionId, CastStreamId};
@@ -78,16 +78,16 @@ impl Screencasting {
 impl State {
     fn prepare_pw_cast(&mut self) -> anyhow::Result<Option<(GbmDevice<DeviceFd>, FormatSet)>> {
         // Ensure PipeWire is initialized.
-        if self.aether.casting.pipewire.is_none() {
+        if self.ferron.casting.pipewire.is_none() {
             let pw = PipeWire::new(
-                self.aether.event_loop.clone(),
-                self.aether.casting.pw_to_niri.clone(),
+                self.ferron.event_loop.clone(),
+                self.ferron.casting.pw_to_niri.clone(),
             )
             .context("error initializing PipeWire")?;
-            self.aether.casting.pipewire = Some(pw);
+            self.ferron.casting.pipewire = Some(pw);
         }
 
-        if self.aether.config.borrow().debug.disable_pipewire_dmabuf {
+        if self.ferron.config.borrow().debug.disable_pipewire_dmabuf {
             return Ok(None);
         }
 
@@ -104,7 +104,7 @@ impl State {
             .unwrap_or_default();
 
         {
-            let config = self.aether.config.borrow();
+            let config = self.ferron.config.borrow();
             if config.debug.force_pipewire_invalid_modifier {
                 render_formats = render_formats
                     .into_iter()
@@ -118,11 +118,11 @@ impl State {
 
     pub fn on_pw_msg(&mut self, msg: PwToNiri) {
         match msg {
-            PwToNiri::StopCast { session_id } => self.aether.stop_cast(session_id),
+            PwToNiri::StopCast { session_id } => self.ferron.stop_cast(session_id),
             PwToNiri::Redraw { stream_id } => self.redraw_cast(stream_id),
             PwToNiri::FatalError => {
                 warn!("stopping PipeWire due to fatal error");
-                let casting = &mut self.aether.casting;
+                let casting = &mut self.ferron.casting;
                 if let Some(pw) = casting.pipewire.take() {
                     let mut ids = HashSet::new();
                     for cast in &casting.pending_dynamic_casts {
@@ -132,9 +132,9 @@ impl State {
                         ids.insert(cast.session_id);
                     }
                     for id in ids {
-                        self.aether.stop_cast(id);
+                        self.ferron.stop_cast(id);
                     }
-                    self.aether.event_loop.remove(pw.token);
+                    self.ferron.event_loop.remove(pw.token);
                 }
             }
         }
@@ -143,7 +143,7 @@ impl State {
     fn redraw_cast(&mut self, stream_id: CastStreamId) {
         let _span = tracy_client::span!("State::redraw_cast");
 
-        let casts = &mut self.aether.casting.casts;
+        let casts = &mut self.ferron.casting.casts;
         let Some(idx) = casts.iter().position(|cast| cast.stream_id == stream_id) else {
             warn!("cast to redraw is missing");
             return;
@@ -161,7 +161,7 @@ impl State {
             }
             CastTarget::Output { output, .. } => {
                 if let Some(output) = output.upgrade() {
-                    self.aether.queue_redraw(&output);
+                    self.ferron.queue_redraw(&output);
                 }
                 return;
             }
@@ -169,20 +169,20 @@ impl State {
         };
 
         // Lack of partial borrowing strikes again...
-        let mut casts = mem::take(&mut self.aether.casting.casts);
+        let mut casts = mem::take(&mut self.ferron.casting.casts);
         let cast = &mut casts[idx];
         let mut stop = false;
         // Use a loop {} so we can break instead of early-return.
         #[allow(clippy::never_loop)]
         #[allow(clippy::while_let_loop)]
         loop {
-            let Some((mapped, _)) = self.aether.find_mapped_output_by_id(id) else {
+            let Some((mapped, _)) = self.ferron.find_mapped_output_by_id(id) else {
                 break;
             };
 
             // Use the cached output since it will be present even if the output was
             // currently disconnected.
-            let Some(output) = self.aether.casting.mapped_cast_output.get(&mapped.window) else {
+            let Some(output) = self.ferron.casting.mapped_cast_output.get(&mapped.window) else {
                 break;
             };
 
@@ -203,9 +203,9 @@ impl State {
                 let mut elements = Vec::new();
                 let mut pointer_location = Point::default();
 
-                if self.aether.pointer_visibility.is_visible() {
+                if self.ferron.pointer_visibility.is_visible() {
                     if let Some((pointer_pos, win_pos)) =
-                        self.aether.pointer_pos_for_window_cast(mapped)
+                        self.ferron.pointer_pos_for_window_cast(mapped)
                     {
                         // Pointer location must be relative to the screencast buffer.
                         // - win_pos is the position of the main window surface in output-local
@@ -213,11 +213,11 @@ impl State {
                         // - bbox.loc moves us relative to the screencast buffer
                         let buf_pos = win_pos + bbox.loc.to_f64().to_logical(scale);
                         let output_pos =
-                            self.aether.global_space.output_geometry(output).unwrap().loc;
+                            self.ferron.global_space.output_geometry(output).unwrap().loc;
                         pointer_location = pointer_pos - output_pos.to_f64() - buf_pos;
 
                         let pos = buf_pos.to_physical_precise_round(scale).upscale(-1);
-                        self.aether.render_pointer(renderer, output, &mut |elem| {
+                        self.ferron.render_pointer(renderer, output, &mut |elem| {
                             let elem =
                                 RelocateRenderElement::from_element(elem, pos, Relocate::Relative);
                             elements.push(CastRenderElement::from(elem));
@@ -252,10 +252,10 @@ impl State {
             break;
         }
         let session_id = cast.session_id;
-        self.aether.casting.casts = casts;
+        self.ferron.casting.casts = casts;
 
         if stop {
-            self.aether.stop_cast(session_id);
+            self.ferron.stop_cast(session_id);
         }
     }
 
@@ -273,9 +273,9 @@ impl State {
                 }
             }
             CastTarget::Window { id } => {
-                let mut windows = self.aether.layout.windows();
+                let mut windows = self.ferron.layout.windows();
                 if let Some((_, mapped)) = windows.find(|(_, mapped)| mapped.id().get() == *id) {
-                    if let Some(output) = self.aether.casting.mapped_cast_output.get(&mapped.window) {
+                    if let Some(output) = self.ferron.casting.mapped_cast_output.get(&mapped.window) {
                         refresh = Some(output.current_mode().unwrap().refresh as u32);
                     }
                 }
@@ -284,7 +284,7 @@ impl State {
 
         let mut to_redraw = Vec::new();
         let mut to_stop = Vec::new();
-        for cast in &mut self.aether.casting.casts {
+        for cast in &mut self.ferron.casting.casts {
             if !cast.dynamic_target {
                 continue;
             }
@@ -312,7 +312,7 @@ impl State {
     }
 
     fn start_pending_dynamic_casts(&mut self, target: &CastTarget) {
-        let pending = &self.aether.casting.pending_dynamic_casts;
+        let pending = &self.ferron.casting.pending_dynamic_casts;
         if pending.is_empty() {
             return;
         }
@@ -330,7 +330,7 @@ impl State {
                 cast_params_for_output(&output)
             }
             CastTarget::Window { id } => {
-                let Some((size, refresh)) = self.aether.cast_params_for_window(*id) else {
+                let Some((size, refresh)) = self.ferron.cast_params_for_window(*id) else {
                     return;
                 };
                 (size, refresh)
@@ -342,23 +342,23 @@ impl State {
             Err(err) => {
                 warn!("error starting pending screencasts: {err:?}");
                 let mut ids = HashSet::new();
-                for pending in self.aether.casting.pending_dynamic_casts.drain(..) {
+                for pending in self.ferron.casting.pending_dynamic_casts.drain(..) {
                     ids.insert(pending.session_id);
                 }
                 for id in ids {
-                    self.aether.stop_cast(id);
+                    self.ferron.stop_cast(id);
                 }
                 return;
             }
         };
-        let pw = self.aether.casting.pipewire.as_ref().unwrap();
+        let pw = self.ferron.casting.pipewire.as_ref().unwrap();
 
         // Alpha is always true since the dynamic target can change between window & output.
         let alpha = true;
 
         // Start each pending cast.
         let mut to_stop = HashSet::new();
-        for pending in self.aether.casting.pending_dynamic_casts.drain(..) {
+        for pending in self.ferron.casting.pending_dynamic_casts.drain(..) {
             let res = pw.start_cast(
                 gbm.clone(),
                 pending.session_id,
@@ -373,7 +373,7 @@ impl State {
             match res {
                 Ok(mut cast) => {
                     cast.dynamic_target = true;
-                    self.aether.casting.casts.push(cast);
+                    self.ferron.casting.casts.push(cast);
                 }
                 Err(err) => {
                     warn!("error starting pending screencast: {err:?}");
@@ -383,7 +383,7 @@ impl State {
         }
 
         for session_id in to_stop {
-            self.aether.stop_cast(session_id);
+            self.ferron.stop_cast(session_id);
         }
     }
 
@@ -401,11 +401,11 @@ impl State {
 
                 let (target, size, refresh, alpha) = match target {
                     StreamTargetId::Output { name } => {
-                        let global_space = &self.aether.global_space;
+                        let global_space = &self.ferron.global_space;
                         let output = global_space.outputs().find(|out| out.name() == name);
                         let Some(output) = output else {
                             warn!("error starting screencast: requested output is missing");
-                            self.aether.stop_cast(session_id);
+                            self.ferron.stop_cast(session_id);
                             return;
                         };
 
@@ -413,10 +413,10 @@ impl State {
                         (CastTarget::output(output), size, refresh, false)
                     }
                     StreamTargetId::Window { id }
-                        if id == self.aether.casting.dynamic_cast_id_for_portal.get() =>
+                        if id == self.ferron.casting.dynamic_cast_id_for_portal.get() =>
                     {
                         debug!("delaying dynamic cast until target is set");
-                        self.aether.casting.pending_dynamic_casts.push(PendingCast {
+                        self.ferron.casting.pending_dynamic_casts.push(PendingCast {
                             session_id,
                             stream_id,
                             cursor_mode,
@@ -425,9 +425,9 @@ impl State {
                         return;
                     }
                     StreamTargetId::Window { id } => {
-                        let Some((size, refresh)) = self.aether.cast_params_for_window(id) else {
+                        let Some((size, refresh)) = self.ferron.cast_params_for_window(id) else {
                             warn!("error starting screencast: requested window is missing");
-                            self.aether.stop_cast(session_id);
+                            self.ferron.stop_cast(session_id);
                             return;
                         };
                         (CastTarget::Window { id }, size, refresh, true)
@@ -438,11 +438,11 @@ impl State {
                     Ok(x) => x,
                     Err(err) => {
                         warn!("error starting screencast: {err:?}");
-                        self.aether.stop_cast(session_id);
+                        self.ferron.stop_cast(session_id);
                         return;
                     }
                 };
-                let pw = self.aether.casting.pipewire.as_ref().unwrap();
+                let pw = self.ferron.casting.pipewire.as_ref().unwrap();
 
                 let res = pw.start_cast(
                     gbm,
@@ -457,20 +457,20 @@ impl State {
                 );
                 match res {
                     Ok(cast) => {
-                        self.aether.casting.casts.push(cast);
+                        self.ferron.casting.casts.push(cast);
                     }
                     Err(err) => {
                         warn!("error starting screencast: {err:?}");
-                        self.aether.stop_cast(session_id);
+                        self.ferron.stop_cast(session_id);
                     }
                 }
             }
-            ScreenCastToNiri::StopCast { session_id } => self.aether.stop_cast(session_id),
+            ScreenCastToNiri::StopCast { session_id } => self.ferron.stop_cast(session_id),
         }
     }
 }
 
-impl Aether {
+impl Ferron {
     pub fn refresh_mapped_cast_outputs(&mut self) {
         let mut seen = HashSet::new();
         let mut output_changed = vec![];
@@ -527,7 +527,7 @@ impl Aether {
         output: &Output,
         target_presentation_time: Duration,
     ) {
-        let _span = tracy_client::span!("Aether::render_for_screen_cast");
+        let _span = tracy_client::span!("Ferron::render_for_screen_cast");
 
         let weak = output.downgrade();
         let size = output.current_mode().unwrap().size;
@@ -615,7 +615,7 @@ impl Aether {
         output: &Output,
         target_presentation_time: Duration,
     ) {
-        let _span = tracy_client::span!("Aether::render_windows_for_screen_cast");
+        let _span = tracy_client::span!("Ferron::render_windows_for_screen_cast");
 
         let scale = Scale::from(output.current_scale().fractional_scale());
 
@@ -697,7 +697,7 @@ impl Aether {
     }
 
     pub fn stop_cast(&mut self, session_id: CastSessionId) {
-        let _span = tracy_client::span!("Aether::stop_cast");
+        let _span = tracy_client::span!("Ferron::stop_cast");
         let _span = debug_span!("stop_cast", %session_id).entered();
 
         self.casting
@@ -732,7 +732,7 @@ impl Aether {
     }
 
     pub fn stop_casts_for_target(&mut self, target: CastTarget) {
-        let _span = tracy_client::span!("Aether::stop_casts_for_target");
+        let _span = tracy_client::span!("Ferron::stop_casts_for_target");
 
         // This is O(N^2) but it shouldn't be a problem I think.
         let mut saw_dynamic = false;

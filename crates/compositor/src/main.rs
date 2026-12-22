@@ -15,23 +15,23 @@ use clap::{CommandFactory, Parser};
 use clap_complete::Shell;
 use clap_complete_nushell::Nushell;
 use directories::ProjectDirs;
-use aether::cli::{Cli, CompletionShell, Sub};
+use ferron::cli::{Cli, CompletionShell, Sub};
 #[cfg(feature = "dbus")]
-use aether::dbus;
-use aether::ipc::client::handle_msg;
-use aether::aether::State;
-use aether::utils::spawning::{
+use ferron::dbus;
+use ferron::ipc::client::handle_msg;
+use ferron::ferron::State;
+use ferron::utils::spawning::{
     spawn, spawn_sh, store_and_increase_nofile_rlimit, CHILD_DISPLAY, CHILD_ENV,
     REMOVE_ENV_RUST_BACKTRACE, REMOVE_ENV_RUST_LIB_BACKTRACE,
 };
-use aether::utils::{cause_panic, version, watcher, xwayland, IS_SYSTEMD_SERVICE};
+use ferron::utils::{cause_panic, version, watcher, xwayland, IS_SYSTEMD_SERVICE};
 use niri_config::{Config, ConfigPath};
 use niri_ipc::socket::SOCKET_PATH_ENV;
 use sd_notify::NotifyState;
 use smithay::reexports::wayland_server::Display;
 use tracing_subscriber::EnvFilter;
 
-const DEFAULT_LOG_FILTER: &str = "aether=debug,smithay::backend::renderer::gles=error";
+const DEFAULT_LOG_FILTER: &str = "ferron=debug,smithay::backend::renderer::gles=error";
 
 #[cfg(feature = "profile-with-tracy-allocations")]
 #[global_allocator]
@@ -91,7 +91,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
 
         // Set the current desktop for xdg-desktop-portal.
-        env::set_var("XDG_CURRENT_DESKTOP", "aether");
+        env::set_var("XDG_CURRENT_DESKTOP", "ferron");
         // Ensure the session type is set to Wayland for xdg-autostart and Qt apps.
         env::set_var("XDG_SESSION_TYPE", "wayland");
     }
@@ -121,7 +121,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         clap_complete::generate(
                             Nushell,
                             &mut Cli::command(),
-                            "aether",
+                            "ferron",
                             &mut io::stdout(),
                         );
                     }
@@ -130,7 +130,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         clap_complete::generate(
                             generator,
                             &mut Cli::command(),
-                            "aether",
+                            "ferron",
                             &mut io::stdout(),
                         );
                     }
@@ -141,9 +141,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     // Needs to be done before starting Tracy, so that it applies to Tracy's threads.
-    aether::utils::signals::block_early().unwrap();
+    ferron::utils::signals::block_early().unwrap();
 
-    // Avoid starting Tracy for the `aether msg` code path since starting/stopping Tracy is a bit
+    // Avoid starting Tracy for the `ferron msg` code path since starting/stopping Tracy is a bit
     // slow.
     tracy_client::Client::start();
 
@@ -175,7 +175,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut event_loop = EventLoop::<State>::try_new().unwrap();
 
     // Handle Ctrl+C and other signals.
-    aether::utils::signals::listen(&event_loop.handle());
+    ferron::utils::signals::listen(&event_loop.handle());
 
     // Create the compositor.
     let display = Display::new().unwrap();
@@ -195,7 +195,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     .unwrap();
 
     // Set WAYLAND_DISPLAY for children.
-    let socket_name = state.aether.socket_name.as_deref().unwrap();
+    let socket_name = state.ferron.socket_name.as_deref().unwrap();
     env::set_var("WAYLAND_DISPLAY", socket_name);
     info!(
         "listening on Wayland socket: {}",
@@ -203,7 +203,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
 
     // Set NIRI_SOCKET for children.
-    if let Some(ipc) = &state.aether.ipc_server {
+    if let Some(ipc) = &state.ferron.ipc_server {
         let socket_path = ipc.socket_path.as_deref().unwrap();
         env::set_var(SOCKET_PATH_ENV, socket_path);
         info!("IPC listening on: {}", socket_path.to_string_lossy());
@@ -213,7 +213,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Setup xwayland-satellite integration.
     xwayland::satellite::setup(&mut state);
-    if let Some(satellite) = &state.aether.satellite {
+    if let Some(satellite) = &state.ferron.satellite {
         let name = satellite.display_name();
         *CHILD_DISPLAY.write().unwrap() = Some(name.to_owned());
         env::set_var("DISPLAY", name);
@@ -229,8 +229,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
         // Inhibit power key handling so we can suspend on it.
         #[cfg(feature = "dbus")]
-        if !state.aether.config.borrow().input.disable_power_key_handling {
-            if let Err(err) = state.aether.inhibit_power_key() {
+        if !state.ferron.config.borrow().input.disable_power_key_handling {
+            if let Err(err) = state.ferron.inhibit_power_key() {
                 warn!("error inhibiting power key: {err:?}");
             }
         }
@@ -241,7 +241,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     #[cfg(feature = "dbus")]
     if cli.session {
-        state.aether.a11y.start();
+        state.ferron.a11y.start();
     }
 
     if env::var_os("NIRI_DISABLE_SYSTEM_MANAGER_NOTIFY").is_none_or(|x| x != "1") {
@@ -270,10 +270,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Show the config error notification right away if needed.
     if config_errored {
-        state.aether.config_error_notification.show();
+        state.ferron.config_error_notification.show();
         state.ipc_config_loaded(true);
     } else if let Some(path) = config_created_at {
-        state.aether.config_error_notification.show_created(path);
+        state.ferron.config_error_notification.show_created(path);
     }
 
     // Run the compositor.
@@ -377,7 +377,7 @@ fn env_config_path() -> Option<PathBuf> {
 }
 
 fn default_config_path() -> Option<PathBuf> {
-    let Some(dirs) = ProjectDirs::from("", "", "aether") else {
+    let Some(dirs) = ProjectDirs::from("", "", "ferron") else {
         warn!("error retrieving home directory");
         return None;
     };
@@ -388,7 +388,7 @@ fn default_config_path() -> Option<PathBuf> {
 }
 
 fn system_config_path() -> PathBuf {
-    PathBuf::from("/etc/aether/config.kdl")
+    PathBuf::from("/etc/ferron/config.kdl")
 }
 
 fn config_path(cli_path: Option<PathBuf>) -> ConfigPath {

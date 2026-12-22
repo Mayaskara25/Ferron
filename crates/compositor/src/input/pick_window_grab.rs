@@ -8,7 +8,7 @@ use smithay::input::pointer::{
 use smithay::input::SeatHandler;
 use smithay::utils::{Logical, Point};
 
-use crate::aether::State;
+use crate::ferron::State;
 use crate::window::Mapped;
 
 pub struct PickWindowGrab {
@@ -21,15 +21,15 @@ impl PickWindowGrab {
     }
 
     fn on_ungrab(&mut self, state: &mut State) {
-        if let Some(tx) = state.aether.pick_window.take() {
+        if let Some(tx) = state.ferron.pick_window.take() {
             let _ = tx.send_blocking(None);
         }
         state
-            .aether
+            .ferron
             .cursor_manager
             .set_cursor_image(CursorImageStatus::default_named());
         // Redraw to update the cursor.
-        state.aether.queue_redraw_all();
+        state.ferron.queue_redraw_all();
     }
 }
 
@@ -65,11 +65,11 @@ impl PointerGrab<State> for PickWindowGrab {
         }
 
         // We're handling this press, don't send the release to the window.
-        data.aether.suppressed_buttons.insert(event.button);
+        data.ferron.suppressed_buttons.insert(event.button);
 
-        if let Some(tx) = data.aether.pick_window.take() {
+        if let Some(tx) = data.ferron.pick_window.take() {
             let _ = tx.send_blocking(
-                data.aether
+                data.ferron
                     .window_under(handle.current_location())
                     .map(Mapped::id),
             );

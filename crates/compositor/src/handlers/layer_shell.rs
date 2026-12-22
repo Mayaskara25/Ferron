@@ -9,12 +9,12 @@ use smithay::wayland::shell::wlr_layer::{
 use smithay::wayland::shell::xdg::PopupSurface;
 
 use crate::layer::{MappedLayer, ResolvedLayerRules};
-use crate::aether::State;
+use crate::ferron::State;
 use crate::utils::{is_mapped, output_size, send_scale_transform};
 
 impl WlrLayerShellHandler for State {
     fn shell_state(&mut self) -> &mut WlrLayerShellState {
-        &mut self.aether.layer_shell_state
+        &mut self.ferron.layer_shell_state
     }
 
     fn new_layer_surface(
@@ -25,9 +25,9 @@ impl WlrLayerShellHandler for State {
         namespace: String,
     ) {
         let output = if let Some(wl_output) = &wl_output {
-            self.aether.output_from_resource(wl_output)
+            self.ferron.output_from_resource(wl_output)
         } else {
-            self.aether.layout.active_output().cloned()
+            self.ferron.layout.active_output().cloned()
         };
         let Some(output) = output else {
             warn!("no output for new layer surface, closing");
@@ -36,7 +36,7 @@ impl WlrLayerShellHandler for State {
         };
 
         let wl_surface = surface.wl_surface().clone();
-        let is_new = self.aether.unmapped_layer_surfaces.insert(wl_surface);
+        let is_new = self.ferron.unmapped_layer_surfaces.insert(wl_surface);
         assert!(is_new);
 
         let mut map = layer_map_for_output(&output);
@@ -46,10 +46,10 @@ impl WlrLayerShellHandler for State {
 
     fn layer_destroyed(&mut self, surface: WlrLayerSurface) {
         let wl_surface = surface.wl_surface();
-        self.aether.unmapped_layer_surfaces.remove(wl_surface);
+        self.ferron.unmapped_layer_surfaces.remove(wl_surface);
 
         let output = if let Some((output, mut map, layer)) =
-            self.aether.layout.outputs().find_map(|o| {
+            self.ferron.layout.outputs().find_map(|o| {
                 let map = layer_map_for_output(o);
                 let layer = map
                     .layers()
@@ -58,13 +58,13 @@ impl WlrLayerShellHandler for State {
                 layer.map(|layer| (o.clone(), map, layer))
             }) {
             map.unmap_layer(&layer);
-            self.aether.mapped_layer_surfaces.remove(&layer);
+            self.ferron.mapped_layer_surfaces.remove(&layer);
             Some(output)
         } else {
             None
         };
         if let Some(output) = output {
-            self.aether.output_resized(&output);
+            self.ferron.output_resized(&output);
         }
     }
 
@@ -81,7 +81,7 @@ impl State {
         }
 
         let output = self
-            .aether
+            .ferron
             .layout
             .outputs()
             .find(|o| {
@@ -96,7 +96,7 @@ impl State {
 
         if surface != &root_surface {
             // This is an unsync layer-shell subsurface.
-            self.aether.queue_redraw(&output);
+            self.ferron.queue_redraw(&output);
             return true;
         }
 
@@ -111,14 +111,14 @@ impl State {
             .unwrap();
 
         if is_mapped(surface) {
-            let was_unmapped = self.aether.unmapped_layer_surfaces.remove(surface);
+            let was_unmapped = self.ferron.unmapped_layer_surfaces.remove(surface);
 
             // Resolve rules for newly mapped layer surfaces.
             if was_unmapped {
-                let config = self.aether.config.borrow();
+                let config = self.ferron.config.borrow();
 
                 let rules = &config.layer_rules;
-                let rules = ResolvedLayerRules::compute(rules, layer, self.aether.is_at_startup);
+                let rules = ResolvedLayerRules::compute(rules, layer, self.ferron.is_at_startup);
 
                 let output_size = output_size(&output);
                 let scale = output.current_scale().fractional_scale();
@@ -130,12 +130,12 @@ impl State {
                     rules,
                     output_size,
                     scale,
-                    self.aether.clock.clone(),
+                    self.ferron.clock.clone(),
                     &config,
                 );
 
                 let prev = self
-                    .aether
+                    .ferron
                     .mapped_layer_surfaces
                     .insert(layer.clone(), mapped);
                 if prev.is_some() {
@@ -143,12 +143,12 @@ impl State {
                 }
             } else {
                 // The surface remains mapped.
-                if let Some(mapped) = self.aether.mapped_layer_surfaces.get_mut(layer) {
+                if let Some(mapped) = self.ferron.mapped_layer_surfaces.get_mut(layer) {
                     // Check if the layer changed.
                     if mapped.take_recompute_rules_on_commit() {
-                        let config = self.aether.config.borrow();
+                        let config = self.ferron.config.borrow();
                         if mapped
-                            .recompute_layer_rules(&config.layer_rules, self.aether.is_at_startup)
+                            .recompute_layer_rules(&config.layer_rules, self.ferron.is_at_startup)
                         {
                             mapped.update_config(&config);
                         }
@@ -169,14 +169,14 @@ impl State {
             // 2) Same-layer exclusive layer surfaces are already preferred to on-demand surfaces in
             //    update_keyboard_focus(), so we don't need to check for that here.
             //
-            // https://github.com/jeganxthan/aether/issues/641
+            // https://github.com/jeganxthan/Ferron/issues/641
             let on_demand = layer.cached_state().keyboard_interactivity
                 == wlr_layer::KeyboardInteractivity::OnDemand;
             if was_unmapped && on_demand {
                 // I guess it'd make sense to check that no higher-layer on-demand surface
                 // has focus, but Smithay's Layer doesn't implement Ord so this would be a
                 // little annoying.
-                self.aether.layer_shell_on_demand_focus = Some(layer.clone());
+                self.ferron.layer_shell_on_demand_focus = Some(layer.clone());
             }
 
             // If a mapped surface switches from on-demand to none, drop its focus immediately,
@@ -184,15 +184,15 @@ impl State {
             // cycle, the focus will never get dropped.
             let none = layer.cached_state().keyboard_interactivity
                 == wlr_layer::KeyboardInteractivity::None;
-            if none && self.aether.layer_shell_on_demand_focus.as_ref() == Some(layer) {
-                self.aether.layer_shell_on_demand_focus = None;
+            if none && self.ferron.layer_shell_on_demand_focus.as_ref() == Some(layer) {
+                self.ferron.layer_shell_on_demand_focus = None;
             }
         } else {
             // The surface is unmapped.
-            if self.aether.mapped_layer_surfaces.remove(layer).is_some() {
+            if self.ferron.mapped_layer_surfaces.remove(layer).is_some() {
                 // A mapped surface got unmapped via a null commit. Now it needs to do a new
                 // initial commit again.
-                self.aether.unmapped_layer_surfaces.insert(surface.clone());
+                self.ferron.unmapped_layer_surfaces.insert(surface.clone());
             } else {
                 // An unmapped surface remains unmapped. If we haven't sent an initial configure
                 // yet, we should do so.
@@ -222,7 +222,7 @@ impl State {
         drop(map);
 
         // This will call queue_redraw() inside.
-        self.aether.output_resized(&output);
+        self.ferron.output_resized(&output);
 
         true
     }
@@ -238,7 +238,7 @@ fn add_mapped_layer_pre_commit_hook(layer: &LayerSurface) -> HookId {
         });
 
         if layer_changed {
-            for mapped in state.aether.mapped_layer_surfaces.values_mut() {
+            for mapped in state.ferron.mapped_layer_surfaces.values_mut() {
                 if mapped.surface().wl_surface() == surface {
                     mapped.set_recompute_rules_on_commit();
                     break;

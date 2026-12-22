@@ -3,7 +3,7 @@ use std::os::unix::net::UnixStream;
 use zbus::{fdo, interface, zvariant};
 
 use super::Start;
-use crate::aether::NewClient;
+use crate::ferron::NewClient;
 
 pub struct ServiceChannel {
     to_niri: calloop::channel::Sender<NewClient>,
@@ -36,7 +36,7 @@ impl ServiceChannel {
             credentials_unknown: true,
         };
         if let Err(err) = self.to_niri.send(client) {
-            warn!("error sending message to aether: {err:?}");
+            warn!("error sending message to ferron: {err:?}");
             return Err(fdo::Error::Failed("internal error".to_owned()));
         }
 

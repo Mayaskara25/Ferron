@@ -8,7 +8,7 @@ use std::time::Duration;
 use calloop::timer::{TimeoutAction, Timer};
 use calloop::{LoopHandle, RegistrationToken};
 
-use crate::aether::State;
+use crate::ferron::State;
 
 #[derive(Debug)]
 pub struct VBlankThrottle {

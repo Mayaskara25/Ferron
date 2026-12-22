@@ -60,13 +60,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 
 [[package]]
-name = "aether"
+name = "ferron"
 version = "26.4.0"
 dependencies = [
  "accesskit",
  "accesskit_unix",
- "aether-config",
- "aether-ipc",
+ "ferron-config",
+ "ferron-ipc",
  "anyhow",
  "approx",
  "arrayvec",
@@ -122,10 +122,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "aether-config"
+name = "ferron-config"
 version = "26.4.0"
 dependencies = [
- "aether-ipc",
+ "ferron-ipc",
  "bitflags",
  "csscolorparser",
  "diff",
@@ -140,7 +140,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "aether-ipc"
+name = "ferron-ipc"
 version = "26.4.0"
 dependencies = [
  "clap",
@@ -150,11 +150,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "aether-visual-tests"
+name = "ferron-visual-tests"
 version = "26.4.0"
 dependencies = [
- "aether",
- "aether-config",
+ "ferron",
+ "ferron-config",
  "anyhow",
  "gtk4",
  "libadwaita",

@@ -1,0 +1,6 @@
+type           = internal
+restart        = false
+depends-on:    ferron
+waits-for.d:   $XDG_CONFIG_HOME/dinit.d/ferron.d/
+waits-for.d:   $HOME/.config/dinit.d/ferron.d/
+waits-for.d:   /etc/dinit.d/user/ferron.d/

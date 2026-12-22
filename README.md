@@ -1,12 +1,12 @@
 <table align="center" border="0" cellpadding="12" cellspacing="0">
   <tr>
     <td align="center" bgcolor="#111318">
-      <img src="crates/aether-themes/assets/icons/aether.png" width="104" alt="Aether icon">
+      <img src="crates/ferron-themes/assets/icons/ferron.png" width="104" alt="Ferron icon">
     </td>
   </tr>
 </table>
 
-<h1 align="center">Aether</h1>
+<h1 align="center">Ferron</h1>
 
 <p align="center">
   A Rust-based Wayland desktop combining scrollable tiling, a custom shell,
@@ -19,7 +19,7 @@
 
 ## Overview
 
-Aether is an experimental Linux desktop project. It brings together a
+Ferron is an experimental Linux desktop project. It brings together a
 scrollable-tiling Wayland compositor and the desktop pieces around it: a shell,
 a launcher, settings, shared system services, and a consistent theme.
 
@@ -29,17 +29,17 @@ and, when supported, background blur. The result is a deliberate CPU/GPU
 division rather than a second full-screen renderer inside every panel.
 
 <p align="center">
-  <img src="docs/aether-docs/public/screenshots/desktop-screenshot.png" alt="Aether desktop with a terminal window open" width="900">
+  <img src="docs/ferron-docs/public/screenshots/desktop-screenshot.png" alt="Ferron desktop with a terminal window open" width="900">
 </p>
 
-> **Project status:** Aether is under active development. Capabilities and
+> **Project status:** Ferron is under active development. Capabilities and
 > setup details can change; performance and memory figures below describe
 > rendering costs, not measured whole-system benchmarks.
 
 ## How the rendering works
 
-The main shell surfaces are not rendered by GPUI. `aether-shell` uses the
-shared `aether-ui` CPU canvas to draw the top bar, launcher, menus, and control
+The main shell surfaces are not rendered by GPUI. `ferron-shell` uses the
+shared `ferron-ui` CPU canvas to draw the top bar, launcher, menus, and control
 panels. The compositor owns the Wayland surfaces and composes them with the
 rest of the desktop. On a GPU-backed compositor renderer, that final composition
 and the compositor's background effect use the GPU.
@@ -54,7 +54,7 @@ Rust shell ── CPU rasterizes text, icons, shapes, and translucent tint
 Wayland ARGB8888 shared-memory surface + blur-region request
           │
           ▼
-Aether compositor ── surface composition + background blur when available
+Ferron compositor ── surface composition + background blur when available
           │
           ▼
        display
@@ -72,7 +72,7 @@ This avoids copying the desktop background into the shell and avoids
 implementing a second blur pipeline in every popup. The canvas approximates
 rounded blur regions using narrow rectangular bands because Wayland regions
 are rectangular. If the compositor does not expose the background-effect
-protocol, Aether still draws its tint and border; the blur itself is simply
+protocol, Ferron still draws its tint and border; the blur itself is simply
 unavailable.
 
 ### Rasterizing geometry into pixels
@@ -118,7 +118,7 @@ when layers overlap.
 
 GPUI is included in the repository's root package for a separate
 GPU-oriented layer-shell UI path. It is not the renderer used by the current
-`aether-shell` canvas surfaces. Keeping that distinction clear matters:
+`ferron-shell` canvas surfaces. Keeping that distinction clear matters:
 GPUI's rendering path and the compositor's background-blur protocol are
 different parts of the system. The current shell sends pixels and effect
 regions to the compositor; it does not ask GPUI to blur the desktop.
@@ -131,7 +131,7 @@ that does not change what is visible:
 - **A compact surface format.** A tightly packed ARGB8888 surface uses
   $4P_wP_h$ bytes. For example, one 1920 × 1200 buffer is 9,216,000 bytes
   (about 8.79 MiB); one 3840 × 2160 buffer is about 31.64 MiB. These are
-  framebuffer costs only, not Aether's total memory use.
+  framebuffer costs only, not Ferron's total memory use.
 - **Reusable shared-memory pools.** Shell surfaces keep their Wayland
   `SlotPool` and grow it when a larger buffer is needed instead of rebuilding
   the pool on every draw.
@@ -158,7 +158,7 @@ the compositor renderer, and enabled services.
 
 - **Scrollable-tiling compositor:** navigate windows horizontally without
   shrinking existing columns.
-- **Aether shell:** a translucent top bar, application global menus, and
+- **Ferron shell:** a translucent top bar, application global menus, and
   compact system-control panels.
 - **Launcher:** open with <kbd>Super</kbd>+<kbd>Space</kbd>; search applications
   by name, executable, keywords, or categories. Exact and prefix matches are
@@ -171,19 +171,19 @@ the compositor renderer, and enabled services.
   hardware are available.
 
 <p align="center">
-  <img src="docs/aether-docs/public/screenshots/btop-aether-shell-screenshot.png" alt="Aether shell with btop in a terminal" width="900">
+  <img src="docs/ferron-docs/public/screenshots/btop-ferron-shell-screenshot.png" alt="Ferron shell with btop in a terminal" width="900">
 </p>
 
 <p align="center">
-  <img src="docs/aether-docs/public/screenshots/launcher.png" alt="Aether launcher showing ranked application results" width="760">
+  <img src="docs/ferron-docs/public/screenshots/launcher.png" alt="Ferron launcher showing ranked application results" width="760">
 </p>
 
 <p align="center">
-  <img src="docs/aether-docs/public/screenshots/global-menu.png" alt="Application global-menu entries in the Aether top bar" width="900">
+  <img src="docs/ferron-docs/public/screenshots/global-menu.png" alt="Application global-menu entries in the Ferron top bar" width="900">
 </p>
 
 <p align="center">
-  <img src="docs/aether-docs/public/screenshots/launcherOpened.png" alt="A browser window open under the Aether shell" width="900">
+  <img src="docs/ferron-docs/public/screenshots/launcherOpened.png" alt="A browser window open under the Ferron shell" width="900">
 </p>
 
 ## Project structure
@@ -191,14 +191,14 @@ the compositor renderer, and enabled services.
 | Path | Responsibility |
 | --- | --- |
 | [`crates/compositor`](crates/compositor/) | Standalone Smithay-based Wayland compositor workspace |
-| [`crates/aether-shell`](crates/aether-shell/) | Wayland shell surfaces, drawing, menus, controls, and launcher |
-| [`crates/aether-settings`](crates/aether-settings/) | Desktop settings application |
-| [`crates/aether-services`](crates/aether-services/) | Session D-Bus services and system integrations |
-| [`crates/aether-ui`](crates/aether-ui/) | CPU canvas, typography, glass styling, and shared UI primitives |
-| [`crates/aether-themes`](crates/aether-themes/) | Theme definitions, icons, wallpaper, and typography assets |
-| [`docs/aether-docs`](docs/aether-docs/) | Documentation website and screenshots |
+| [`crates/ferron-shell`](crates/ferron-shell/) | Wayland shell surfaces, drawing, menus, controls, and launcher |
+| [`crates/ferron-settings`](crates/ferron-settings/) | Desktop settings application |
+| [`crates/ferron-services`](crates/ferron-services/) | Session D-Bus services and system integrations |
+| [`crates/ferron-ui`](crates/ferron-ui/) | CPU canvas, typography, glass styling, and shared UI primitives |
+| [`crates/ferron-themes`](crates/ferron-themes/) | Theme definitions, icons, wallpaper, and typography assets |
+| [`docs/ferron-docs`](docs/ferron-docs/) | Documentation website and screenshots |
 
-The root Cargo workspace contains the Aether applications and shared crates.
+The root Cargo workspace contains the Ferron applications and shared crates.
 The compositor has its own Cargo workspace and is intentionally excluded from
 root-workspace commands.
 
@@ -226,18 +226,18 @@ Build the compositor separately:
 cargo build --manifest-path crates/compositor/Cargo.toml
 ```
 
-To run the applications from source inside an Aether Wayland session, start
+To run the applications from source inside an Ferron Wayland session, start
 the services daemon and shell in separate terminals:
 
 ```sh
-cargo run -p aether-services
-cargo run -p aether-shell
+cargo run -p ferron-services
+cargo run -p ferron-shell
 ```
 
 Run settings separately when needed:
 
 ```sh
-cargo run -p aether-settings
+cargo run -p ferron-settings
 ```
 
 The shell requires the Wayland and compositor IPC environment supplied by the

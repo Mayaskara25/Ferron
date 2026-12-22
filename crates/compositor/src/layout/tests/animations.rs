@@ -124,7 +124,7 @@ fn clientside_height_change_doesnt_animate() {
     ");
 
     let ops = [
-        // The top window shrinks by itself, without a aether-issued resize.
+        // The top window shrinks by itself, without a ferron-issued resize.
         Op::SetForcedSize {
             id: 1,
             size: Some(Size::new(100, 50)),

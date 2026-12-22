@@ -170,7 +170,7 @@ impl Session {
         if let Err(err) = self.to_niri.send(ScreenCastToNiri::StopCast {
             session_id: self.id,
         }) {
-            warn!("error sending StopCast to aether: {err:?}");
+            warn!("error sending StopCast to ferron: {err:?}");
         }
 
         let streams = mem::take(&mut *self.streams.lock().unwrap());
@@ -384,7 +384,7 @@ impl Stream {
         };
 
         if let Err(err) = self.to_niri.send(msg) {
-            warn!("error sending StartCast to aether: {err:?}");
+            warn!("error sending StartCast to ferron: {err:?}");
         }
     }
 }

@@ -130,7 +130,7 @@ fn set_up(config: &str) -> (Fixture, ClientId, WlSurface) {
 
 fn run_f(f: &mut Fixture, id: ClientId, surface: &WlSurface, input: &str) -> String {
     let state = f.niri_state();
-    let keyboard = state.aether.seat.get_keyboard().unwrap();
+    let keyboard = state.ferron.seat.get_keyboard().unwrap();
     let ops = keyboard.with_xkb_state(state, |xkb| {
         let xkb = xkb.xkb().lock().unwrap();
         let keymap = unsafe { xkb.keymap() };
@@ -143,7 +143,7 @@ fn run_f(f: &mut Fixture, id: ClientId, surface: &WlSurface, input: &str) -> Str
     }
 
     for op in ops {
-        let prev = f.aether().test_action_count;
+        let prev = f.ferron().test_action_count;
 
         match op {
             Op::Press(code) | Op::Release(code) => {
@@ -154,7 +154,7 @@ fn run_f(f: &mut Fixture, id: ClientId, surface: &WlSurface, input: &str) -> Str
                 };
 
                 let state = f.niri_state();
-                let keyboard = state.aether.seat.get_keyboard().unwrap();
+                let keyboard = state.ferron.seat.get_keyboard().unwrap();
                 keyboard.with_xkb_state(state, |xkb| {
                     let xkb = xkb.xkb().lock().unwrap();
                     let xkb_state = unsafe { xkb.state() };
@@ -177,7 +177,7 @@ fn run_f(f: &mut Fixture, id: ClientId, surface: &WlSurface, input: &str) -> Str
                         time: InputTime::from_micros(0),
                         code,
                         state: key_state,
-                        count: 1, // aether doesn't use this
+                        count: 1, // ferron doesn't use this
                     },
                 });
             }
@@ -213,9 +213,9 @@ fn run_f(f: &mut Fixture, id: ClientId, surface: &WlSurface, input: &str) -> Str
 
         f.roundtrip(id);
 
-        let diff = f.aether().test_action_count - prev;
+        let diff = f.ferron().test_action_count - prev;
         for _ in 0..diff {
-            let _ = writeln!(&mut rv, "    aether test-action");
+            let _ = writeln!(&mut rv, "    ferron test-action");
         }
 
         for event in f.client(id).state.recent_keyboard_events(surface) {
@@ -251,7 +251,7 @@ fn combos() {
         surface key pressed: 29
         surface modifiers: depressed=68, latched=0, locked=0, group=0
     +AD01  24 XK_q
-        aether test-action
+        ferron test-action
     -AD01  24 XK_q
     -LCTL  37 XK_Control_L
         surface key released: 29
@@ -273,9 +273,9 @@ fn combos() {
         surface key pressed: 29
         surface modifiers: depressed=68, latched=0, locked=0, group=0
     +AD01  24 XK_q
-        aether test-action
+        ferron test-action
     +AD02  25 XK_w
-        aether test-action
+        ferron test-action
     -AD01  24 XK_q
     -AD02  25 XK_w
     -LCTL  37 XK_Control_L
@@ -350,7 +350,7 @@ fn combos() {
         surface key pressed: 29
         surface modifiers: depressed=68, latched=0, locked=0, group=0
     +AD01  24 XK_q
-        aether test-action
+        ferron test-action
     +AC01  38 XK_a
         surface key pressed: 30
     -AD01  24 XK_q
@@ -378,7 +378,7 @@ fn combos() {
     +AC01  38 XK_a
         surface key pressed: 30
     +AD01  24 XK_q
-        aether test-action
+        ferron test-action
     -AC01  38 XK_a
         surface key released: 30
     -AD01  24 XK_q
@@ -402,7 +402,7 @@ fn combos() {
         surface key pressed: 29
         surface modifiers: depressed=68, latched=0, locked=0, group=0
     +AD01  24 XK_q
-        aether test-action
+        ferron test-action
     -LCTL  37 XK_Control_L
         surface key released: 29
         surface modifiers: depressed=64, latched=0, locked=0, group=0
@@ -467,7 +467,7 @@ fn inhibiting() {
         run_f(&mut f, id, &surface, "+LatU -LatU"),
         @"
     +AD07  30 XK_u
-        aether test-action
+        ferron test-action
     -AD07  30 XK_u
     "
     );
@@ -498,7 +498,7 @@ fn inhibiting() {
         run_f(&mut f, id, &surface, "+LatQ"),
         @"
     +AD01  24 XK_q
-        aether test-action
+        ferron test-action
     "
     );
 
@@ -543,7 +543,7 @@ fn layouts() {
     -LALT  64 XK_ISO_Next_Group
         surface key released: 56
     +AD01  24 XK_Cyrillic_shorti
-        aether test-action
+        ferron test-action
     -AD01  24 XK_Cyrillic_shorti
     "
     );
@@ -563,7 +563,7 @@ fn layouts() {
         surface key pressed: 42
         surface modifiers: depressed=1, latched=0, locked=0, group=0
     +AB10  61 XK_question
-        aether test-action
+        ferron test-action
     -AB10  61 XK_question
     -LFSH  50 XK_Shift_L
         surface key released: 42
@@ -600,7 +600,7 @@ fn layouts() {
         surface key pressed: 42
         surface modifiers: depressed=1, latched=0, locked=0, group=1
     +BKSL  51 XK_slash
-        aether test-action
+        ferron test-action
     -BKSL  51 XK_slash
     -LFSH  50 XK_Shift_L
         surface key released: 42
@@ -619,7 +619,7 @@ fn layouts() {
     -LALT  64 XK_ISO_Next_Group
         surface key released: 56
     +AB01  52 XK_Cyrillic_ya
-        aether test-action
+        ferron test-action
     -AB01  52 XK_Cyrillic_ya
     "
     );
@@ -638,7 +638,7 @@ fn layouts() {
         surface key pressed: 42
         surface modifiers: depressed=1, latched=0, locked=0, group=1
     +AB02  53 XK_Cyrillic_CHE
-        aether test-action
+        ferron test-action
     -AB02  53 XK_Cyrillic_CHE
     -LFSH  50 XK_Shift_L
         surface key released: 42
@@ -657,7 +657,7 @@ fn layouts() {
         surface key pressed: 42
         surface modifiers: depressed=1, latched=0, locked=0, group=1
     +AB03  54 XK_Cyrillic_ES
-        aether test-action
+        ferron test-action
     -AB03  54 XK_Cyrillic_ES
     -LFSH  50 XK_Shift_L
         surface key released: 42
@@ -690,7 +690,7 @@ fn layouts() {
     -LALT  64 XK_ISO_Next_Group
         surface key released: 56
     +AD04  27 XK_Cyrillic_ka
-        aether test-action
+        ferron test-action
     -AD04  27 XK_Cyrillic_ka
     ");
 
@@ -716,7 +716,7 @@ fn layouts() {
     assert_snapshot!(run(c, "+LatR -LatR +LALT -LALT +LatR -LatR +LALT -LALT +LatR -LatR"),
     @"
     +AD04  27 XK_Cyrillic_ka
-        aether test-action
+        ferron test-action
     -AD04  27 XK_Cyrillic_ka
     +LALT  64 XK_ISO_Next_Group
         surface key pressed: 56
@@ -724,7 +724,7 @@ fn layouts() {
     -LALT  64 XK_ISO_Next_Group
         surface key released: 56
     +AD04  27 XK_p
-        aether test-action
+        ferron test-action
     -AD04  27 XK_p
     +LALT  64 XK_ISO_Next_Group
         surface key pressed: 56
@@ -755,10 +755,10 @@ fn layouts() {
     assert_snapshot!(run(c, "+AD11 -AD11 +AB08 -AB08"),
     @"
     +AD11  34 XK_Cyrillic_ha
-        aether test-action
+        ferron test-action
     -AD11  34 XK_Cyrillic_ha
     +AB08  59 XK_Cyrillic_be
-        aether test-action
+        ferron test-action
     -AB08  59 XK_Cyrillic_be
     ");
 
@@ -790,7 +790,7 @@ fn layouts() {
         surface modifiers: depressed=0, latched=0, locked=0, group=1
     +LALT  64 XK_ISO_Next_Group
     +AD01  24 XK_q
-        aether test-action
+        ferron test-action
     -AD01  24 XK_q
     ");
 
@@ -816,13 +816,13 @@ fn layouts() {
     assert_snapshot!(run(c, "+AC10 -AC10 +LFSH +AC10 -AC10"),
     @"
     +AC10  47 XK_hebrew_finalpe
-        aether test-action
+        ferron test-action
     -AC10  47 XK_hebrew_finalpe
     +LFSH  50 XK_Shift_L
         surface key pressed: 42
         surface modifiers: depressed=1, latched=0, locked=0, group=0
     +AC10  47 XK_colon
-        aether test-action
+        ferron test-action
     -AC10  47 XK_colon
     ");
 
@@ -845,7 +845,7 @@ fn layouts() {
     assert_snapshot!(run(c, "+AC10 -AC10"),
     @"
     +AC10  47 XK_dead_acute
-        aether test-action
+        ferron test-action
     -AC10  47 XK_dead_acute
     ");
 
@@ -892,12 +892,12 @@ fn layouts() {
         surface key pressed: 42
         surface modifiers: depressed=65, latched=0, locked=0, group=0
     +AB10  61 XK_question
-        aether test-action
+        ferron test-action
     -AB10  61 XK_question
     ");
 
     // The BÉPO example from the docs. The key should be bindable by both « and < trigger.
-    // But you have to spell out Mod5 since aether requires all modifiers be spelled.
+    // But you have to spell out Mod5 since ferron requires all modifiers be spelled.
     let c = r#"
     input {
         keyboard {
@@ -922,7 +922,7 @@ fn layouts() {
         surface key pressed: 100
         surface modifiers: depressed=192, latched=0, locked=0, group=0
     +AE02  11 XK_less
-        aether test-action
+        ferron test-action
     ");
     assert_snapshot!(run(c, "+LCTL +RALT +AE02"),
     @"
@@ -933,7 +933,7 @@ fn layouts() {
         surface key pressed: 100
         surface modifiers: depressed=132, latched=0, locked=0, group=0
     +AE02  11 XK_less
-        aether test-action
+        ferron test-action
     ");
 }
 
@@ -961,7 +961,7 @@ fn release_binds() {
         surface key pressed: 125
         surface modifiers: depressed=64, latched=0, locked=0, group=0
     -LWIN 133 XK_Super_L
-        aether test-action
+        ferron test-action
         surface key released: 125
         surface modifiers: depressed=0, latched=0, locked=0, group=0
     ");
@@ -986,7 +986,7 @@ fn release_binds() {
         surface key pressed: 125
         surface modifiers: depressed=64, latched=0, locked=0, group=0
     +AD07  30 XK_u
-        aether test-action
+        ferron test-action
     -AD07  30 XK_u
     -LWIN 133 XK_Super_L
         surface key released: 125
@@ -1004,7 +1004,7 @@ fn release_binds() {
     -AC01  38 XK_a
         surface key released: 30
     -LWIN 133 XK_Super_L
-        aether test-action
+        ferron test-action
         surface key released: 125
         surface modifiers: depressed=0, latched=0, locked=0, group=0
     ");
@@ -1017,7 +1017,7 @@ fn release_binds() {
     +AD01  24 XK_q
         surface key pressed: 16
     -AD01  24 XK_q
-        aether test-action
+        ferron test-action
         surface key released: 16
     -LWIN 133 XK_Super_L
         surface key released: 125
@@ -1035,7 +1035,7 @@ fn release_binds() {
         surface key released: 125
         surface modifiers: depressed=0, latched=0, locked=0, group=0
     -AD01  24 XK_q
-        aether test-action
+        ferron test-action
         surface key released: 16
     ");
 
@@ -1067,7 +1067,7 @@ fn release_binds() {
         surface key pressed: 56
         surface modifiers: depressed=12, latched=0, locked=0, group=0
     -LALT  64 XK_Alt_L
-        aether test-action
+        ferron test-action
         surface key released: 56
         surface modifiers: depressed=4, latched=0, locked=0, group=0
     -LCTL  37 XK_Control_L
@@ -1105,7 +1105,7 @@ fn release_binds() {
         surface key pressed: 56
         surface modifiers: depressed=12, latched=0, locked=0, group=0
     +AD07  30 XK_u
-        aether test-action
+        ferron test-action
     -AD07  30 XK_u
     -LALT  64 XK_Alt_L
         surface key released: 56
@@ -1133,9 +1133,9 @@ fn press_and_release_binds() {
         surface key pressed: 125
         surface modifiers: depressed=64, latched=0, locked=0, group=0
     +AD01  24 XK_q
-        aether test-action
+        ferron test-action
     -AD01  24 XK_q
-        aether test-action
+        ferron test-action
     -LWIN 133 XK_Super_L
         surface key released: 125
         surface modifiers: depressed=0, latched=0, locked=0, group=0
@@ -1147,12 +1147,12 @@ fn press_and_release_binds() {
         surface key pressed: 125
         surface modifiers: depressed=64, latched=0, locked=0, group=0
     +AD01  24 XK_q
-        aether test-action
+        ferron test-action
     -LWIN 133 XK_Super_L
         surface key released: 125
         surface modifiers: depressed=0, latched=0, locked=0, group=0
     -AD01  24 XK_q
-        aether test-action
+        ferron test-action
     ");
 
     // Extra modifiers held at release don't stop the release action either.
@@ -1161,7 +1161,7 @@ fn press_and_release_binds() {
         surface key pressed: 125
         surface modifiers: depressed=64, latched=0, locked=0, group=0
     +AD01  24 XK_q
-        aether test-action
+        ferron test-action
     +LCTL  37 XK_Control_L
         surface key pressed: 29
         surface modifiers: depressed=68, latched=0, locked=0, group=0
@@ -1169,7 +1169,7 @@ fn press_and_release_binds() {
         surface key pressed: 42
         surface modifiers: depressed=69, latched=0, locked=0, group=0
     -AD01  24 XK_Q
-        aether test-action
+        ferron test-action
     -LFSH  50 XK_Shift_L
         surface key released: 42
         surface modifiers: depressed=68, latched=0, locked=0, group=0
@@ -1187,13 +1187,13 @@ fn press_and_release_binds() {
         surface key pressed: 125
         surface modifiers: depressed=64, latched=0, locked=0, group=0
     +AD01  24 XK_q
-        aether test-action
+        ferron test-action
     +AC01  38 XK_a
         surface key pressed: 30
     -AC01  38 XK_a
         surface key released: 30
     -AD01  24 XK_q
-        aether test-action
+        ferron test-action
     -LWIN 133 XK_Super_L
         surface key released: 125
         surface modifiers: depressed=0, latched=0, locked=0, group=0
@@ -1235,14 +1235,14 @@ fn generic_modifier_press_release() {
         surface key pressed: 125
         surface modifiers: depressed=64, latched=0, locked=0, group=0
     +LFSH  50 XK_Shift_L
-        aether test-action
+        ferron test-action
         surface modifiers: depressed=65, latched=0, locked=0, group=0
     +RTSH  62 XK_Shift_R
-        aether test-action
+        ferron test-action
     -RTSH  62 XK_Shift_R
-        aether test-action
+        ferron test-action
     -LFSH  50 XK_Shift_L
-        aether test-action
+        ferron test-action
         surface modifiers: depressed=64, latched=0, locked=0, group=0
     -LWIN 133 XK_Super_L
         surface key released: 125
@@ -1255,14 +1255,14 @@ fn generic_modifier_press_release() {
         surface key pressed: 125
         surface modifiers: depressed=64, latched=0, locked=0, group=0
     +LFSH  50 XK_Shift_L
-        aether test-action
+        ferron test-action
         surface modifiers: depressed=65, latched=0, locked=0, group=0
     +RTSH  62 XK_Shift_R
-        aether test-action
+        ferron test-action
     -LFSH  50 XK_Shift_L
-        aether test-action
+        ferron test-action
     -RTSH  62 XK_Shift_R
-        aether test-action
+        ferron test-action
         surface modifiers: depressed=64, latched=0, locked=0, group=0
     -LWIN 133 XK_Super_L
         surface key released: 125
@@ -1280,7 +1280,7 @@ fn generic_modifier_press_release() {
     +RTSH  62 XK_Shift_R
         surface key pressed: 54
     -RTSH  62 XK_Shift_R
-        aether test-action
+        ferron test-action
         surface key released: 54
     -LFSH  50 XK_Shift_L
         surface key released: 42
@@ -1303,7 +1303,7 @@ fn generic_modifier_press_release() {
     -LFSH  50 XK_Shift_L
         surface key released: 42
     -RTSH  62 XK_Shift_R
-        aether test-action
+        ferron test-action
         surface key released: 54
         surface modifiers: depressed=4, latched=0, locked=0, group=0
     -LCTL  37 XK_Control_L
@@ -1317,10 +1317,10 @@ fn generic_modifier_press_release() {
         surface key pressed: 42
         surface modifiers: depressed=1, latched=0, locked=0, group=0
     +LWIN 133 XK_Super_L
-        aether test-action
+        ferron test-action
         surface modifiers: depressed=65, latched=0, locked=0, group=0
     -LWIN 133 XK_Super_L
-        aether test-action
+        ferron test-action
         surface modifiers: depressed=1, latched=0, locked=0, group=0
     -LFSH  50 XK_Shift_L
         surface key released: 42
@@ -1333,14 +1333,14 @@ fn generic_modifier_press_release() {
         surface key pressed: 42
         surface modifiers: depressed=1, latched=0, locked=0, group=0
     +LWIN 133 XK_Super_L
-        aether test-action
+        ferron test-action
         surface modifiers: depressed=65, latched=0, locked=0, group=0
     +RWIN 134 XK_Super_R
-        aether test-action
+        ferron test-action
     -RWIN 134 XK_Super_R
-        aether test-action
+        ferron test-action
     -LWIN 133 XK_Super_L
-        aether test-action
+        ferron test-action
         surface modifiers: depressed=1, latched=0, locked=0, group=0
     -LFSH  50 XK_Shift_L
         surface key released: 42
@@ -1391,7 +1391,7 @@ fn generic_modifier_press_release() {
         surface key pressed: 42
         surface modifiers: depressed=1, latched=0, locked=0, group=0
     +LWIN 133 XK_Super_L
-        aether test-action
+        ferron test-action
         surface modifiers: depressed=65, latched=0, locked=0, group=0
     -LWIN 133 XK_Super_L
         surface modifiers: depressed=1, latched=0, locked=0, group=0
@@ -1414,7 +1414,7 @@ fn generic_modifier_press_release() {
         surface key pressed: 29
         surface modifiers: depressed=4, latched=0, locked=0, group=0
     +LWIN 133 XK_Super_L
-        aether test-action
+        ferron test-action
         surface modifiers: depressed=68, latched=0, locked=0, group=0
     -LWIN 133 XK_Super_L
         surface modifiers: depressed=4, latched=0, locked=0, group=0
@@ -1438,7 +1438,7 @@ fn pass_through() {
         surface key pressed: 125
         surface modifiers: depressed=64, latched=0, locked=0, group=0
     +AD01  24 XK_q
-        aether test-action
+        ferron test-action
         surface key pressed: 16
     -AD01  24 XK_q
         surface key released: 16
@@ -1459,11 +1459,11 @@ fn pass_through() {
 
     assert_snapshot!(run(c, "+LWIN -LWIN"), @"
     +LWIN 133 XK_Super_L
-        aether test-action
+        ferron test-action
         surface key pressed: 125
         surface modifiers: depressed=64, latched=0, locked=0, group=0
     -LWIN 133 XK_Super_L
-        aether test-action
+        ferron test-action
         surface key released: 125
         surface modifiers: depressed=0, latched=0, locked=0, group=0
     ");
@@ -1480,7 +1480,7 @@ fn pass_through() {
         surface key pressed: 125
         surface modifiers: depressed=64, latched=0, locked=0, group=0
     +AD01  24 XK_q
-        aether test-action
+        ferron test-action
         surface key pressed: 16
     -AD01  24 XK_q
         surface key released: 16
@@ -1509,24 +1509,24 @@ fn mod_key_press_and_release_bind() {
     // modifier state.
     assert_snapshot!(run(c, "+LWIN -LWIN"), @"
     +LWIN 133 XK_Super_L
-        aether test-action
+        ferron test-action
         surface modifiers: depressed=64, latched=0, locked=0, group=0
     -LWIN 133 XK_Super_L
-        aether test-action
+        ferron test-action
         surface modifiers: depressed=0, latched=0, locked=0, group=0
     ");
 
     // Other input in between doesn't cancel the release action.
     assert_snapshot!(run(c, "+LWIN +LatA -LatA -LWIN"), @"
     +LWIN 133 XK_Super_L
-        aether test-action
+        ferron test-action
         surface modifiers: depressed=64, latched=0, locked=0, group=0
     +AC01  38 XK_a
         surface key pressed: 30
     -AC01  38 XK_a
         surface key released: 30
     -LWIN 133 XK_Super_L
-        aether test-action
+        ferron test-action
         surface modifiers: depressed=0, latched=0, locked=0, group=0
     ");
 }
@@ -1563,7 +1563,7 @@ fn mod_key_press_and_release_bind_focus_change() {
         surface enter: []
         surface modifiers: depressed=64, latched=0, locked=0, group=0
     -LWIN 133 XK_Super_L
-        aether test-action
+        ferron test-action
         surface modifiers: depressed=0, latched=0, locked=0, group=0
     +AC01  38 XK_a
         surface key pressed: 30
@@ -1591,10 +1591,10 @@ fn modifier_key_trigger_binds() {
         surface key pressed: 125
         surface modifiers: depressed=64, latched=0, locked=0, group=0
     +LCTL  37 XK_Control_L
-        aether test-action
+        ferron test-action
         surface modifiers: depressed=68, latched=0, locked=0, group=0
     -LCTL  37 XK_Control_L
-        aether test-action
+        ferron test-action
         surface modifiers: depressed=64, latched=0, locked=0, group=0
     -LWIN 133 XK_Super_L
         surface key released: 125
@@ -1617,7 +1617,7 @@ fn modifier_key_trigger_binds() {
         surface key pressed: 56
         surface modifiers: depressed=8, latched=0, locked=0, group=0
     +LCTL  37 XK_Control_L
-        aether test-action
+        ferron test-action
         surface modifiers: depressed=12, latched=0, locked=0, group=0
     -LCTL  37 XK_Control_L
         surface modifiers: depressed=8, latched=0, locked=0, group=0
@@ -1647,7 +1647,7 @@ fn release_bind_on_modifier_key() {
         surface key pressed: 29
         surface modifiers: depressed=68, latched=0, locked=0, group=0
     -LCTL  37 XK_Control_L
-        aether test-action
+        ferron test-action
         surface key released: 29
         surface modifiers: depressed=64, latched=0, locked=0, group=0
     -LWIN 133 XK_Super_L
@@ -1695,7 +1695,7 @@ fn modifier_key_and_keysym_triggers() {
         surface key pressed: 29
         surface modifiers: depressed=4, latched=0, locked=0, group=0
     -LCTL  37 XK_Control_L
-        aether test-action
+        ferron test-action
         surface key released: 29
         surface modifiers: depressed=0, latched=0, locked=0, group=0
     ");
@@ -1705,7 +1705,7 @@ fn modifier_key_and_keysym_triggers() {
         surface key pressed: 97
         surface modifiers: depressed=4, latched=0, locked=0, group=0
     -RCTL 105 XK_Control_R
-        aether test-action
+        ferron test-action
         surface key released: 97
         surface modifiers: depressed=0, latched=0, locked=0, group=0
     ");
@@ -1725,7 +1725,7 @@ fn modifier_key_and_keysym_triggers() {
         surface key pressed: 29
         surface modifiers: depressed=4, latched=0, locked=0, group=0
     -LCTL  37 XK_Control_L
-        aether test-action
+        ferron test-action
         surface key released: 29
         surface modifiers: depressed=0, latched=0, locked=0, group=0
     ");
@@ -1751,7 +1751,7 @@ fn mod_key_trigger_with_own_modifier() {
 
     assert_snapshot!(run(bind_by_mod, "+LWIN -LWIN"), @"
     +LWIN 133 XK_Super_L
-        aether test-action
+        ferron test-action
         surface modifiers: depressed=64, latched=0, locked=0, group=0
     -LWIN 133 XK_Super_L
         surface modifiers: depressed=0, latched=0, locked=0, group=0
@@ -1765,7 +1765,7 @@ fn mod_key_trigger_with_own_modifier() {
 
     assert_snapshot!(run(bind_by_keysym, "+LWIN -LWIN"), @"
     +LWIN 133 XK_Super_L
-        aether test-action
+        ferron test-action
         surface modifiers: depressed=64, latched=0, locked=0, group=0
     -LWIN 133 XK_Super_L
         surface modifiers: depressed=0, latched=0, locked=0, group=0
@@ -1779,7 +1779,7 @@ fn mod_key_trigger_with_own_modifier() {
 
     assert_snapshot!(run(bind_by_generic, "+LWIN -LWIN"), @"
     +LWIN 133 XK_Super_L
-        aether test-action
+        ferron test-action
         surface modifiers: depressed=64, latched=0, locked=0, group=0
     -LWIN 133 XK_Super_L
         surface modifiers: depressed=0, latched=0, locked=0, group=0
@@ -1866,7 +1866,7 @@ fn release_binds_run_after_the_inhibitor_is_gone() {
     +AD01  24 XK_q
         surface key pressed: 16
     -AD01  24 XK_q
-        aether test-action
+        ferron test-action
         surface key released: 16
     -LWIN 133 XK_Super_L
         surface key released: 125
@@ -1909,7 +1909,7 @@ fn activating_the_inhibitor_keeps_an_armed_release_bind() {
     // The release stays intercepted, and still runs the armed release action.
     assert_snapshot!(run_f(&mut f, id, &surface, "-LatQ -LWIN"), @"
     -AD01  24 XK_q
-        aether test-action
+        ferron test-action
         surface key released: 16
     -LWIN 133 XK_Super_L
         surface key released: 125
@@ -1944,7 +1944,7 @@ fn armed_modifier_release_runs_after_the_inhibitor_activates() {
 
     assert_snapshot!(run_f(&mut f, id, &surface, "-LWIN"), @"
     -LWIN 133 XK_Super_L
-        aether test-action
+        ferron test-action
         surface key released: 125
         surface modifiers: depressed=0, latched=0, locked=0, group=0
     ");
@@ -1973,10 +1973,10 @@ fn egl_release_action_runs_when_press_opens_screenshot_ui() {
     +AD01  24 XK_q
         surface leave
     -AD01  24 XK_q
-        aether test-action
+        ferron test-action
     -LWIN 133 XK_Super_L
     ");
-    assert!(f.aether().screenshot_ui.is_open());
+    assert!(f.ferron().screenshot_ui.is_open());
 }
 
 #[test]
@@ -1997,9 +1997,9 @@ fn cooldown_skips_whole_bind() {
         surface key pressed: 125
         surface modifiers: depressed=64, latched=0, locked=0, group=0
     +MouseLeft
-        aether test-action
+        ferron test-action
     -MouseLeft
-        aether test-action
+        ferron test-action
     +MouseLeft
     -MouseLeft
     -LWIN 133 XK_Super_L
@@ -2023,7 +2023,7 @@ fn cooldown_only_skips_the_action() {
         surface key pressed: 125
         surface modifiers: depressed=64, latched=0, locked=0, group=0
     +LCTL  37 XK_Control_L
-        aether test-action
+        ferron test-action
         surface modifiers: depressed=68, latched=0, locked=0, group=0
     -LCTL  37 XK_Control_L
         surface modifiers: depressed=64, latched=0, locked=0, group=0
@@ -2049,7 +2049,7 @@ fn cooldown_applies_to_release_action_of_release_only_bind() {
         surface key pressed: 125
         surface modifiers: depressed=64, latched=0, locked=0, group=0
     -LWIN 133 XK_Super_L
-        aether test-action
+        ferron test-action
         surface key released: 125
         surface modifiers: depressed=0, latched=0, locked=0, group=0
     +LWIN 133 XK_Super_L
@@ -2079,9 +2079,9 @@ fn cooldown_applies_to_press_action_only() {
         surface key pressed: 125
         surface modifiers: depressed=64, latched=0, locked=0, group=0
     +AD01  24 XK_q
-        aether test-action
+        ferron test-action
     -AD01  24 XK_q
-        aether test-action
+        ferron test-action
     +AD01  24 XK_q
     -AD01  24 XK_q
     -LWIN 133 XK_Super_L
@@ -2105,12 +2105,12 @@ fn release_bind_runs_when_mru_closes() {
 
     assert_snapshot!(run(c, "+LALT +TAB -LALT"), @"
     +LALT  64 XK_Alt_L
-        aether test-action
+        ferron test-action
         surface modifiers: depressed=8, latched=0, locked=0, group=0
     +TAB  23 XK_Tab
         surface leave
     -LALT  64 XK_Alt_L
-        aether test-action
+        ferron test-action
         surface enter: []
         surface modifiers: depressed=0, latched=0, locked=0, group=0
         surface modifiers: depressed=0, latched=0, locked=0, group=0
@@ -2329,16 +2329,16 @@ fn vt_switch_runs_release_actions_of_held_binds() {
 
     // Hold a key and a mouse button, both with press and release actions.
     run_f(&mut f, id, &surface, "+LWIN +LatQ +MouseLeft");
-    assert_eq!(f.aether().test_action_count, 2);
+    assert_eq!(f.ferron().test_action_count, 2);
 
     // The VT switch runs both release actions.
     f.niri_state()
         .do_action(Action::ChangeVt(1), false, InputTime::now());
-    assert_eq!(f.aether().test_action_count, 4);
+    assert_eq!(f.ferron().test_action_count, 4);
 
     // If the releases arrive anyway, they run nothing.
     run_f(&mut f, id, &surface, "-LatQ -MouseLeft");
-    assert_eq!(f.aether().test_action_count, 4);
+    assert_eq!(f.ferron().test_action_count, 4);
 }
 
 #[test]
@@ -2390,7 +2390,7 @@ fn other_input_cancels_release_only_mouse_bind() {
         surface modifiers: depressed=64, latched=0, locked=0, group=0
     +MouseLeft
     -MouseLeft
-        aether test-action
+        ferron test-action
     -LWIN 133 XK_Super_L
         surface key released: 125
         surface modifiers: depressed=0, latched=0, locked=0, group=0
@@ -2415,7 +2415,7 @@ fn mouse_button_press_cancels_release_only_key_bind() {
         surface key pressed: 125
         surface modifiers: depressed=64, latched=0, locked=0, group=0
     +MouseLeft
-        aether test-action
+        ferron test-action
     -MouseLeft
     -LWIN 133 XK_Super_L
         surface key released: 125
@@ -2452,7 +2452,7 @@ fn scroll_cancels_release_only_key_bind() {
         surface key pressed: 125
         surface modifiers: depressed=64, latched=0, locked=0, group=0
     -LWIN 133 XK_Super_L
-        aether test-action
+        ferron test-action
         surface key released: 125
         surface modifiers: depressed=0, latched=0, locked=0, group=0
     ");

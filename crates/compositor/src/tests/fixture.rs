@@ -10,7 +10,7 @@ use smithay::output::Output;
 
 use super::client::{Client, ClientId};
 use super::server::Server;
-use crate::aether::{NewClient, Aether};
+use crate::ferron::{NewClient, Ferron};
 
 pub struct Fixture {
     pub event_loop: EventLoop<'static, State>,
@@ -60,44 +60,44 @@ impl Fixture {
             .unwrap();
     }
 
-    pub fn niri_state(&mut self) -> &mut crate::aether::State {
+    pub fn niri_state(&mut self) -> &mut crate::ferron::State {
         &mut self.state.server.state
     }
 
-    pub fn aether(&mut self) -> &mut Aether {
-        &mut self.niri_state().aether
+    pub fn ferron(&mut self) -> &mut Ferron {
+        &mut self.niri_state().ferron
     }
 
     pub fn niri_output(&self, n: u8) -> Output {
-        let aether = &self.state.server.state.aether;
+        let ferron = &self.state.server.state.ferron;
         let idx = usize::from(n - 1);
-        let output = aether.global_space.outputs().nth(idx).unwrap();
+        let output = ferron.global_space.outputs().nth(idx).unwrap();
         output.clone()
     }
 
     pub fn niri_focus_output(&mut self, n: u8) {
-        let aether = &mut self.state.server.state.aether;
+        let ferron = &mut self.state.server.state.ferron;
         let idx = usize::from(n - 1);
-        let output = aether.global_space.outputs().nth(idx).unwrap();
-        aether.layout.focus_output(output);
+        let output = ferron.global_space.outputs().nth(idx).unwrap();
+        ferron.layout.focus_output(output);
     }
 
     pub fn niri_complete_animations(&mut self) {
-        let aether = self.aether();
-        aether.clock.set_complete_instantly(true);
-        aether.advance_animations();
-        aether.clock.set_complete_instantly(false);
+        let ferron = self.ferron();
+        ferron.clock.set_complete_instantly(true);
+        ferron.advance_animations();
+        ferron.clock.set_complete_instantly(false);
     }
 
     pub fn add_output(&mut self, n: u8, size: (u16, u16)) {
         let state = self.niri_state();
-        let aether = &mut state.aether;
-        state.backend.headless().add_output(aether, n, size);
+        let ferron = &mut state.ferron;
+        state.backend.headless().add_output(ferron, n, size);
     }
 
     pub fn add_client(&mut self) -> ClientId {
         let (sock1, sock2) = UnixStream::pair().unwrap();
-        self.aether().insert_client(NewClient {
+        self.ferron().insert_client(NewClient {
             client: sock1,
             restricted: false,
             credentials_unknown: false,
@@ -137,7 +137,7 @@ impl Fixture {
     /// For some reason, when running tests on many threads at once, a single roundtrip is
     /// sometimes not sufficient to get the configure events to the client.
     ///
-    /// I suspect that this is because these configure events are sent from the aether loop callback,
+    /// I suspect that this is because these configure events are sent from the ferron loop callback,
     /// so they arrive after the sync done event and don't get processed in that client dispatch
     /// cycle. I'm not sure why this would be dependent on multithreading. But if this is indeed
     /// the issue, then a double roundtrip fixes it.

@@ -74,7 +74,7 @@ impl Device for TestInputDevice {
 }
 
 impl NiriInputDevice for TestInputDevice {
-    fn output(&self, _state: &crate::aether::State) -> Option<Output> {
+    fn output(&self, _state: &crate::ferron::State) -> Option<Output> {
         None
     }
 }

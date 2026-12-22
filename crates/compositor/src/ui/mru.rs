@@ -23,7 +23,7 @@ use smithay::input::keyboard::Keysym;
 use smithay::output::Output;
 use smithay::utils::{Logical, Point, Rectangle, Scale, Size, Transform};
 
-use crate::aether::Aether;
+use crate::ferron::Ferron;
 use crate::animation::{Animation, Clock};
 use crate::layout::focus_ring::{FocusRing, FocusRingRenderElement};
 use crate::layout::{Layout, LayoutElement as _, LayoutElementRenderElement};
@@ -569,8 +569,8 @@ impl Thumbnail {
 }
 
 impl WindowMru {
-    pub fn new(aether: &Aether) -> Self {
-        let Some(output) = aether.layout.active_output() else {
+    pub fn new(ferron: &Ferron) -> Self {
+        let Some(output) = ferron.layout.active_output() else {
             return Self {
                 thumbnails: Vec::new(),
                 current_id: None,
@@ -579,15 +579,15 @@ impl WindowMru {
             };
         };
 
-        let config = aether.config.borrow().recent_windows.previews;
+        let config = ferron.config.borrow().recent_windows.previews;
         let mut thumbnails = Vec::new();
-        for (mon, ws_idx, ws) in aether.layout.workspaces() {
+        for (mon, ws_idx, ws) in ferron.layout.workspaces() {
             let mon = mon.expect("an active output exists so all workspaces have a monitor");
             let on_current_output = mon.output() == output;
             let on_current_workspace = on_current_output && mon.active_workspace_idx() == ws_idx;
 
             for mapped in ws.windows() {
-                let mut thumbnail = Thumbnail::from_mapped(mapped, aether.clock.clone(), config);
+                let mut thumbnail = Thumbnail::from_mapped(mapped, ferron.clock.clone(), config);
                 thumbnail.on_current_output = on_current_output;
                 thumbnail.on_current_workspace = on_current_workspace;
                 thumbnails.push(thumbnail);
@@ -1095,7 +1095,7 @@ impl WindowMruUi {
 
     pub fn render_output<R: NiriRenderer>(
         &self,
-        aether: &Aether,
+        ferron: &Ferron,
         output: &Output,
         mut ctx: RenderCtx<R>,
         push: &mut dyn FnMut(WindowMruUiRenderElement<R>),
@@ -1138,7 +1138,7 @@ impl WindowMruUi {
             let mut ctx = ctx.as_gles();
 
             let mut elems = Vec::new();
-            inner.render(aether, ctx.r(), &mut |elem| elems.push(elem));
+            inner.render(ferron, ctx.r(), &mut |elem| elems.push(elem));
             elems.push(WindowMruUiRenderElement::SolidColor(render_backdrop(1.)));
 
             let scale = output.current_scale().fractional_scale();
@@ -1171,7 +1171,7 @@ impl WindowMruUi {
         // This is not used as fallback when offscreen fails to render because it looks better to
         // hide the previews immediately than to render them with alpha = 1. during a fade-out.
         if *output == inner.output && alpha == 1. {
-            inner.render(aether, ctx, &mut |elem| push(elem));
+            inner.render(ferron, ctx, &mut |elem| push(elem));
         }
 
         // This is used for both normal elems and for other outputs.
@@ -1552,7 +1552,7 @@ impl Inner {
 
     fn render<R: NiriRenderer>(
         &self,
-        aether: &Aether,
+        ferron: &Ferron,
         mut ctx: RenderCtx<R>,
         push: &mut dyn FnMut(WindowMruUiRenderElement<R>),
     ) {
@@ -1588,7 +1588,7 @@ impl Inner {
 
         for (thumbnail, geo) in self.thumbnails_in_view_render() {
             let id = thumbnail.id;
-            let Some((mapped, _)) = aether.find_mapped_output_by_id(id) else {
+            let Some((mapped, _)) = ferron.find_mapped_output_by_id(id) else {
                 error!("window in the MRU must be present in the layout");
                 continue;
             };

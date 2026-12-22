@@ -187,7 +187,7 @@ pub struct AcceleratorGrab {
     /// enum.
     ///
     /// This requests where a given bind wants to run (e.g., in the lock screen, in the overview
-    /// mode). These don't apply to aether.
+    /// mode). These don't apply to ferron.
     _mode_flags: u32,
     /// A bitflag of Gnome's
     /// [MetaKeyBindingFlags](https://gitlab.gnome.org/GNOME/mutter/-/blob/79b73fa28eabb81d3d8c67340f9e96b4503ab693/src/meta/prefs.h#L442)
@@ -242,14 +242,14 @@ impl Shell {
             accelerators,
             results: tx,
         }) {
-            warn!("error sending grab accelerators message to aether: {err:?}");
+            warn!("error sending grab accelerators message to ferron: {err:?}");
             return Err(fdo::Error::Failed("internal error".to_owned()));
         }
 
         let actions = match rx.recv().await {
             Ok(actions) => actions,
             Err(err) => {
-                warn!("error receiving message from aether: {err:?}");
+                warn!("error receiving message from ferron: {err:?}");
                 return Err(fdo::Error::Failed("internal error".to_owned()));
             }
         };
@@ -319,12 +319,12 @@ impl Shell {
             actions,
             result: tx,
         }) {
-            warn!("error sending ungrab accelerators message to aether: {err:?}");
+            warn!("error sending ungrab accelerators message to ferron: {err:?}");
             return Err(fdo::Error::Failed("internal error".to_owned()));
         }
 
         rx.recv().await.map_err(|err| {
-            warn!("error receiving message from aether: {err:?}");
+            warn!("error receiving message from ferron: {err:?}");
             fdo::Error::Failed("internal error".to_owned())
         })
     }

@@ -18,7 +18,7 @@ use zbus::zvariant::{NoneValue, OwnedObjectPath, SerializeDict, Type, Value};
 use zbus::{fdo, interface, DBusError};
 
 use super::request_name;
-use crate::aether::{PointContents, State};
+use crate::ferron::{PointContents, State};
 use crate::utils::get_credentials_for_surface;
 
 pub struct Manager {
@@ -443,7 +443,7 @@ impl PointerLocator {
         let sender = OwnedUniqueName::from(sender.to_owned());
 
         if let Err(err) = self.to_niri.send(A11yManagerToNiri::QueryPointer) {
-            warn!("error sending message to aether: {err:?}");
+            warn!("error sending message to ferron: {err:?}");
             return Err(A11yError::Failed("internal error".to_owned()));
         }
 
@@ -451,7 +451,7 @@ impl PointerLocator {
             Ok(NiriToA11yManager::PointerContents(Some((data, x, y)))) => Ok((data, x, y)),
             Ok(NiriToA11yManager::PointerContents(None)) => Err(A11yError::UnknownToplevel),
             Err(err) => {
-                warn!("error receiving message from aether: {err:?}");
+                warn!("error receiving message from ferron: {err:?}");
                 Err(A11yError::Failed("internal error".to_owned()))
             }
         };
@@ -634,11 +634,11 @@ impl State {
         keycode: Keycode,
         state: KeyState,
     ) -> KbMonBlock {
-        if self.aether.a11y_manager.is_none() {
+        if self.ferron.a11y_manager.is_none() {
             return KbMonBlock::Pass;
         }
 
-        let keyboard = self.aether.seat.get_keyboard().unwrap();
+        let keyboard = self.ferron.seat.get_keyboard().unwrap();
 
         let (mods, keysym, unichar) = keyboard.with_xkb_state(self, |context| {
             let xkb = context.xkb().lock().unwrap();
@@ -652,11 +652,11 @@ impl State {
             (mods, keysym, unichar)
         });
 
-        let config = self.aether.config.borrow();
+        let config = self.ferron.config.borrow();
         let repeat_delay = Duration::from_millis(u64::from(config.input.keyboard.repeat_delay));
         let released = state == KeyState::Released;
 
-        let Some(manager) = &self.aether.a11y_manager else {
+        let Some(manager) = &self.ferron.a11y_manager else {
             return KbMonBlock::Pass;
         };
         let monitor = &manager.keyboard_monitor;
@@ -664,7 +664,7 @@ impl State {
     }
 
     pub fn a11y_notify_pointer_motion(&mut self) {
-        let Some(manager) = &self.aether.a11y_manager else {
+        let Some(manager) = &self.ferron.a11y_manager else {
             return;
         };
 
@@ -679,12 +679,12 @@ impl State {
         let A11yManagerToNiri::QueryPointer = msg;
         let _span = tracy_client::span!("QueryPointer");
 
-        let pointer = &self.aether.seat.get_pointer().unwrap();
+        let pointer = &self.ferron.seat.get_pointer().unwrap();
         let pointer_pos = pointer.current_location();
 
         // Grabs can modify pointer focus, but here let's ignore them. I'm not entirely sure what's
         // expected by a11y users though.
-        let contents = match &self.aether.pointer_contents {
+        let contents = match &self.ferron.pointer_contents {
             PointContents {
                 surface: Some((surface, surface_pos)),
                 ..
@@ -710,7 +710,7 @@ impl State {
                 }
             }
             _ => {
-                // The focused client is aether itself.
+                // The focused client is ferron itself.
                 Some((PointerAppData::default(), pointer_pos.x, pointer_pos.y))
             }
         };

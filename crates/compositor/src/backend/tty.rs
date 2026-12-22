@@ -65,7 +65,7 @@ use wayland_protocols::wp::presentation_time::server::wp_presentation_feedback;
 use super::{IpcOutputMap, RenderResult};
 use crate::backend::OutputId;
 use crate::frame_clock::FrameClock;
-use crate::aether::{Aether, RedrawState, State};
+use crate::ferron::{Ferron, RedrawState, State};
 use crate::render_helpers::debug::draw_damage;
 use crate::render_helpers::renderer::AsGlesRenderer;
 use crate::render_helpers::{resources, shaders, RenderCtx, RenderTarget};
@@ -246,7 +246,7 @@ impl OutputDevice {
         cleanup.extend(res_handles.crtcs());
 
         for (conn, info) in self.drm_scanner.connectors() {
-            // We only keep the connector if it has a CRTC and the output isn't off in aether.
+            // We only keep the connector if it has a CRTC and the output isn't off in ferron.
             if let Some(crtc) = self.drm_scanner.crtc_for_connector(conn) {
                 // Verify that the connector's current CRTC matches the CRTC we expect. If not,
                 // clear the CRTC and the connector so that all connectors can get the expected
@@ -440,7 +440,7 @@ impl Tty {
         let _span = tracy_client::span!("Tty::new");
 
         let (session, notifier) = LibSeatSession::new().context(
-            "Error creating a session. This might mean that you're trying to run aether on a TTY \
+            "Error creating a session. This might mean that you're trying to run ferron on a TTY \
              that is already busy, for example if you're running this inside tmux that had been \
              originally started on a different TTY",
         )?;
@@ -449,7 +449,7 @@ impl Tty {
         let udev_backend =
             UdevBackend::new(session.seat()).context("error creating a udev backend")?;
         let udev_dispatcher = Dispatcher::new(udev_backend, move |event, _, state: &mut State| {
-            state.backend.tty().on_udev_event(&mut state.aether, event);
+            state.backend.tty().on_udev_event(&mut state.ferron, event);
         });
         event_loop
             .register_dispatcher(udev_dispatcher.clone())
@@ -463,7 +463,7 @@ impl Tty {
         }
         .map_err(|()| anyhow!("error assigning the seat to libinput"))?;
 
-        // If the session is not active at startup (e.g. aether was launched from a different TTY),
+        // If the session is not active at startup (e.g. ferron was launched from a different TTY),
         // suspend libinput now so that when ActivateSession fires, libinput.resume() performs a
         // full re-enumeration of input devices instead of being a no-op.
         if !session.is_active() {
@@ -481,7 +481,7 @@ impl Tty {
 
         event_loop
             .insert_source(notifier, move |event, _, state| {
-                state.backend.tty().on_session_event(&mut state.aether, event);
+                state.backend.tty().on_session_event(&mut state.ferron, event);
             })
             .unwrap();
 
@@ -534,11 +534,11 @@ impl Tty {
         })
     }
 
-    pub fn init(&mut self, aether: &mut Aether) {
+    pub fn init(&mut self, ferron: &mut Ferron) {
         // If the session is inactive, skip initialization because we won't be able to do much with
         // the devices anyway. We'll get ActivateSession and add the devices there instead.
         //
-        // This can happen when starting aether while having a different TTY active (e.g. via tmux).
+        // This can happen when starting ferron while having a different TTY active (e.g. via tmux).
         if !self.session.is_active() {
             return;
         }
@@ -555,7 +555,7 @@ impl Tty {
             .device_list()
             .find(|&(device_id, _)| device_id == self.primary_node.dev_id())
         {
-            if let Err(err) = self.device_added(primary_device_id, primary_device_path, aether) {
+            if let Err(err) = self.device_added(primary_device_id, primary_device_path, ferron) {
                 warn!(
                     "error adding primary node device, display-only devices may not work: {err:?}"
                 );
@@ -569,13 +569,13 @@ impl Tty {
                 continue;
             }
 
-            if let Err(err) = self.device_added(device_id, path, aether) {
+            if let Err(err) = self.device_added(device_id, path, ferron) {
                 warn!("error adding device: {err:?}");
             }
         }
     }
 
-    fn on_udev_event(&mut self, aether: &mut Aether, event: UdevEvent) {
+    fn on_udev_event(&mut self, ferron: &mut Ferron, event: UdevEvent) {
         let _span = tracy_client::span!("Tty::on_udev_event");
 
         match event {
@@ -589,7 +589,7 @@ impl Tty {
                 // new underlying device IDs.
                 self.ignored_nodes = self.compute_ignored_nodes();
 
-                if let Err(err) = self.device_added(device_id, &path, aether) {
+                if let Err(err) = self.device_added(device_id, &path, ferron) {
                     warn!("error adding device: {err:?}");
                 }
             }
@@ -599,7 +599,7 @@ impl Tty {
                     return;
                 }
 
-                self.device_changed(device_id, aether, false)
+                self.device_changed(device_id, ferron, false)
             }
             UdevEvent::Removed { device_id } => {
                 if !self.session.is_active() {
@@ -607,12 +607,12 @@ impl Tty {
                     return;
                 }
 
-                self.device_removed(device_id, aether)
+                self.device_removed(device_id, ferron)
             }
         }
     }
 
-    fn on_session_event(&mut self, aether: &mut Aether, event: SessionEvent) {
+    fn on_session_event(&mut self, ferron: &mut Ferron, event: SessionEvent) {
         let _span = tracy_client::span!("Tty::on_session_event");
 
         match event {
@@ -624,7 +624,7 @@ impl Tty {
                 //
                 // Slightly cursed to do from an idle... But we don't have State here conveniently,
                 // and it should be fine to delay this until the loop callback.
-                aether.event_loop
+                ferron.event_loop
                     .insert_idle(|state| state.release_held_inputs(InputTime::now()));
 
                 self.libinput.suspend();
@@ -678,7 +678,7 @@ impl Tty {
                 // Remove removed devices.
                 for node in removed_devices {
                     device_list.remove(&node.dev_id());
-                    self.device_removed(node.dev_id(), aether);
+                    self.device_removed(node.dev_id(), ferron);
                 }
 
                 // Update remained devices.
@@ -689,7 +689,7 @@ impl Tty {
                     let device = self.devices.get_mut(&node).unwrap();
 
                     // Someone on an old device hit what seems to be a driver bug without this:
-                    // https://github.com/jeganxthan/aether/issues/3048
+                    // https://github.com/jeganxthan/Ferron/issues/3048
                     let force_disable = self
                         .config
                         .borrow()
@@ -704,7 +704,7 @@ impl Tty {
                     }
 
                     // Refresh the connectors.
-                    self.device_changed(node.dev_id(), aether, true);
+                    self.device_changed(node.dev_id(), ferron, true);
 
                     // Apply pending gamma changes and restore our existing gamma.
                     let device = self.devices.get_mut(&node).unwrap();
@@ -744,21 +744,21 @@ impl Tty {
                 let primary = primary_device_path.map(|path| (primary_device_id, path));
 
                 for (device_id, path) in primary.into_iter().chain(device_list) {
-                    if let Err(err) = self.device_added(device_id, &path, aether) {
+                    if let Err(err) = self.device_added(device_id, &path, ferron) {
                         warn!("error adding device: {err:?}");
                     }
                 }
 
                 if self.update_output_config_on_resume {
-                    self.on_output_config_changed(aether);
+                    self.on_output_config_changed(ferron);
                 }
 
-                self.refresh_ipc_outputs(aether);
+                self.refresh_ipc_outputs(ferron);
 
-                aether.notify_activity();
-                aether.monitors_active = true;
+                ferron.notify_activity();
+                ferron.monitors_active = true;
                 self.set_monitors_active(true);
-                aether.queue_redraw_all();
+                ferron.queue_redraw_all();
             }
         }
     }
@@ -767,7 +767,7 @@ impl Tty {
         &mut self,
         device_id: dev_t,
         path: &Path,
-        aether: &mut Aether,
+        ferron: &mut Ferron,
     ) -> anyhow::Result<()> {
         debug!("adding device: {device_id} {path:?}");
 
@@ -852,7 +852,7 @@ impl Tty {
                 .single_renderer(&render_node)
                 .context("error creating renderer")?;
 
-            if let Err(err) = renderer.bind_wl_display(&aether.display_handle) {
+            if let Err(err) = renderer.bind_wl_display(&ferron.display_handle) {
                 // wl_drm is on its way out so this is expected on most modern distros.
                 trace!("error binding legacy EGL to wl_display: {err}");
             } else {
@@ -875,7 +875,7 @@ impl Tty {
             }
             drop(config);
 
-            aether.update_shaders();
+            ferron.update_shaders();
 
             // Create the dmabuf global.
             let primary_formats = renderer.dmabuf_formats();
@@ -883,10 +883,10 @@ impl Tty {
                 DmabufFeedbackBuilder::new(render_node.dev_id(), primary_formats.clone())
                     .build()
                     .context("error building default dmabuf feedback")?;
-            let dmabuf_global = aether
+            let dmabuf_global = ferron
                 .dmabuf_state
                 .create_global_with_default_feedback::<State>(
-                    &aether.display_handle,
+                    &ferron.display_handle,
                     &default_feedback,
                 );
             assert!(self.dmabuf_global.replace(dmabuf_global).is_none());
@@ -922,21 +922,21 @@ impl Tty {
         let gbm_flags = GbmBufferFlags::RENDERING | GbmBufferFlags::SCANOUT;
         let allocator = GbmAllocator::new(allocator_gbm, gbm_flags);
 
-        let token = aether
+        let token = ferron
             .event_loop
             .insert_source(drm_notifier, move |event, meta, state| {
                 let tty = state.backend.tty();
                 match event {
                     DrmEvent::VBlank(crtc) => {
                         let meta = meta.expect("VBlank events must have metadata");
-                        tty.on_vblank(&mut state.aether, node, crtc, meta);
+                        tty.on_vblank(&mut state.ferron, node, crtc, meta);
                     }
                     DrmEvent::Error(error) => warn!("DRM error: {error}"),
                 };
             })
             .unwrap();
 
-        let drm_lease_state = DrmLeaseState::new::<State>(&aether.display_handle, &node)
+        let drm_lease_state = DrmLeaseState::new::<State>(&ferron.display_handle, &node)
             .map_err(|err| warn!("error initializing DRM leasing for {node}: {err:?}"))
             .ok();
 
@@ -955,12 +955,12 @@ impl Tty {
         };
         assert!(self.devices.insert(node, device).is_none());
 
-        self.device_changed(device_id, aether, true);
+        self.device_changed(device_id, ferron, true);
 
         Ok(())
     }
 
-    fn device_changed(&mut self, device_id: dev_t, aether: &mut Aether, cleanup: bool) {
+    fn device_changed(&mut self, device_id: dev_t, ferron: &mut Ferron, cleanup: bool) {
         debug!("device changed: {device_id}");
 
         let Ok(node) = DrmNode::from_dev_id(device_id) else {
@@ -982,7 +982,7 @@ impl Tty {
             if let Some(path) = node.dev_path() {
                 warn!("unknown device; trying to add");
 
-                if let Err(err) = self.device_added(device_id, &path, aether) {
+                if let Err(err) = self.device_added(device_id, &path, ferron) {
                     warn!("error adding device: {err:?}");
                 }
             } else {
@@ -1057,7 +1057,7 @@ impl Tty {
         }
 
         for crtc in &removed {
-            self.connector_disconnected(aether, node, *crtc);
+            self.connector_disconnected(ferron, node, *crtc);
         }
 
         let Some(device) = self.devices.get_mut(&node) else {
@@ -1108,7 +1108,7 @@ impl Tty {
             let device = self.devices.get(&node).unwrap();
 
             // Follow the logic in on_output_config_changed().
-            let disable_laptop_panels = self.should_disable_laptop_panels(aether.is_lid_closed);
+            let disable_laptop_panels = self.should_disable_laptop_panels(ferron.is_lid_closed);
             let should_disable = |conn: &str| disable_laptop_panels && is_laptop_panel(conn);
 
             let config = self.config.borrow();
@@ -1147,10 +1147,10 @@ impl Tty {
         //
         // It will also call refresh_ipc_outputs(), which will catch the disconnected connectors
         // above.
-        self.on_output_config_changed(aether);
+        self.on_output_config_changed(ferron);
     }
 
-    fn device_removed(&mut self, device_id: dev_t, aether: &mut Aether) {
+    fn device_removed(&mut self, device_id: dev_t, ferron: &mut Ferron) {
         debug!("removing device: {device_id}");
 
         let Ok(node) = DrmNode::from_dev_id(device_id) else {
@@ -1175,7 +1175,7 @@ impl Tty {
             .collect();
 
         for crtc in crtcs {
-            self.connector_disconnected(aether, node, crtc);
+            self.connector_disconnected(ferron, node, crtc);
         }
 
         let mut device = self.devices.remove(&node).unwrap();
@@ -1206,16 +1206,16 @@ impl Tty {
 
                 // Disable and destroy the dmabuf global.
                 if let Some(global) = self.dmabuf_global.take() {
-                    aether.dmabuf_state
-                        .disable_global::<State>(&aether.display_handle, &global);
-                    aether.event_loop
+                    ferron.dmabuf_state
+                        .disable_global::<State>(&ferron.display_handle, &global);
+                    ferron.event_loop
                         .insert_source(
                             Timer::from_duration(Duration::from_secs(10)),
                             move |_, _, state| {
                                 state
-                                    .aether
+                                    .ferron
                                     .dmabuf_state
-                                    .destroy_global::<State>(&state.aether.display_handle, global);
+                                    .destroy_global::<State>(&state.ferron.display_handle, global);
                                 TimeoutAction::Drop
                             },
                         )
@@ -1239,9 +1239,9 @@ impl Tty {
             }
         }
 
-        aether.event_loop.remove(device.token);
+        ferron.event_loop.remove(device.token);
 
-        self.refresh_ipc_outputs(aether);
+        self.refresh_ipc_outputs(ferron);
 
         drop(device);
 
@@ -1259,7 +1259,7 @@ impl Tty {
 
     fn connector_connected(
         &mut self,
-        aether: &mut Aether,
+        ferron: &mut Ferron,
         node: DrmNode,
         connector: connector::Info,
         crtc: crtc::Handle,
@@ -1538,7 +1538,7 @@ impl Tty {
 
         // Some buggy monitors replug upon powering off, so powering on here would prevent such
         // monitors from powering off. Therefore, we avoid unconditionally powering on.
-        if !aether.monitors_active {
+        if !ferron.monitors_active {
             if let Err(err) = compositor.clear() {
                 warn!("error clearing drm surface: {err:?}");
             }
@@ -1574,14 +1574,14 @@ impl Tty {
         let res = device.surfaces.insert(crtc, surface);
         assert!(res.is_none(), "crtc must not have already existed");
 
-        aether.add_output(output.clone(), Some(refresh_interval(mode)), vrr_enabled);
+        ferron.add_output(output.clone(), Some(refresh_interval(mode)), vrr_enabled);
 
-        if aether.monitors_active {
+        if ferron.monitors_active {
             // Redraw the new monitor.
-            aether.event_loop.insert_idle(move |state| {
+            ferron.event_loop.insert_idle(move |state| {
                 // Guard against output disconnecting before the idle has a chance to run.
-                if state.aether.output_state.contains_key(&output) {
-                    state.aether.queue_redraw(&output);
+                if state.ferron.output_state.contains_key(&output) {
+                    state.ferron.queue_redraw(&output);
                 }
             });
         }
@@ -1589,7 +1589,7 @@ impl Tty {
         Ok(())
     }
 
-    fn connector_disconnected(&mut self, aether: &mut Aether, node: DrmNode, crtc: crtc::Handle) {
+    fn connector_disconnected(&mut self, ferron: &mut Ferron, node: DrmNode, crtc: crtc::Handle) {
         let Some(device) = self.devices.get_mut(&node) else {
             debug!("disconnecting connector for crtc: {crtc:?}");
             error!("missing device");
@@ -1621,7 +1621,7 @@ impl Tty {
 
         debug!("disconnecting connector: {:?}", surface.name.connector);
 
-        let output = aether
+        let output = ferron
             .global_space
             .outputs()
             .find(|output| {
@@ -1630,7 +1630,7 @@ impl Tty {
             })
             .cloned();
         if let Some(output) = output {
-            aether.remove_output(&output);
+            ferron.remove_output(&output);
         } else {
             error!("missing output for crtc {crtc:?}");
         };
@@ -1638,7 +1638,7 @@ impl Tty {
 
     fn on_vblank(
         &mut self,
-        aether: &mut Aether,
+        ferron: &mut Ferron,
         node: DrmNode,
         crtc: crtc::Handle,
         meta: DrmEventMetadata,
@@ -1674,7 +1674,7 @@ impl Tty {
                 Duration::ZERO
             }
         };
-        let presentation_time = if aether.config.borrow().debug.emulate_zero_presentation_time {
+        let presentation_time = if ferron.config.borrow().debug.emulate_zero_presentation_time {
             Duration::ZERO
         } else {
             presentation_time
@@ -1701,7 +1701,7 @@ impl Tty {
             .unwrap()
             .message(&message, 0);
 
-        let Some(output) = aether
+        let Some(output) = ferron
             .global_space
             .outputs()
             .find(|output| {
@@ -1714,7 +1714,7 @@ impl Tty {
             return;
         };
 
-        let Some(output_state) = aether.output_state.get_mut(&output) else {
+        let Some(output_state) = ferron.output_state.get_mut(&output) else {
             error!("missing output state for {name}");
             return;
         };
@@ -1736,7 +1736,7 @@ impl Tty {
                 };
 
                 let tty = state.backend.tty();
-                tty.on_vblank(&mut state.aether, node, crtc, meta);
+                tty.on_vblank(&mut state.ferron, node, crtc, meta);
             })
         {
             // Throttled.
@@ -1752,8 +1752,8 @@ impl Tty {
                 // This is an error!() because it shouldn't happen, but on some systems it somehow
                 // does. Kernel sending rogue vblank events?
                 //
-                // https://github.com/jeganxthan/aether/issues/556
-                // https://github.com/jeganxthan/aether/issues/615
+                // https://github.com/jeganxthan/Ferron/issues/556
+                // https://github.com/jeganxthan/Ferron/issues/615
                 error!(
                     "unexpected redraw state for output {name} (should be WaitingForVBlank); \
                      can happen when resuming from sleep or powering on monitors: {state:?}"
@@ -1763,7 +1763,7 @@ impl Tty {
                 if let RedrawState::WaitingForEstimatedVBlank(token)
                 | RedrawState::WaitingForEstimatedVBlankAndQueued(token) = state
                 {
-                    aether.event_loop.remove(token);
+                    ferron.event_loop.remove(token);
                 }
 
                 true
@@ -1826,19 +1826,19 @@ impl Tty {
                 .non_continuous_frame(surface.vblank_frame_name);
             surface.vblank_frame = Some(vblank_frame);
 
-            aether.queue_redraw(&output);
+            ferron.queue_redraw(&output);
         } else {
-            aether.send_frame_callbacks(&output);
+            ferron.send_frame_callbacks(&output);
         }
     }
 
-    fn on_estimated_vblank_timer(&self, aether: &mut Aether, output: Output) {
+    fn on_estimated_vblank_timer(&self, ferron: &mut Ferron, output: Output) {
         let span = tracy_client::span!("Tty::on_estimated_vblank_timer");
 
         let name = output.name();
         span.emit_text(&name);
 
-        let Some(output_state) = aether.output_state.get_mut(&output) else {
+        let Some(output_state) = ferron.output_state.get_mut(&output) else {
             error!("missing output state for {name}");
             return;
         };
@@ -1854,7 +1854,7 @@ impl Tty {
                 return;
             }
             // Unexpected states, but let's not crash the compositor.
-            // https://github.com/jeganxthan/aether/issues/4781
+            // https://github.com/jeganxthan/Ferron/issues/4781
             state @ (RedrawState::Idle
             | RedrawState::Queued
             | RedrawState::WaitingForVBlank { .. }) => {
@@ -1867,9 +1867,9 @@ impl Tty {
         }
 
         if output_state.unfinished_animations_remain {
-            aether.queue_redraw(&output);
+            ferron.queue_redraw(&output);
         } else {
-            aether.send_frame_callbacks(&output);
+            ferron.send_frame_callbacks(&output);
         }
     }
 
@@ -1898,7 +1898,7 @@ impl Tty {
 
     pub fn render(
         &mut self,
-        aether: &mut Aether,
+        ferron: &mut Ferron,
         output: &Output,
         target_presentation_time: Duration,
     ) -> RenderResult {
@@ -1943,11 +1943,11 @@ impl Tty {
             target: RenderTarget::Output,
             xray: None,
         };
-        let mut elements = aether.render_to_vec(ctx, output, true);
+        let mut elements = ferron.render_to_vec(ctx, output, true);
 
         // Visualize the damage, if enabled.
-        if aether.debug_draw_damage {
-            let output_state = aether.output_state.get_mut(output).unwrap();
+        if ferron.debug_draw_damage {
+            let output_state = ferron.output_state.get_mut(output).unwrap();
             draw_damage(&mut output_state.debug_damage_tracker, &mut elements);
         }
 
@@ -1974,7 +1974,7 @@ impl Tty {
                 flags.remove(FrameFlags::ALLOW_CURSOR_PLANE_SCANOUT);
             }
             if debug.skip_cursor_only_updates_during_vrr {
-                let output_state = aether.output_state.get(output).unwrap();
+                let output_state = ferron.output_state.get(output).unwrap();
                 if output_state.frame_clock.vrr() {
                     flags.insert(FrameFlags::SKIP_CURSOR_ONLY_UPDATES);
                 }
@@ -2002,19 +2002,19 @@ impl Tty {
                     }
                 }
 
-                aether.update_primary_scanout_output(output, &res.states);
+                ferron.update_primary_scanout_output(output, &res.states);
                 if let Some(dmabuf_feedback) = surface.dmabuf_feedback.as_ref() {
-                    aether.send_dmabuf_feedbacks(output, dmabuf_feedback, &res.states);
+                    ferron.send_dmabuf_feedbacks(output, dmabuf_feedback, &res.states);
                 }
 
                 if !res.is_empty {
                     let presentation_feedbacks =
-                        aether.take_presentation_feedbacks(output, &res.states);
+                        ferron.take_presentation_feedbacks(output, &res.states);
                     let data = (presentation_feedbacks, target_presentation_time);
 
                     match drm_compositor.queue_frame(data) {
                         Ok(()) => {
-                            let output_state = aether.output_state.get_mut(output).unwrap();
+                            let output_state = ferron.output_state.get_mut(output).unwrap();
                             let new_state = RedrawState::WaitingForVBlank {
                                 redraw_needed: false,
                             };
@@ -2024,7 +2024,7 @@ impl Tty {
                                 RedrawState::WaitingForVBlank { .. } => unreachable!(),
                                 RedrawState::WaitingForEstimatedVBlank(_) => unreachable!(),
                                 RedrawState::WaitingForEstimatedVBlankAndQueued(token) => {
-                                    aether.event_loop.remove(token);
+                                    ferron.event_loop.remove(token);
                                 }
                             };
 
@@ -2054,7 +2054,7 @@ impl Tty {
         drop(surface.vblank_frame.take());
 
         // Queue a timer to fire at the predicted vblank time.
-        queue_estimated_vblank_timer(aether, output.clone(), target_presentation_time);
+        queue_estimated_vblank_timer(ferron, output.clone(), target_presentation_time);
 
         rv
     }
@@ -2160,7 +2160,7 @@ impl Tty {
         gamma_props.set_gamma(&device.drm, ramp)
     }
 
-    fn refresh_ipc_outputs(&self, aether: &mut Aether) {
+    fn refresh_ipc_outputs(&self, ferron: &mut Ferron) {
         let _span = tracy_client::span!("Tty::refresh_ipc_outputs");
 
         let mut ipc_outputs = HashMap::new();
@@ -2233,7 +2233,7 @@ impl Tty {
                     });
                 let vrr_enabled = surface.is_some_and(|surface| surface.compositor.vrr_enabled());
 
-                let logical = aether
+                let logical = ferron
                     .global_space
                     .outputs()
                     .find(|output| {
@@ -2278,7 +2278,7 @@ impl Tty {
 
         let mut guard = self.ipc_outputs.lock().unwrap();
         *guard = ipc_outputs;
-        aether.ipc_outputs_changed = true;
+        ferron.ipc_outputs_changed = true;
     }
 
     pub fn ipc_outputs(&self) -> Arc<Mutex<IpcOutputMap>> {
@@ -2317,10 +2317,10 @@ impl Tty {
         }
     }
 
-    pub fn set_output_on_demand_vrr(&mut self, aether: &mut Aether, output: &Output, enable_vrr: bool) {
+    pub fn set_output_on_demand_vrr(&mut self, ferron: &mut Ferron, output: &Output, enable_vrr: bool) {
         let _span = tracy_client::span!("Tty::set_output_on_demand_vrr");
 
-        let output_state = aether.output_state.get_mut(output).unwrap();
+        let output_state = ferron.output_state.get_mut(output).unwrap();
         output_state.on_demand_vrr_enabled = enable_vrr;
         if output_state.frame_clock.vrr() == enable_vrr {
             return;
@@ -2340,7 +2340,7 @@ impl Tty {
                         .frame_clock
                         .set_vrr(surface.compositor.vrr_enabled());
 
-                    self.refresh_ipc_outputs(aether);
+                    self.refresh_ipc_outputs(ferron);
                     return;
                 }
             }
@@ -2357,7 +2357,7 @@ impl Tty {
         ignored_nodes
     }
 
-    pub fn update_ignored_nodes_config(&mut self, aether: &mut Aether) {
+    pub fn update_ignored_nodes_config(&mut self, ferron: &mut Ferron) {
         let _span = tracy_client::span!("Tty::update_ignored_nodes_config");
 
         // If we're inactive, we can't do anything, but we'll recompute in ActivateSession.
@@ -2389,7 +2389,7 @@ impl Tty {
 
         for node in removed_devices {
             device_list.remove(&node.dev_id());
-            self.device_removed(node.dev_id(), aether);
+            self.device_removed(node.dev_id(), ferron);
         }
 
         for node in self.devices.keys() {
@@ -2397,7 +2397,7 @@ impl Tty {
         }
 
         for (device_id, path) in device_list {
-            if let Err(err) = self.device_added(device_id, &path, aether) {
+            if let Err(err) = self.device_added(device_id, &path, ferron) {
                 warn!("error adding device {path:?}: {err:?}");
             }
         }
@@ -2423,7 +2423,7 @@ impl Tty {
         false
     }
 
-    pub fn on_output_config_changed(&mut self, aether: &mut Aether) {
+    pub fn on_output_config_changed(&mut self, ferron: &mut Ferron) {
         let _span = tracy_client::span!("Tty::on_output_config_changed");
 
         // If we're inactive, we can't do anything, so just set a flag for later.
@@ -2434,7 +2434,7 @@ impl Tty {
         self.update_output_config_on_resume = false;
 
         // Figure out if we should disable laptop panels.
-        let disable_laptop_panels = self.should_disable_laptop_panels(aether.is_lid_closed);
+        let disable_laptop_panels = self.should_disable_laptop_panels(ferron.is_lid_closed);
         let should_disable = |connector: &str| disable_laptop_panels && is_laptop_panel(connector);
 
         let mut to_disconnect = vec![];
@@ -2503,7 +2503,7 @@ impl Tty {
                     continue;
                 }
 
-                let output = aether
+                let output = ferron
                     .global_space
                     .outputs()
                     .find(|output| {
@@ -2515,7 +2515,7 @@ impl Tty {
                     error!("missing output for crtc: {crtc:?}");
                     continue;
                 };
-                let Some(output_state) = aether.output_state.get_mut(&output) else {
+                let Some(output_state) = ferron.output_state.get_mut(&output) else {
                     error!("missing state for output {:?}", surface.name.connector);
                     continue;
                 };
@@ -2569,7 +2569,7 @@ impl Tty {
                         Some(refresh_interval(mode)),
                         surface.compositor.vrr_enabled(),
                     );
-                    aether.output_resized(&output);
+                    ferron.output_resized(&output);
                 }
             }
 
@@ -2606,7 +2606,7 @@ impl Tty {
         }
 
         for (node, crtc) in to_disconnect {
-            self.connector_disconnected(aether, node, crtc);
+            self.connector_disconnected(ferron, node, crtc);
         }
 
         // Sort by output name to get more predictable first focused output at initial compositor
@@ -2614,12 +2614,12 @@ impl Tty {
         to_connect.sort_unstable_by(|a, b| a.3.compare(&b.3));
 
         for (node, connector, crtc, _name) in to_connect {
-            if let Err(err) = self.connector_connected(aether, node, connector, crtc) {
+            if let Err(err) = self.connector_connected(ferron, node, connector, crtc) {
                 warn!("error connecting connector: {err:?}");
             }
         }
 
-        self.refresh_ipc_outputs(aether);
+        self.refresh_ipc_outputs(ferron);
     }
 
     pub fn get_device_from_node(&mut self, node: DrmNode) -> Option<&mut OutputDevice> {
@@ -3079,11 +3079,11 @@ fn suspend() -> anyhow::Result<()> {
 }
 
 fn queue_estimated_vblank_timer(
-    aether: &mut Aether,
+    ferron: &mut Ferron,
     output: Output,
     target_presentation_time: Duration,
 ) {
-    let output_state = aether.output_state.get_mut(&output).unwrap();
+    let output_state = ferron.output_state.get_mut(&output).unwrap();
     match mem::take(&mut output_state.redraw_state) {
         RedrawState::Idle => unreachable!(),
         RedrawState::Queued => (),
@@ -3112,12 +3112,12 @@ fn queue_estimated_vblank_timer(
     trace!("queueing estimated vblank timer to fire in {duration:?}");
 
     let timer = Timer::from_duration(duration);
-    let token = aether
+    let token = ferron
         .event_loop
         .insert_source(timer, move |_, _, data| {
             data.backend
                 .tty()
-                .on_estimated_vblank_timer(&mut data.aether, output.clone());
+                .on_estimated_vblank_timer(&mut data.ferron, output.clone());
             TimeoutAction::Drop
         })
         .unwrap();

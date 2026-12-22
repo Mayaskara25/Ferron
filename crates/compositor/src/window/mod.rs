@@ -322,7 +322,7 @@ impl ResolvedWindowRules {
 
             // Older user configs may not include the Settings blur rule from the default config.
             // Keep the built-in Settings glass effect unless a matching rule explicitly overrides it.
-            if role.app_id.as_deref() == Some("aether-settings") {
+            if role.app_id.as_deref() == Some("ferron-settings") {
                 if resolved.background_effect.blur.is_none() {
                     resolved.background_effect.blur = Some(true);
                 }

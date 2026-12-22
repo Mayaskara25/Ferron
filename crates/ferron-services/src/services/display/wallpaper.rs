@@ -1,0 +1,649 @@
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use ferron_themes::{ThemeKind, WallpaperConfig};
+use calloop::EventLoop;
+use calloop::timer::{TimeoutAction, Timer};
+use calloop_wayland_source::WaylandSource;
+use image::{DynamicImage, GenericImageView};
+use smithay_client_toolkit::compositor::{CompositorHandler, CompositorState};
+use smithay_client_toolkit::output::{OutputHandler, OutputState};
+use smithay_client_toolkit::registry::{ProvidesRegistryState, RegistryState};
+use smithay_client_toolkit::shell::WaylandSurface;
+use smithay_client_toolkit::shell::wlr_layer::{
+    Anchor, KeyboardInteractivity, Layer, LayerShell, LayerShellHandler, LayerSurface,
+    LayerSurfaceConfigure,
+};
+use smithay_client_toolkit::shm::slot::SlotPool;
+use smithay_client_toolkit::shm::{Shm, ShmHandler};
+use smithay_client_toolkit::{
+    delegate_compositor, delegate_layer, delegate_output, delegate_registry, delegate_shm,
+    registry_handlers,
+};
+use wayland_client::globals::registry_queue_init;
+use wayland_client::protocol::{wl_output, wl_shm, wl_surface};
+use wayland_client::{Connection, Dispatch, Proxy, QueueHandle};
+use wayland_protocols::wp::fractional_scale::v1::client::wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1;
+use wayland_protocols::wp::fractional_scale::v1::client::wp_fractional_scale_v1::{
+    self, WpFractionalScaleV1,
+};
+use wayland_protocols::wp::viewporter::client::wp_viewport::WpViewport;
+use wayland_protocols::wp::viewporter::client::wp_viewporter::WpViewporter;
+
+const POLL_INTERVAL: Duration = Duration::from_millis(250);
+
+struct WallpaperSurface {
+    output: wl_output::WlOutput,
+    layer: LayerSurface,
+    viewport: Option<WpViewport>,
+    frac_scale: Option<WpFractionalScaleV1>,
+    pool: Option<SlotPool>,
+    w: i32,
+    h: i32,
+    scale: f64,
+    configured: bool,
+    dirty: bool,
+}
+
+struct WallpaperApp {
+    conn: Connection,
+    qh: QueueHandle<Self>,
+    registry: RegistryState,
+    compositor: CompositorState,
+    outputs: OutputState,
+    shm: Shm,
+    layer_shell: LayerShell,
+    viewporter: Option<WpViewporter>,
+    frac_mgr: Option<WpFractionalScaleManagerV1>,
+    surfaces: HashMap<u32, WallpaperSurface>,
+    next_id: u32,
+    wallpaper_path: Option<PathBuf>,
+    theme: ThemeKind,
+}
+
+impl WallpaperApp {
+    fn sync_outputs(&mut self) {
+        let current_outputs: Vec<wl_output::WlOutput> = self.outputs.outputs().collect();
+
+        let to_remove: Vec<u32> = self
+            .surfaces
+            .iter()
+            .filter(|(_, s)| !current_outputs.iter().any(|o| o.id() == s.output.id()))
+            .map(|(id, _)| *id)
+            .collect();
+        for id in to_remove {
+            if let Some(s) = self.surfaces.remove(&id) {
+                if let Some(fs) = s.frac_scale {
+                    fs.destroy();
+                }
+                if let Some(vp) = s.viewport {
+                    vp.destroy();
+                }
+            }
+        }
+
+        for output in current_outputs {
+            if self.surfaces.values().any(|s| s.output.id() == output.id()) {
+                continue;
+            }
+            let id = self.next_id;
+            self.next_id += 1;
+
+            let wl_surface = self.compositor.create_surface(&self.qh);
+            let layer = self.layer_shell.create_layer_surface(
+                &self.qh,
+                wl_surface,
+                Layer::Background,
+                Some("ferron-wallpaper"),
+                Some(&output),
+            );
+            layer.set_anchor(Anchor::TOP | Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT);
+            layer.set_size(0, 0);
+            layer.set_exclusive_zone(-1);
+            layer.set_keyboard_interactivity(KeyboardInteractivity::None);
+            layer.commit();
+
+            let surf = layer.wl_surface();
+            let viewport = self
+                .viewporter
+                .as_ref()
+                .map(|vp| vp.get_viewport(surf, &self.qh, ()));
+            let frac_scale = self
+                .frac_mgr
+                .as_ref()
+                .map(|fm| fm.get_fractional_scale(surf, &self.qh, id));
+
+            self.surfaces.insert(
+                id,
+                WallpaperSurface {
+                    output,
+                    layer,
+                    viewport,
+                    frac_scale,
+                    pool: None,
+                    w: 0,
+                    h: 0,
+                    scale: 1.0,
+                    configured: false,
+                    dirty: false,
+                },
+            );
+        }
+    }
+
+    fn mark_all_dirty(&mut self) {
+        for surface in self.surfaces.values_mut() {
+            if surface.configured {
+                surface.dirty = true;
+            }
+        }
+    }
+
+    fn flush_all(&mut self) {
+        let dirty_ids: Vec<u32> = self
+            .surfaces
+            .iter()
+            .filter(|(_, s)| s.dirty && s.configured && s.w > 0 && s.h > 0)
+            .map(|(id, _)| *id)
+            .collect();
+
+        if !dirty_ids.is_empty() {
+            // Decode once per redraw batch and drop immediately so multi-megapixel images aren't retained in RAM.
+            let decoded = self
+                .wallpaper_path
+                .as_deref()
+                .and_then(load_wallpaper_image);
+            for id in dirty_ids {
+                self.draw_surface(id, decoded.as_ref());
+            }
+        }
+
+        let _ = self.conn.flush();
+    }
+
+    fn draw_surface(&mut self, id: u32, image: Option<&DynamicImage>) {
+        let Some(mut surface) = self.surfaces.remove(&id) else {
+            return;
+        };
+        surface.dirty = false;
+
+        let scale = surface.scale.max(1.0);
+        let pw = ((surface.w as f64) * scale).round().max(1.0) as i32;
+        let ph = ((surface.h as f64) * scale).round().max(1.0) as i32;
+        let need = (pw as usize) * (ph as usize) * 4;
+
+        if surface.pool.as_ref().is_none_or(|p| p.len() < need) {
+            surface.pool = SlotPool::new(need, &self.shm).ok();
+        }
+        let Some(pool) = surface.pool.as_mut() else {
+            self.surfaces.insert(id, surface);
+            return;
+        };
+
+        let Ok((buffer, bytes)) = pool.create_buffer(pw, ph, pw * 4, wl_shm::Format::Argb8888)
+        else {
+            self.surfaces.insert(id, surface);
+            return;
+        };
+
+        let buf = unsafe {
+            std::slice::from_raw_parts_mut(bytes.as_mut_ptr() as *mut u32, bytes.len() / 4)
+        };
+        render_into_argb(buf, pw, ph, image, self.theme);
+
+        let wl_surface = surface.layer.wl_surface();
+        if let Some(vp) = &surface.viewport {
+            vp.set_destination(surface.w.max(1), surface.h.max(1));
+        }
+        wl_surface.damage_buffer(0, 0, pw, ph);
+        if let Err(err) = buffer.attach_to(wl_surface) {
+            eprintln!("Ferron wallpaper: failed to attach buffer: {err}");
+        }
+        surface.layer.commit();
+
+        self.surfaces.insert(id, surface);
+    }
+}
+
+/// Spawns the lightweight native Wayland wallpaper daemon thread when `WAYLAND_DISPLAY` is set.
+pub fn spawn_daemon() {
+    if std::env::var_os("WAYLAND_DISPLAY").is_none() {
+        eprintln!("Ferron wallpaper: WAYLAND_DISPLAY not set, skipping wallpaper daemon");
+        return;
+    }
+
+    if let Err(err) = std::thread::Builder::new()
+        .name("ferron-wallpaper".into())
+        .spawn(|| {
+            if let Err(error) = run() {
+                eprintln!("Ferron wallpaper daemon exited: {error}");
+            }
+        })
+    {
+        eprintln!("Ferron wallpaper: failed to spawn daemon thread: {err}");
+    }
+}
+
+/// Runs the native Wayland `Layer::Background` wallpaper event loop.
+pub fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let conn = Connection::connect_to_env()?;
+    let (globals, event_queue) = registry_queue_init::<WallpaperApp>(&conn)?;
+    let qh = event_queue.handle();
+
+    let registry = RegistryState::new(&globals);
+    let compositor = CompositorState::bind(&globals, &qh)?;
+    let outputs = OutputState::new(&globals, &qh);
+    let shm = Shm::bind(&globals, &qh)?;
+    let layer_shell = LayerShell::bind(&globals, &qh)?;
+    let viewporter = globals.bind::<WpViewporter, _, _>(&qh, 1..=1, ()).ok();
+    let frac_mgr = globals
+        .bind::<WpFractionalScaleManagerV1, _, _>(&qh, 1..=1, ())
+        .ok();
+
+    let wallpaper_path = WallpaperConfig::load_saved().ok().and_then(|c| c.current);
+    let theme = ThemeKind::load_saved().unwrap_or_default();
+
+    let mut app = WallpaperApp {
+        conn: conn.clone(),
+        qh,
+        registry,
+        compositor,
+        outputs,
+        shm,
+        layer_shell,
+        viewporter,
+        frac_mgr,
+        surfaces: HashMap::new(),
+        next_id: 1,
+        wallpaper_path,
+        theme,
+    };
+
+    app.sync_outputs();
+
+    let mut event_loop: EventLoop<WallpaperApp> = EventLoop::try_new()?;
+    let loop_handle = event_loop.handle();
+
+    WaylandSource::new(conn, event_queue).insert(loop_handle.clone())?;
+
+    loop_handle.insert_source(Timer::from_duration(POLL_INTERVAL), |_, _, app| {
+        if let Ok(config) = WallpaperConfig::load_saved() {
+            if config.current != app.wallpaper_path {
+                app.wallpaper_path = config.current;
+                app.mark_all_dirty();
+            }
+        }
+        if let Ok(theme) = ThemeKind::load_saved() {
+            if theme != app.theme {
+                app.theme = theme;
+                if app.wallpaper_path.is_none() {
+                    app.mark_all_dirty();
+                }
+            }
+        }
+        TimeoutAction::ToDuration(POLL_INTERVAL)
+    })
+    .map_err(|err| err.error)?;
+
+    loop {
+        app.flush_all();
+        event_loop.dispatch(None, &mut app)?;
+    }
+}
+
+/// Computes `(crop_x, crop_y, crop_w, crop_h)` inside `src_w × src_h` to center-crop
+/// with `cover` semantics for a target `dst_w × dst_h` viewport.
+pub fn cover_crop_rect(src_w: u32, src_h: u32, dst_w: u32, dst_h: u32) -> (u32, u32, u32, u32) {
+    if src_w == 0 || src_h == 0 || dst_w == 0 || dst_h == 0 {
+        return (0, 0, src_w, src_h);
+    }
+
+    let src_ratio = src_w as f64 / src_h as f64;
+    let dst_ratio = dst_w as f64 / dst_h as f64;
+
+    if src_ratio > dst_ratio {
+        let crop_w = ((src_h as f64 * dst_ratio).round() as u32).clamp(1, src_w);
+        let crop_x = (src_w - crop_w) / 2;
+        (crop_x, 0, crop_w, src_h)
+    } else {
+        let crop_h = ((src_w as f64 / dst_ratio).round() as u32).clamp(1, src_h);
+        let crop_y = (src_h - crop_h) / 2;
+        (0, crop_y, src_w, crop_h)
+    }
+}
+
+/// Renders `image` (or a subtle theme fallback color when `None`) directly into an opaque
+/// ARGB8888 `wl_shm` buffer using bilinear cover sampling without intermediate image copies.
+pub fn render_into_argb(
+    buf: &mut [u32],
+    dst_w: i32,
+    dst_h: i32,
+    image: Option<&DynamicImage>,
+    theme: ThemeKind,
+) {
+    let w = dst_w.max(0) as u32;
+    let h = dst_h.max(0) as u32;
+    if w == 0 || h == 0 {
+        return;
+    }
+
+    let Some(img) = image else {
+        buf.fill(fallback_color(theme));
+        return;
+    };
+
+    let (src_w, src_h) = img.dimensions();
+    if src_w == 0 || src_h == 0 {
+        buf.fill(fallback_color(theme));
+        return;
+    }
+
+    let (cx, cy, cw, ch) = cover_crop_rect(src_w, src_h, w, h);
+    let max_x = src_w.saturating_sub(1);
+    let max_y = src_h.saturating_sub(1);
+    let sx_scale = cw as f64 / w as f64;
+    let sy_scale = ch as f64 / h as f64;
+
+    if let Some(rgb) = img.as_rgb8() {
+        let raw = rgb.as_raw();
+        let stride = src_w as usize * 3;
+        sample_bilinear(
+            buf, w, h, cx, cy, sx_scale, sy_scale, max_x, max_y, raw, stride, 3,
+        );
+    } else if let Some(rgba) = img.as_rgba8() {
+        let raw = rgba.as_raw();
+        let stride = src_w as usize * 4;
+        sample_bilinear(
+            buf, w, h, cx, cy, sx_scale, sy_scale, max_x, max_y, raw, stride, 4,
+        );
+    } else {
+        let rgb = img.to_rgb8();
+        let raw = rgb.as_raw();
+        let stride = src_w as usize * 3;
+        sample_bilinear(
+            buf, w, h, cx, cy, sx_scale, sy_scale, max_x, max_y, raw, stride, 3,
+        );
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn sample_bilinear(
+    buf: &mut [u32],
+    w: u32,
+    h: u32,
+    cx: u32,
+    cy: u32,
+    sx_scale: f64,
+    sy_scale: f64,
+    max_x: u32,
+    max_y: u32,
+    raw: &[u8],
+    stride: usize,
+    bpp: usize,
+) {
+    for y in 0..h {
+        let sy = (cy as f64 + (y as f64 + 0.5) * sy_scale - 0.5).clamp(0.0, max_y as f64);
+        let y0 = sy.floor() as u32;
+        let y1 = (y0 + 1).min(max_y);
+        let fy = (sy - y0 as f64) as f32;
+        let ify = 1.0 - fy;
+        let row0 = y0 as usize * stride;
+        let row1 = y1 as usize * stride;
+        let dst_row = y as usize * w as usize;
+
+        for x in 0..w {
+            let sx = (cx as f64 + (x as f64 + 0.5) * sx_scale - 0.5).clamp(0.0, max_x as f64);
+            let x0 = sx.floor() as u32;
+            let x1 = (x0 + 1).min(max_x);
+            let fx = (sx - x0 as f64) as f32;
+            let ifx = 1.0 - fx;
+
+            let i00 = row0 + x0 as usize * bpp;
+            let i10 = row0 + x1 as usize * bpp;
+            let i01 = row1 + x0 as usize * bpp;
+            let i11 = row1 + x1 as usize * bpp;
+
+            let w00 = ifx * ify;
+            let w10 = fx * ify;
+            let w01 = ifx * fy;
+            let w11 = fx * fy;
+
+            let r = (raw[i00] as f32 * w00
+                + raw[i10] as f32 * w10
+                + raw[i01] as f32 * w01
+                + raw[i11] as f32 * w11)
+                .round() as u8;
+            let g = (raw[i00 + 1] as f32 * w00
+                + raw[i10 + 1] as f32 * w10
+                + raw[i01 + 1] as f32 * w01
+                + raw[i11 + 1] as f32 * w11)
+                .round() as u8;
+            let b = (raw[i00 + 2] as f32 * w00
+                + raw[i10 + 2] as f32 * w10
+                + raw[i01 + 2] as f32 * w01
+                + raw[i11 + 2] as f32 * w11)
+                .round() as u8;
+
+            buf[dst_row + x as usize] = rgba_to_argb_opaque(r, g, b);
+        }
+    }
+}
+
+#[inline]
+pub fn rgba_to_argb_opaque(r: u8, g: u8, b: u8) -> u32 {
+    0xFF00_0000 | ((r as u32) << 16) | ((g as u32) << 8) | (b as u32)
+}
+
+fn fallback_color(theme: ThemeKind) -> u32 {
+    match theme {
+        ThemeKind::Black => 0xFF18_1A_20,
+        ThemeKind::White => 0xFFE5_E9_F0,
+    }
+}
+
+pub fn load_wallpaper_image(path: &Path) -> Option<DynamicImage> {
+    match image::open(path) {
+        Ok(img) => Some(img),
+        Err(error) => {
+            eprintln!(
+                "Ferron wallpaper: failed to load {}: {error}",
+                path.display()
+            );
+            None
+        }
+    }
+}
+
+impl CompositorHandler for WallpaperApp {
+    fn scale_factor_changed(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_surface::WlSurface,
+        _: i32,
+    ) {
+    }
+    fn transform_changed(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_surface::WlSurface,
+        _: wl_output::Transform,
+    ) {
+    }
+    fn frame(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: u32) {}
+    fn surface_enter(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_surface::WlSurface,
+        _: &wl_output::WlOutput,
+    ) {
+    }
+    fn surface_leave(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_surface::WlSurface,
+        _: &wl_output::WlOutput,
+    ) {
+    }
+}
+
+impl OutputHandler for WallpaperApp {
+    fn output_state(&mut self) -> &mut OutputState {
+        &mut self.outputs
+    }
+    fn new_output(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_output::WlOutput) {
+        self.sync_outputs();
+    }
+    fn update_output(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_output::WlOutput) {
+        self.sync_outputs();
+    }
+    fn output_destroyed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_output::WlOutput) {
+        self.sync_outputs();
+    }
+}
+
+impl LayerShellHandler for WallpaperApp {
+    fn closed(&mut self, _: &Connection, _: &QueueHandle<Self>, layer: &LayerSurface) {
+        if let Some(id) = self
+            .surfaces
+            .iter()
+            .find(|(_, s)| &s.layer == layer)
+            .map(|(id, _)| *id)
+        {
+            self.surfaces.remove(&id);
+        }
+    }
+
+    fn configure(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        layer: &LayerSurface,
+        configure: LayerSurfaceConfigure,
+        _: u32,
+    ) {
+        if let Some(surface) = self.surfaces.values_mut().find(|s| &s.layer == layer) {
+            let (w, h) = configure.new_size;
+            if w > 0 {
+                surface.w = w as i32;
+            }
+            if h > 0 {
+                surface.h = h as i32;
+            }
+            surface.configured = true;
+            surface.dirty = true;
+        }
+    }
+}
+
+impl ShmHandler for WallpaperApp {
+    fn shm_state(&mut self) -> &mut Shm {
+        &mut self.shm
+    }
+}
+
+impl ProvidesRegistryState for WallpaperApp {
+    fn registry(&mut self) -> &mut RegistryState {
+        &mut self.registry
+    }
+    registry_handlers![OutputState];
+}
+
+impl Dispatch<WpViewporter, ()> for WallpaperApp {
+    fn event(
+        _: &mut Self,
+        _: &WpViewporter,
+        _: <WpViewporter as Proxy>::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<WpViewport, ()> for WallpaperApp {
+    fn event(
+        _: &mut Self,
+        _: &WpViewport,
+        _: <WpViewport as Proxy>::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<WpFractionalScaleManagerV1, ()> for WallpaperApp {
+    fn event(
+        _: &mut Self,
+        _: &WpFractionalScaleManagerV1,
+        _: <WpFractionalScaleManagerV1 as Proxy>::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<WpFractionalScaleV1, u32> for WallpaperApp {
+    fn event(
+        app: &mut Self,
+        _: &WpFractionalScaleV1,
+        event: wp_fractional_scale_v1::Event,
+        id: &u32,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wp_fractional_scale_v1::Event::PreferredScale { scale } = event {
+            let s = (scale as f64) / 120.0;
+            if let Some(surface) = app.surfaces.get_mut(id) {
+                if (surface.scale - s).abs() > 1e-4 {
+                    surface.scale = s;
+                    surface.dirty = true;
+                }
+            }
+        }
+    }
+}
+
+delegate_compositor!(WallpaperApp);
+delegate_output!(WallpaperApp);
+delegate_layer!(WallpaperApp);
+delegate_shm!(WallpaperApp);
+delegate_registry!(WallpaperApp);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cover_crop_crops_width_for_wider_source() {
+        let (x, y, w, h) = cover_crop_rect(2000, 1000, 1000, 1000);
+        assert_eq!((x, y, w, h), (500, 0, 1000, 1000));
+    }
+
+    #[test]
+    fn cover_crop_crops_height_for_taller_source() {
+        let (x, y, w, h) = cover_crop_rect(1000, 2000, 1000, 1000);
+        assert_eq!((x, y, w, h), (0, 500, 1000, 1000));
+    }
+
+    #[test]
+    fn render_into_argb_fills_fallback_or_image_pixels() {
+        let mut buf = vec![0u32; 4 * 4];
+        render_into_argb(&mut buf, 4, 4, None, ThemeKind::Black);
+        assert!(buf.iter().all(|&px| px == fallback_color(ThemeKind::Black)));
+
+        let img = DynamicImage::ImageRgb8(image::RgbImage::from_pixel(
+            2,
+            2,
+            image::Rgb([0x12, 0x34, 0x56]),
+        ));
+        render_into_argb(&mut buf, 4, 4, Some(&img), ThemeKind::Black);
+        assert!(buf.iter().all(|&px| px == 0xFF12_3456));
+    }
+}

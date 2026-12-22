@@ -50,7 +50,7 @@ use self::pick_color_grab::PickColorGrab;
 use self::pick_window_grab::PickWindowGrab;
 use self::resize_grab::ResizeGrab;
 use self::spatial_movement_grab::SpatialMovementGrab;
-use crate::aether::{Aether, CastTarget, PointerVisibility, State};
+use crate::ferron::{Ferron, CastTarget, PointerVisibility, State};
 #[cfg(feature = "dbus")]
 use crate::dbus::freedesktop_a11y::KbMonBlock;
 #[cfg(feature = "dbus")]
@@ -175,23 +175,23 @@ impl ShouldInterceptResult {
 impl State {
     fn snap_floating_window_to_side(&mut self, right: bool) {
         let x = if right { 50. } else { 0. };
-        self.aether
+        self.ferron
             .layout
             .set_window_width(None, SizeChange::SetProportion(50.));
-        self.aether
+        self.ferron
             .layout
             .set_window_height(None, SizeChange::SetProportion(100.));
-        self.aether.layout.move_floating_window(
+        self.ferron.layout.move_floating_window(
             None,
             PositionChange::SetProportion(x),
             PositionChange::SetProportion(0.),
             true,
         );
-        self.aether.queue_redraw_all();
+        self.ferron.queue_redraw_all();
     }
 
     fn snap_floating_window_to_corner(&mut self, bottom: bool) {
-        let Some(workspace) = self.aether.layout.active_workspace() else {
+        let Some(workspace) = self.ferron.layout.active_workspace() else {
             return;
         };
         let Some(window_rect) = workspace.active_window_visual_rectangle() else {
@@ -218,19 +218,19 @@ impl State {
             )
         };
 
-        self.aether
+        self.ferron
             .layout
             .set_window_width(None, SizeChange::SetProportion(width));
-        self.aether
+        self.ferron
             .layout
             .set_window_height(None, SizeChange::SetProportion(height));
-        self.aether.layout.move_floating_window(
+        self.ferron.layout.move_floating_window(
             None,
             PositionChange::SetProportion(x),
             PositionChange::SetProportion(y),
             true,
         );
-        self.aether.queue_redraw_all();
+        self.ferron.queue_redraw_all();
     }
 
     pub fn process_input_event<I: InputBackend + 'static>(&mut self, event: InputEvent<I>)
@@ -240,33 +240,33 @@ impl State {
         let _span = tracy_client::span!("process_input_event");
 
         // Make sure some logic like workspace clean-up has a chance to run before doing actions.
-        self.aether.advance_animations();
+        self.ferron.advance_animations();
 
-        if self.aether.monitors_active {
+        if self.ferron.monitors_active {
             // Notify the idle-notifier of activity.
             if should_notify_activity(&event) {
-                self.aether.notify_activity();
+                self.ferron.notify_activity();
             }
         } else {
             // Power on monitors if they were off.
             if should_activate_monitors(&event) {
-                self.aether.activate_monitors(&mut self.backend);
+                self.ferron.activate_monitors(&mut self.backend);
 
                 // Notify the idle-notifier of activity only if we're also powering on the
                 // monitors.
-                self.aether.notify_activity();
+                self.ferron.notify_activity();
             }
         }
 
         if should_reset_pointer_inactivity_timer(&event) {
-            self.aether.reset_pointer_inactivity_timer();
+            self.ferron.reset_pointer_inactivity_timer();
         }
 
         let hide_hotkey_overlay =
-            self.aether.hotkey_overlay.is_open() && should_hide_hotkey_overlay(&event);
+            self.ferron.hotkey_overlay.is_open() && should_hide_hotkey_overlay(&event);
 
         let hide_exit_confirm_dialog =
-            self.aether.exit_confirm_dialog.is_open() && should_hide_exit_confirm_dialog(&event);
+            self.ferron.exit_confirm_dialog.is_open() && should_hide_exit_confirm_dialog(&event);
 
         let mut consumed_by_a11y = false;
         use InputEvent::*;
@@ -306,12 +306,12 @@ impl State {
         }
 
         // Do this last so that screenshot still gets it.
-        if hide_hotkey_overlay && self.aether.hotkey_overlay.hide() {
-            self.aether.queue_redraw_all();
+        if hide_hotkey_overlay && self.ferron.hotkey_overlay.hide() {
+            self.ferron.queue_redraw_all();
         }
 
-        if hide_exit_confirm_dialog && self.aether.exit_confirm_dialog.hide() {
-            self.aether.queue_redraw_all();
+        if hide_exit_confirm_dialog && self.ferron.exit_confirm_dialog.hide() {
+            self.ferron.queue_redraw_all();
         }
     }
 
@@ -320,14 +320,14 @@ impl State {
 
         match event {
             InputEvent::DeviceAdded { device } => {
-                self.aether.devices.insert(device.clone());
+                self.ferron.devices.insert(device.clone());
 
                 if device.has_capability(input::DeviceCapability::TabletTool) {
                     match device.size() {
                         Some((w, h)) => {
                             let aspect_ratio = w / h;
                             let data = TabletData { aspect_ratio };
-                            self.aether.tablets.insert(device.clone(), data);
+                            self.ferron.tablets.insert(device.clone(), data);
                         }
                         None => {
                             warn!("tablet tool device has no size");
@@ -337,7 +337,7 @@ impl State {
 
                 if device.has_capability(input::DeviceCapability::Keyboard) {
                     if let Some(led_state) = self
-                        .aether
+                        .ferron
                         .seat
                         .get_keyboard()
                         .map(|keyboard| keyboard.led_state())
@@ -347,19 +347,19 @@ impl State {
                 }
 
                 if device.has_capability(input::DeviceCapability::Touch) {
-                    self.aether.touch.insert(device.clone());
+                    self.ferron.touch.insert(device.clone());
                 }
 
                 apply_libinput_settings(
-                    &self.aether.config.borrow().input,
+                    &self.ferron.config.borrow().input,
                     device,
-                    self.aether.touchpad_disabled_by_toggle,
+                    self.ferron.touchpad_disabled_by_toggle,
                 );
             }
             InputEvent::DeviceRemoved { device } => {
-                self.aether.touch.remove(device);
-                self.aether.tablets.remove(device);
-                self.aether.devices.remove(device);
+                self.ferron.touch.remove(device);
+                self.ferron.tablets.remove(device);
+                self.ferron.devices.remove(device);
             }
             _ => (),
         }
@@ -367,19 +367,19 @@ impl State {
 
     fn on_device_added(&mut self, device: impl Device) {
         if device.has_capability(DeviceCapability::TabletTool) {
-            let tablet_seat = self.aether.seat.tablet_seat();
+            let tablet_seat = self.ferron.seat.tablet_seat();
 
             let desc = TabletDescriptor::from(&device);
-            tablet_seat.add_wp_tablet(&self.aether.display_handle, &desc);
+            tablet_seat.add_wp_tablet(&self.ferron.display_handle, &desc);
         }
-        if device.has_capability(DeviceCapability::Touch) && self.aether.seat.get_touch().is_none() {
-            self.aether.seat.add_touch();
+        if device.has_capability(DeviceCapability::Touch) && self.ferron.seat.get_touch().is_none() {
+            self.ferron.seat.add_touch();
         }
     }
 
     fn on_device_removed(&mut self, device: impl Device) {
         if device.has_capability(DeviceCapability::TabletTool) {
-            let tablet_seat = self.aether.seat.tablet_seat();
+            let tablet_seat = self.ferron.seat.tablet_seat();
 
             let desc = TabletDescriptor::from(&device);
             tablet_seat.remove_tablet(&desc);
@@ -389,17 +389,17 @@ impl State {
                 tablet_seat.clear_tools();
             }
         }
-        if device.has_capability(DeviceCapability::Touch) && self.aether.touch.is_empty() {
-            self.aether.seat.remove_touch();
+        if device.has_capability(DeviceCapability::Touch) && self.ferron.touch.is_empty() {
+            self.ferron.seat.remove_touch();
         }
     }
 
     /// Computes the rectangle that covers all outputs in global space.
     fn global_bounding_rectangle(&self) -> Option<Rectangle<i32, Logical>> {
-        self.aether.global_space.outputs().fold(
+        self.ferron.global_space.outputs().fold(
             None,
             |acc: Option<Rectangle<i32, Logical>>, output| {
-                self.aether
+                self.ferron
                     .global_space
                     .output_geometry(output)
                     .map(|geo| acc.map(|acc| acc.merge(geo)).unwrap_or(geo))
@@ -419,21 +419,21 @@ impl State {
         I::Device: 'static,
     {
         let device_output = event.device().output(self);
-        let device_output = device_output.filter(|output| self.aether.output_exists(output));
+        let device_output = device_output.filter(|output| self.ferron.output_exists(output));
         let device_output = device_output.as_ref();
-        let mapped_output = device_output.or_else(|| self.aether.output_for_tablet());
+        let mapped_output = device_output.or_else(|| self.ferron.output_for_tablet());
 
         // If the tablet is configured to map to the focused window, use that window's geometry on
         // the mapped output (or on the focused output if no specific output is mapped).
-        let map_to_focused_window = self.aether.config.borrow().input.tablet.map_to_focused_window;
+        let map_to_focused_window = self.ferron.config.borrow().input.tablet.map_to_focused_window;
         // But only if the keyboard focus is on the layout, so that it doesn't trigger on the lock
         // screen and such.
-        let window_target = if map_to_focused_window && self.aether.keyboard_focus.is_layout() {
-            let output = mapped_output.or_else(|| self.aether.layout.active_output());
+        let window_target = if map_to_focused_window && self.ferron.keyboard_focus.is_layout() {
+            let output = mapped_output.or_else(|| self.ferron.layout.active_output());
             output.and_then(|output| {
-                let monitor = self.aether.layout.monitor_for_output(output)?;
+                let monitor = self.ferron.layout.monitor_for_output(output)?;
                 let mut rect = monitor.active_window_visual_rectangle()?;
-                let output_geo = self.aether.global_space.output_geometry(output)?;
+                let output_geo = self.ferron.global_space.output_geometry(output)?;
                 rect.loc += output_geo.loc.to_f64();
                 Some((rect, output))
             })
@@ -449,7 +449,7 @@ impl State {
                 output.current_transform(),
             )
         } else if let Some(output) = mapped_output {
-            let geo = self.aether.global_space.output_geometry(output).unwrap();
+            let geo = self.ferron.global_space.output_geometry(output).unwrap();
             (
                 geo.to_f64(),
                 true,
@@ -461,7 +461,7 @@ impl State {
 
             // FIXME: this 1 px size should ideally somehow be computed for the rightmost output
             // corresponding to the position on the right when clamping.
-            let output = self.aether.global_space.outputs().next().unwrap();
+            let output = self.ferron.global_space.outputs().next().unwrap();
             let scale = output.current_scale().fractional_scale();
 
             // Do not keep ratio for the unified mode as this is what OpenTabletDriver expects.
@@ -479,7 +479,7 @@ impl State {
 
             let device = event.device();
             if let Some(device) = (&device as &dyn Any).downcast_ref::<input::Device>() {
-                if let Some(data) = self.aether.tablets.get(device) {
+                if let Some(data) = self.ferron.tablets.get(device) {
                     // This code does the same thing as mutter with "keep aspect ratio" enabled.
                     let size = transform.invert().transform_size(target_geo.size);
                     let output_aspect_ratio = size.w / size.h;
@@ -503,11 +503,11 @@ impl State {
     }
 
     fn is_inhibiting_shortcuts(&self) -> bool {
-        self.aether
+        self.ferron
             .keyboard_focus
             .surface()
             .and_then(|surface| {
-                self.aether
+                self.ferron
                     .keyboard_shortcuts_inhibiting_surfaces
                     .get(surface)
             })
@@ -538,7 +538,7 @@ impl State {
         // keyboards even with this, as intended.
         let source = virtual_keyboard.map_or(KeyboardSource::MAIN, |device| device.source());
 
-        let mod_key = self.backend.mod_key(&self.aether.config.borrow());
+        let mod_key = self.backend.mod_key(&self.ferron.config.borrow());
 
         let serial = SERIAL_COUNTER.next_serial();
         let time = Event::time(&event);
@@ -552,8 +552,8 @@ impl State {
         // But it's good enough for now.
         // FIXME: handle this properly.
         if !pressed {
-            if let Some(token) = self.aether.bind_repeat_timer.take() {
-                self.aether.event_loop.remove(token);
+            if let Some(token) = self.ferron.bind_repeat_timer.take() {
+                self.ferron.event_loop.remove(token);
             }
         }
 
@@ -583,8 +583,8 @@ impl State {
             if block == KbMonBlock::ModifierFirstPress {
                 // A pending release action recorded for the key must still run.
                 if !pressed {
-                    if let Some(bind) = self.aether.pending_release_binds.remove(&event.key_code()) {
-                        self.aether.suppressed_keys.remove(&event.key_code());
+                    if let Some(bind) = self.ferron.pending_release_binds.remove(&event.key_code()) {
+                        self.ferron.suppressed_keys.remove(&event.key_code());
                         self.handle_bind(bind, false, time);
                     }
                 }
@@ -598,7 +598,7 @@ impl State {
         // We can't use smithay's `input` here because we want to forward _and_ handle
         // events for modifier keys. This lets us do things like bind Control_L to an
         // action without confusing applications about its state.
-        let keyboard = self.aether.seat.get_keyboard().unwrap();
+        let keyboard = self.ferron.seat.get_keyboard().unwrap();
         let Some((result, mods_changed)) = keyboard.input_intercept(
             source,
             self,
@@ -699,8 +699,8 @@ impl State {
                     if !pressed {
                         // The accessibility handler consumes the release.
                         // So, make sure to run any pending release actions.
-                        let bind = this.aether.pending_release_binds.remove(&key_code);
-                        this.aether.suppressed_keys.remove(&key_code);
+                        let bind = this.ferron.pending_release_binds.remove(&key_code);
+                        this.ferron.suppressed_keys.remove(&key_code);
 
                         let forward = matches!(
                             modified,
@@ -721,70 +721,70 @@ impl State {
                     return ShouldInterceptResult::InterceptOnly;
                 }
 
-                if this.aether.exit_confirm_dialog.is_open() && pressed {
+                if this.ferron.exit_confirm_dialog.is_open() && pressed {
                     if modified == Some(Keysym::Return) {
                         info!("quitting after confirming exit dialog");
-                        this.aether.stop_signal.stop();
+                        this.ferron.stop_signal.stop();
                     }
 
                     // Don't send this press to any clients.
-                    this.aether.suppressed_keys.insert(key_code);
+                    this.ferron.suppressed_keys.insert(key_code);
                     return ShouldInterceptResult::InterceptOnly;
                 }
 
                 // Check if all modifiers were released while the MRU UI was open. If so, close the
                 // UI (which will also transfer the focus to the current MRU UI selection).
-                if this.aether.window_mru_ui.is_open() && !pressed && modifiers.is_empty() {
+                if this.ferron.window_mru_ui.is_open() && !pressed && modifiers.is_empty() {
                     this.do_action(Action::MruConfirm, false, time);
 
                     // A pending release action recorded for the key must still run if it
                     // closed the MRU instead of going through the regular bind lookup.
                     return released_key_intercept_result(
-                        &mut this.aether.suppressed_keys,
-                        &mut this.aether.pending_release_binds,
+                        &mut this.ferron.suppressed_keys,
+                        &mut this.ferron.pending_release_binds,
                         key_code,
                     );
                 }
 
                 if pressed && modified == Some(Keysym::Escape) {
                     // Cancel certain grabs on Escape.
-                    let pointer = this.aether.seat.get_pointer().unwrap();
+                    let pointer = this.ferron.seat.get_pointer().unwrap();
                     if pointer
                         .with_grab(|_, grab| Self::grab_can_be_cancelled_with_esc(grab))
                         .unwrap_or(false)
                     {
                         pointer.unset_grab(this, serial, time);
-                        this.aether.suppressed_keys.insert(key_code);
+                        this.ferron.suppressed_keys.insert(key_code);
                         return ShouldInterceptResult::InterceptOnly;
                     }
                 }
 
                 if modified == Some(Keysym::space) {
-                    this.aether.screenshot_ui.set_space_down(pressed);
+                    this.ferron.screenshot_ui.set_space_down(pressed);
                 }
 
                 if pressed {
-                    this.aether.cancel_interrupted_release_binds();
+                    this.ferron.cancel_interrupted_release_binds();
                 }
 
-                let is_locked = this.aether.is_locked();
-                let is_in_screenshot = this.aether.screenshot_ui.is_open();
+                let is_locked = this.ferron.is_locked();
+                let is_in_screenshot = this.ferron.screenshot_ui.is_open();
                 let res = {
-                    let config = this.aether.config.borrow();
+                    let config = this.ferron.config.borrow();
                     let bindings = make_binds_iter(
                         &config,
-                        &this.aether.screenshot_ui,
-                        &mut this.aether.window_mru_ui,
+                        &this.ferron.screenshot_ui,
+                        &mut this.ferron.window_mru_ui,
                         #[cfg(feature = "dbus")]
-                        &this.aether.global_shortcuts_portal_binds,
-                        this.aether.keyboard_focus.is_overview(),
+                        &this.ferron.global_shortcuts_portal_binds,
+                        this.ferron.keyboard_focus.is_overview(),
                         modifiers,
                     );
 
                     should_intercept_key(
-                        &mut this.aether.suppressed_keys,
-                        &mut this.aether.pending_release_binds,
-                        &this.aether.bind_cooldown_timers,
+                        &mut this.ferron.suppressed_keys,
+                        &mut this.ferron.pending_release_binds,
+                        &this.ferron.bind_cooldown_timers,
                         bindings,
                         mod_key,
                         key_code,
@@ -792,7 +792,7 @@ impl State {
                         raw,
                         pressed,
                         modifiers,
-                        this.aether.config.borrow().input.disable_power_key_handling,
+                        this.ferron.config.borrow().input.disable_power_key_handling,
                         is_inhibiting_shortcuts,
                         is_locked,
                         is_in_screenshot,
@@ -811,7 +811,7 @@ impl State {
 
                     // Interaction with the active window, immediately update the active window's
                     // focus timestamp without waiting for a possible pending MRU lock-in delay.
-                    this.aether.mru_apply_keyboard_commit();
+                    this.ferron.mru_apply_keyboard_commit();
                 }
 
                 res
@@ -849,11 +849,11 @@ impl State {
         }
 
         // Stop the previous key repeat if any.
-        if let Some(token) = self.aether.bind_repeat_timer.take() {
-            self.aether.event_loop.remove(token);
+        if let Some(token) = self.ferron.bind_repeat_timer.take() {
+            self.ferron.event_loop.remove(token);
         }
 
-        let config = self.aether.config.borrow();
+        let config = self.ferron.config.borrow();
         let config = &config.input.keyboard;
 
         let repeat_rate = config.repeat_rate;
@@ -866,7 +866,7 @@ impl State {
             Timer::from_duration(Duration::from_millis(u64::from(config.repeat_delay)));
 
         let token = self
-            .aether
+            .ferron
             .event_loop
             .insert_source(repeat_timer, move |_, _, state| {
                 // We don't get an InputTime from the timer (only an instant). Just use now instead.
@@ -877,29 +877,29 @@ impl State {
             })
             .unwrap();
 
-        self.aether.bind_repeat_timer = Some(token);
+        self.ferron.bind_repeat_timer = Some(token);
     }
 
     fn hide_cursor_if_needed(&mut self) {
         // If the pointer is already invisible, don't reset it back to Hidden causing one frame
         // of hover.
-        if !self.aether.pointer_visibility.is_visible() {
+        if !self.ferron.pointer_visibility.is_visible() {
             return;
         }
 
-        if !self.aether.config.borrow().cursor.hide_when_typing {
+        if !self.ferron.config.borrow().cursor.hide_when_typing {
             return;
         }
 
-        // aether keeps this set only while actively using a tablet, which means the cursor position
+        // ferron keeps this set only while actively using a tablet, which means the cursor position
         // is likely to change almost immediately, causing pointer_visibility to just flicker back
         // and forth.
-        if self.aether.tablet_cursor_location.is_some() {
+        if self.ferron.tablet_cursor_location.is_some() {
             return;
         }
 
-        self.aether.pointer_visibility = PointerVisibility::Hidden;
-        self.aether.queue_redraw_all();
+        self.ferron.pointer_visibility = PointerVisibility::Hidden;
+        self.ferron.queue_redraw_all();
     }
 
     pub fn handle_bind(&mut self, bind: Bind, pressed: bool, time: InputTime) {
@@ -907,10 +907,10 @@ impl State {
         let allowed_during_screenshot = bind_allowed_during_screenshot(&bind, pressed);
 
         // Check this first so that it doesn't trigger the cooldown.
-        if self.aether.is_locked() && !allowed_when_locked {
+        if self.ferron.is_locked() && !allowed_when_locked {
             return;
         }
-        if self.aether.screenshot_ui.is_open() && !allowed_during_screenshot {
+        if self.ferron.screenshot_ui.is_open() && !allowed_during_screenshot {
             return;
         }
 
@@ -919,16 +919,16 @@ impl State {
         // We apply the cooldown to the release action for release-only.
         if pressed == bind.has_press() {
             if let Some(cooldown) = bind.cooldown {
-                match self.aether.bind_cooldown_timers.entry(bind.key) {
+                match self.ferron.bind_cooldown_timers.entry(bind.key) {
                     // The bind is on cooldown, so don't run its action.
                     Entry::Occupied(_) => return,
                     Entry::Vacant(entry) => {
                         let timer = Timer::from_duration(cooldown);
                         let token = self
-                            .aether
+                            .ferron
                             .event_loop
                             .insert_source(timer, move |_, _, state| {
-                                if state.aether.bind_cooldown_timers.remove(&bind.key).is_none() {
+                                if state.ferron.bind_cooldown_timers.remove(&bind.key).is_none() {
                                     error!("bind cooldown timer entry disappeared");
                                 }
                                 TimeoutAction::Drop
@@ -951,26 +951,26 @@ impl State {
     pub fn release_held_inputs(&mut self, time: InputTime) {
         let mut binds = Vec::new();
         binds.extend(
-            self.aether
+            self.ferron
                 .pending_release_binds
                 .drain()
                 .map(|(_, bind)| bind),
         );
         binds.extend(
-            self.aether
+            self.ferron
                 .pending_mouse_release_binds
                 .drain()
                 .map(|(_, bind)| bind),
         );
         binds.extend(
-            self.aether
+            self.ferron
                 .pending_tablet_release_binds
                 .drain()
                 .map(|(_, bind)| bind),
         );
 
         // Forget the rest of the input state: the releases will never arrive.
-        self.aether.clear_input_state();
+        self.ferron.clear_input_state();
 
         for bind in binds {
             self.handle_bind(bind, false, time);
@@ -978,23 +978,23 @@ impl State {
     }
 
     pub fn do_action(&mut self, action: Action, allow_when_locked: bool, time: InputTime) {
-        if self.aether.is_locked() && !(allow_when_locked || allowed_when_locked(&action)) {
+        if self.ferron.is_locked() && !(allow_when_locked || allowed_when_locked(&action)) {
             return;
         }
 
-        if let Some(touch) = self.aether.seat.get_touch() {
+        if let Some(touch) = self.ferron.seat.get_touch() {
             touch.cancel(self);
         }
 
         match action {
             Action::Quit(skip_confirmation) => {
-                if !skip_confirmation && self.aether.exit_confirm_dialog.show() {
-                    self.aether.queue_redraw_all();
+                if !skip_confirmation && self.ferron.exit_confirm_dialog.show() {
+                    self.ferron.queue_redraw_all();
                     return;
                 }
 
                 info!("quitting as requested");
-                self.aether.stop_signal.stop()
+                self.ferron.stop_signal.stop()
             }
             Action::ChangeVt(vt) => {
                 // Changing VT may not deliver the key releases, so treat the held binds as
@@ -1011,53 +1011,53 @@ impl State {
                 self.backend.suspend();
             }
             Action::PowerOffMonitors => {
-                self.aether.deactivate_monitors(&mut self.backend);
+                self.ferron.deactivate_monitors(&mut self.backend);
             }
             Action::PowerOnMonitors => {
-                self.aether.activate_monitors(&mut self.backend);
+                self.ferron.activate_monitors(&mut self.backend);
             }
             Action::ToggleDebugTint => {
                 self.backend.toggle_debug_tint();
-                self.aether.queue_redraw_all();
+                self.ferron.queue_redraw_all();
             }
             Action::DebugToggleOpaqueRegions => {
-                self.aether.debug_draw_opaque_regions = !self.aether.debug_draw_opaque_regions;
-                self.aether.queue_redraw_all();
+                self.ferron.debug_draw_opaque_regions = !self.ferron.debug_draw_opaque_regions;
+                self.ferron.queue_redraw_all();
             }
             Action::DebugToggleDamage => {
-                self.aether.debug_toggle_damage();
+                self.ferron.debug_toggle_damage();
             }
             Action::ToggleTouchpad => {
-                self.aether.touchpad_disabled_by_toggle = !self.aether.touchpad_disabled_by_toggle;
-                let config = self.aether.config.borrow();
-                for mut device in self.aether.devices.iter().cloned() {
+                self.ferron.touchpad_disabled_by_toggle = !self.ferron.touchpad_disabled_by_toggle;
+                let config = self.ferron.config.borrow();
+                for mut device in self.ferron.devices.iter().cloned() {
                     if device.config_tap_finger_count() > 0 {
                         apply_libinput_settings(
                             &config.input,
                             &mut device,
-                            self.aether.touchpad_disabled_by_toggle,
+                            self.ferron.touchpad_disabled_by_toggle,
                         );
                     }
                 }
             }
             Action::Spawn(command) => {
-                let (token, _) = self.aether.activation_state.create_external_token(None);
+                let (token, _) = self.ferron.activation_state.create_external_token(None);
                 spawn(command, Some(token.clone()));
             }
             Action::SpawnSh(command) => {
-                let (token, _) = self.aether.activation_state.create_external_token(None);
+                let (token, _) = self.ferron.activation_state.create_external_token(None);
                 spawn_sh(command, Some(token.clone()));
             }
             Action::DoScreenTransition(delay_ms) => {
                 self.backend.with_primary_renderer(|renderer| {
-                    self.aether.do_screen_transition(renderer, delay_ms);
+                    self.ferron.do_screen_transition(renderer, delay_ms);
                 });
             }
             Action::ScreenshotScreen(write_to_disk, show_pointer, path) => {
-                let active = self.aether.layout.active_output().cloned();
+                let active = self.ferron.layout.active_output().cloned();
                 if let Some(active) = active {
                     self.backend.with_primary_renderer(|renderer| {
-                        if let Err(err) = self.aether.screenshot(
+                        if let Err(err) = self.ferron.screenshot(
                             renderer,
                             &active,
                             write_to_disk,
@@ -1073,29 +1073,29 @@ impl State {
                 self.confirm_screenshot(write_to_disk);
             }
             Action::CancelScreenshot => {
-                if !self.aether.screenshot_ui.is_open() {
+                if !self.ferron.screenshot_ui.is_open() {
                     return;
                 }
 
-                self.aether.screenshot_ui.close();
-                self.aether
+                self.ferron.screenshot_ui.close();
+                self.ferron
                     .cursor_manager
                     .set_cursor_image(CursorImageStatus::default_named());
-                self.aether.queue_redraw_all();
+                self.ferron.queue_redraw_all();
             }
             Action::ScreenshotTogglePointer => {
-                self.aether.screenshot_ui.toggle_pointer();
-                self.aether.queue_redraw_all();
+                self.ferron.screenshot_ui.toggle_pointer();
+                self.ferron.queue_redraw_all();
             }
             Action::Screenshot(show_cursor, path) => {
                 self.open_screenshot_ui(show_cursor, path);
-                self.aether.cancel_mru();
+                self.ferron.cancel_mru();
             }
             Action::ScreenshotWindow(write_to_disk, show_pointer, path) => {
-                let focus = self.aether.layout.focus_with_output();
+                let focus = self.ferron.layout.focus_with_output();
                 if let Some((mapped, output)) = focus {
                     self.backend.with_primary_renderer(|renderer| {
-                        if let Err(err) = self.aether.screenshot_window(
+                        if let Err(err) = self.ferron.screenshot_window(
                             renderer,
                             output,
                             mapped,
@@ -1115,9 +1115,9 @@ impl State {
                 path,
             } => {
                 let id = MappedId::specific(id);
-                if let Some((mapped, Some(output))) = self.aether.find_mapped_output_by_id(id) {
+                if let Some((mapped, Some(output))) = self.ferron.find_mapped_output_by_id(id) {
                     self.backend.with_primary_renderer(|renderer| {
-                        if let Err(err) = self.aether.screenshot_window(
+                        if let Err(err) = self.ferron.screenshot_window(
                             renderer,
                             output,
                             mapped,
@@ -1131,8 +1131,8 @@ impl State {
                 }
             }
             Action::ToggleKeyboardShortcutsInhibit => {
-                if let Some(inhibitor) = self.aether.keyboard_focus.surface().and_then(|surface| {
-                    self.aether
+                if let Some(inhibitor) = self.ferron.keyboard_focus.surface().and_then(|surface| {
+                    self.ferron
                         .keyboard_shortcuts_inhibiting_surfaces
                         .get(surface)
                 }) {
@@ -1144,161 +1144,161 @@ impl State {
                 }
             }
             Action::CloseWindow => {
-                if let Some(mapped) = self.aether.layout.focus() {
+                if let Some(mapped) = self.ferron.layout.focus() {
                     mapped.toplevel().send_close();
                 }
             }
             Action::CloseWindowById(id) => {
                 let id = MappedId::specific(id);
-                if let Some((mapped, _)) = self.aether.find_mapped_output_by_id(id) {
+                if let Some((mapped, _)) = self.ferron.find_mapped_output_by_id(id) {
                     mapped.toplevel().send_close();
                 }
             }
             Action::FullscreenWindow => {
-                let focus = self.aether.layout.focus().map(|m| m.window.clone());
+                let focus = self.ferron.layout.focus().map(|m| m.window.clone());
                 if let Some(window) = focus {
-                    self.aether.layout.toggle_fullscreen(&window);
+                    self.ferron.layout.toggle_fullscreen(&window);
                     // FIXME: granular
-                    self.aether.queue_redraw_all();
+                    self.ferron.queue_redraw_all();
                 }
             }
             Action::FullscreenWindowById(id) => {
                 let id = MappedId::specific(id);
-                if let Some(window) = self.aether.find_window_by_id(id) {
-                    self.aether.layout.toggle_fullscreen(&window);
+                if let Some(window) = self.ferron.find_window_by_id(id) {
+                    self.ferron.layout.toggle_fullscreen(&window);
                     // FIXME: granular
-                    self.aether.queue_redraw_all();
+                    self.ferron.queue_redraw_all();
                 }
             }
             Action::ToggleWindowedFullscreen => {
-                let focus = self.aether.layout.focus().map(|m| m.window.clone());
+                let focus = self.ferron.layout.focus().map(|m| m.window.clone());
                 if let Some(window) = focus {
-                    self.aether.layout.toggle_windowed_fullscreen(&window);
+                    self.ferron.layout.toggle_windowed_fullscreen(&window);
                     // FIXME: granular
-                    self.aether.queue_redraw_all();
+                    self.ferron.queue_redraw_all();
                 }
             }
             Action::ToggleWindowedFullscreenById(id) => {
                 let id = MappedId::specific(id);
-                if let Some(window) = self.aether.find_window_by_id(id) {
-                    self.aether.layout.toggle_windowed_fullscreen(&window);
+                if let Some(window) = self.ferron.find_window_by_id(id) {
+                    self.ferron.layout.toggle_windowed_fullscreen(&window);
                     // FIXME: granular
-                    self.aether.queue_redraw_all();
+                    self.ferron.queue_redraw_all();
                 }
             }
             Action::SetWindowFullscreen => {
-                let focus = self.aether.layout.focus().map(|m| m.window.clone());
+                let focus = self.ferron.layout.focus().map(|m| m.window.clone());
                 if let Some(window) = focus {
-                    self.aether.layout.set_fullscreen(&window, true);
+                    self.ferron.layout.set_fullscreen(&window, true);
                     // FIXME: granular
-                    self.aether.queue_redraw_all();
+                    self.ferron.queue_redraw_all();
                 }
             }
             Action::SetWindowFullscreenById(id) => {
                 let id = MappedId::specific(id);
-                if let Some(window) = self.aether.find_window_by_id(id) {
-                    self.aether.layout.set_fullscreen(&window, true);
+                if let Some(window) = self.ferron.find_window_by_id(id) {
+                    self.ferron.layout.set_fullscreen(&window, true);
                     // FIXME: granular
-                    self.aether.queue_redraw_all();
+                    self.ferron.queue_redraw_all();
                 }
             }
             Action::UnsetWindowFullscreen => {
-                let focus = self.aether.layout.focus().map(|m| m.window.clone());
+                let focus = self.ferron.layout.focus().map(|m| m.window.clone());
                 if let Some(window) = focus {
-                    self.aether.layout.set_fullscreen(&window, false);
+                    self.ferron.layout.set_fullscreen(&window, false);
                     // FIXME: granular
-                    self.aether.queue_redraw_all();
+                    self.ferron.queue_redraw_all();
                 }
             }
             Action::UnsetWindowFullscreenById(id) => {
                 let id = MappedId::specific(id);
-                if let Some(window) = self.aether.find_window_by_id(id) {
-                    self.aether.layout.set_fullscreen(&window, false);
+                if let Some(window) = self.ferron.find_window_by_id(id) {
+                    self.ferron.layout.set_fullscreen(&window, false);
                     // FIXME: granular
-                    self.aether.queue_redraw_all();
+                    self.ferron.queue_redraw_all();
                 }
             }
             Action::SetWindowedFullscreen => {
-                let focus = self.aether.layout.focus().map(|m| m.window.clone());
+                let focus = self.ferron.layout.focus().map(|m| m.window.clone());
                 if let Some(window) = focus {
-                    self.aether.layout.set_windowed_fullscreen(&window, true);
+                    self.ferron.layout.set_windowed_fullscreen(&window, true);
                     // FIXME: granular
-                    self.aether.queue_redraw_all();
+                    self.ferron.queue_redraw_all();
                 }
             }
             Action::SetWindowedFullscreenById(id) => {
                 let id = MappedId::specific(id);
-                if let Some(window) = self.aether.find_window_by_id(id) {
-                    self.aether.layout.set_windowed_fullscreen(&window, true);
+                if let Some(window) = self.ferron.find_window_by_id(id) {
+                    self.ferron.layout.set_windowed_fullscreen(&window, true);
                     // FIXME: granular
-                    self.aether.queue_redraw_all();
+                    self.ferron.queue_redraw_all();
                 }
             }
             Action::UnsetWindowedFullscreen => {
-                let focus = self.aether.layout.focus().map(|m| m.window.clone());
+                let focus = self.ferron.layout.focus().map(|m| m.window.clone());
                 if let Some(window) = focus {
-                    self.aether.layout.set_windowed_fullscreen(&window, false);
+                    self.ferron.layout.set_windowed_fullscreen(&window, false);
                     // FIXME: granular
-                    self.aether.queue_redraw_all();
+                    self.ferron.queue_redraw_all();
                 }
             }
             Action::UnsetWindowedFullscreenById(id) => {
                 let id = MappedId::specific(id);
-                if let Some(window) = self.aether.find_window_by_id(id) {
-                    self.aether.layout.set_windowed_fullscreen(&window, false);
+                if let Some(window) = self.ferron.find_window_by_id(id) {
+                    self.ferron.layout.set_windowed_fullscreen(&window, false);
                     // FIXME: granular
-                    self.aether.queue_redraw_all();
+                    self.ferron.queue_redraw_all();
                 }
             }
             Action::SetWindowMaximizedToEdges => {
-                let focus = self.aether.layout.focus().map(|m| m.window.clone());
+                let focus = self.ferron.layout.focus().map(|m| m.window.clone());
                 if let Some(window) = focus {
-                    self.aether.layout.set_maximized(&window, true);
+                    self.ferron.layout.set_maximized(&window, true);
                     // FIXME: granular
-                    self.aether.queue_redraw_all();
+                    self.ferron.queue_redraw_all();
                 }
             }
             Action::SetWindowMaximizedToEdgesById(id) => {
                 let id = MappedId::specific(id);
-                if let Some(window) = self.aether.find_window_by_id(id) {
-                    self.aether.layout.set_maximized(&window, true);
+                if let Some(window) = self.ferron.find_window_by_id(id) {
+                    self.ferron.layout.set_maximized(&window, true);
                     // FIXME: granular
-                    self.aether.queue_redraw_all();
+                    self.ferron.queue_redraw_all();
                 }
             }
             Action::UnsetWindowMaximizedToEdges => {
-                let focus = self.aether.layout.focus().map(|m| m.window.clone());
+                let focus = self.ferron.layout.focus().map(|m| m.window.clone());
                 if let Some(window) = focus {
-                    self.aether.layout.set_maximized(&window, false);
+                    self.ferron.layout.set_maximized(&window, false);
                     // FIXME: granular
-                    self.aether.queue_redraw_all();
+                    self.ferron.queue_redraw_all();
                 }
             }
             Action::UnsetWindowMaximizedToEdgesById(id) => {
                 let id = MappedId::specific(id);
-                if let Some(window) = self.aether.find_window_by_id(id) {
-                    self.aether.layout.set_maximized(&window, false);
+                if let Some(window) = self.ferron.find_window_by_id(id) {
+                    self.ferron.layout.set_maximized(&window, false);
                     // FIXME: granular
-                    self.aether.queue_redraw_all();
+                    self.ferron.queue_redraw_all();
                 }
             }
             Action::FocusWindow(id) => {
                 let id = MappedId::specific(id);
-                if let Some(window) = self.aether.find_window_by_id(id) {
+                if let Some(window) = self.ferron.find_window_by_id(id) {
                     self.focus_window(&window);
                 }
             }
             Action::FocusWindowInColumn(index) => {
-                self.aether.layout.focus_window_in_column(index);
+                self.ferron.layout.focus_window_in_column(index);
                 self.maybe_warp_cursor_to_focus();
-                self.aether.layer_shell_on_demand_focus = None;
+                self.ferron.layer_shell_on_demand_focus = None;
                 // FIXME: granular
-                self.aether.queue_redraw_all();
+                self.ferron.queue_redraw_all();
             }
             Action::FocusWindowPrevious => {
-                let current = self.aether.layout.focus().map(|win| win.id());
+                let current = self.ferron.layout.focus().map(|win| win.id());
                 if let Some(window) = self
-                    .aether
+                    .ferron
                     .layout
                     .windows()
                     .map(|(_, win)| win)
@@ -1307,13 +1307,13 @@ impl State {
                     .map(|win| win.window.clone())
                 {
                     // Commit current focus so repeated focus-window-previous works as expected.
-                    self.aether.mru_apply_keyboard_commit();
+                    self.ferron.mru_apply_keyboard_commit();
 
                     self.focus_window(&window);
                 }
             }
             Action::SwitchLayout(action) => {
-                let keyboard = &self.aether.seat.get_keyboard().unwrap();
+                let keyboard = &self.ferron.seat.get_keyboard().unwrap();
                 keyboard.with_xkb_state(self, |mut state| match action {
                     LayoutSwitchTarget::Next => state.cycle_next_layout(),
                     LayoutSwitchTarget::Prev => state.cycle_prev_layout(),
@@ -1328,44 +1328,44 @@ impl State {
                 });
             }
             Action::MoveColumnLeft => {
-                if self.aether.screenshot_ui.is_open() {
-                    self.aether.screenshot_ui.move_left();
+                if self.ferron.screenshot_ui.is_open() {
+                    self.ferron.screenshot_ui.move_left();
                 } else {
-                    self.aether.layout.move_left();
+                    self.ferron.layout.move_left();
                     self.maybe_warp_cursor_to_focus();
                 }
 
                 // FIXME: granular
-                self.aether.queue_redraw_all();
+                self.ferron.queue_redraw_all();
             }
             Action::MoveColumnRight => {
-                if self.aether.screenshot_ui.is_open() {
-                    self.aether.screenshot_ui.move_right();
+                if self.ferron.screenshot_ui.is_open() {
+                    self.ferron.screenshot_ui.move_right();
                 } else {
-                    self.aether.layout.move_right();
+                    self.ferron.layout.move_right();
                     self.maybe_warp_cursor_to_focus();
                 }
 
                 // FIXME: granular
-                self.aether.queue_redraw_all();
+                self.ferron.queue_redraw_all();
             }
             Action::MoveColumnToFirst => {
-                self.aether.layout.move_column_to_first();
+                self.ferron.layout.move_column_to_first();
                 self.maybe_warp_cursor_to_focus();
                 // FIXME: granular
-                self.aether.queue_redraw_all();
+                self.ferron.queue_redraw_all();
             }
             Action::MoveColumnToLast => {
-                self.aether.layout.move_column_to_last();
+                self.ferron.layout.move_column_to_last();
                 self.maybe_warp_cursor_to_focus();
                 // FIXME: granular
-                self.aether.queue_redraw_all();
+                self.ferron.queue_redraw_all();
             }
             Action::MoveColumnLeftOrToMonitorLeft => {
-                if self.aether.screenshot_ui.is_open() {
-                    self.aether.screenshot_ui.move_left();
-                } else if let Some(output) = self.aether.output_left() {
-                    if self.aether.layout.move_column_left_or_to_output(&output)
+                if self.ferron.screenshot_ui.is_open() {
+                    self.ferron.screenshot_ui.move_left();
+                } else if let Some(output) = self.ferron.output_left() {
+                    if self.ferron.layout.move_column_left_or_to_output(&output)
                         && !self.maybe_warp_cursor_to_focus_centered()
                     {
                         self.move_cursor_to_output(&output);
@@ -1373,18 +1373,18 @@ impl State {
                         self.maybe_warp_cursor_to_focus();
                     }
                 } else {
-                    self.aether.layout.move_left();
+                    self.ferron.layout.move_left();
                     self.maybe_warp_cursor_to_focus();
                 }
 
                 // FIXME: granular
-                self.aether.queue_redraw_all();
+                self.ferron.queue_redraw_all();
             }
             Action::MoveColumnRightOrToMonitorRight => {
-                if self.aether.screenshot_ui.is_open() {
-                    self.aether.screenshot_ui.move_right();
-                } else if let Some(output) = self.aether.output_right() {
-                    if self.aether.layout.move_column_right_or_to_output(&output)
+                if self.ferron.screenshot_ui.is_open() {
+                    self.ferron.screenshot_ui.move_right();
+                } else if let Some(output) = self.ferron.output_right() {
+                    if self.ferron.layout.move_column_right_or_to_output(&output)
                         && !self.maybe_warp_cursor_to_focus_centered()
                     {
                         self.move_cursor_to_output(&output);
@@ -1392,183 +1392,183 @@ impl State {
                         self.maybe_warp_cursor_to_focus();
                     }
                 } else {
-                    self.aether.layout.move_right();
+                    self.ferron.layout.move_right();
                     self.maybe_warp_cursor_to_focus();
                 }
 
                 // FIXME: granular
-                self.aether.queue_redraw_all();
+                self.ferron.queue_redraw_all();
             }
             Action::MoveWindowDown => {
-                if self.aether.screenshot_ui.is_open() {
-                    self.aether.screenshot_ui.move_down();
+                if self.ferron.screenshot_ui.is_open() {
+                    self.ferron.screenshot_ui.move_down();
                 } else {
-                    self.aether.layout.move_down();
+                    self.ferron.layout.move_down();
                     self.maybe_warp_cursor_to_focus();
                 }
 
                 // FIXME: granular
-                self.aether.queue_redraw_all();
+                self.ferron.queue_redraw_all();
             }
             Action::MoveWindowUp => {
-                if self.aether.screenshot_ui.is_open() {
-                    self.aether.screenshot_ui.move_up();
+                if self.ferron.screenshot_ui.is_open() {
+                    self.ferron.screenshot_ui.move_up();
                 } else {
-                    self.aether.layout.move_up();
+                    self.ferron.layout.move_up();
                     self.maybe_warp_cursor_to_focus();
                 }
 
                 // FIXME: granular
-                self.aether.queue_redraw_all();
+                self.ferron.queue_redraw_all();
             }
             Action::MoveWindowDownOrToWorkspaceDown => {
-                if self.aether.screenshot_ui.is_open() {
-                    self.aether.screenshot_ui.move_down();
+                if self.ferron.screenshot_ui.is_open() {
+                    self.ferron.screenshot_ui.move_down();
                 } else {
-                    self.aether.layout.move_down_or_to_workspace_down();
+                    self.ferron.layout.move_down_or_to_workspace_down();
                     self.maybe_warp_cursor_to_focus();
                 }
                 // FIXME: granular
-                self.aether.queue_redraw_all();
+                self.ferron.queue_redraw_all();
             }
             Action::MoveWindowUpOrToWorkspaceUp => {
-                if self.aether.screenshot_ui.is_open() {
-                    self.aether.screenshot_ui.move_up();
+                if self.ferron.screenshot_ui.is_open() {
+                    self.ferron.screenshot_ui.move_up();
                 } else {
-                    self.aether.layout.move_up_or_to_workspace_up();
+                    self.ferron.layout.move_up_or_to_workspace_up();
                     self.maybe_warp_cursor_to_focus();
                 }
                 // FIXME: granular
-                self.aether.queue_redraw_all();
+                self.ferron.queue_redraw_all();
             }
             Action::ConsumeOrExpelWindowLeft => {
-                self.aether.layout.consume_or_expel_window_left(None);
+                self.ferron.layout.consume_or_expel_window_left(None);
                 self.maybe_warp_cursor_to_focus();
                 // FIXME: granular
-                self.aether.queue_redraw_all();
+                self.ferron.queue_redraw_all();
             }
             Action::ConsumeOrExpelWindowLeftById(id) => {
                 let id = MappedId::specific(id);
-                if let Some(window) = self.aether.find_window_by_id(id) {
-                    self.aether.layout.consume_or_expel_window_left(Some(&window));
+                if let Some(window) = self.ferron.find_window_by_id(id) {
+                    self.ferron.layout.consume_or_expel_window_left(Some(&window));
                     self.maybe_warp_cursor_to_focus();
                     // FIXME: granular
-                    self.aether.queue_redraw_all();
+                    self.ferron.queue_redraw_all();
                 }
             }
             Action::ConsumeOrExpelWindowRight => {
-                self.aether.layout.consume_or_expel_window_right(None);
+                self.ferron.layout.consume_or_expel_window_right(None);
                 self.maybe_warp_cursor_to_focus();
                 // FIXME: granular
-                self.aether.queue_redraw_all();
+                self.ferron.queue_redraw_all();
             }
             Action::ConsumeOrExpelWindowRightById(id) => {
                 let id = MappedId::specific(id);
-                if let Some(window) = self.aether.find_window_by_id(id) {
-                    self.aether
+                if let Some(window) = self.ferron.find_window_by_id(id) {
+                    self.ferron
                         .layout
                         .consume_or_expel_window_right(Some(&window));
                     self.maybe_warp_cursor_to_focus();
                     // FIXME: granular
-                    self.aether.queue_redraw_all();
+                    self.ferron.queue_redraw_all();
                 }
             }
             Action::FocusColumnLeft => {
                 if self
-                    .aether
+                    .ferron
                     .layout
                     .active_workspace()
                     .is_some_and(|workspace| workspace.floating_is_active())
                 {
                     self.snap_floating_window_to_side(false);
                 } else {
-                    self.aether.layout.focus_left();
+                    self.ferron.layout.focus_left();
                     self.maybe_warp_cursor_to_focus();
                 }
-                self.aether.layer_shell_on_demand_focus = None;
+                self.ferron.layer_shell_on_demand_focus = None;
                 // FIXME: granular
-                self.aether.queue_redraw_all();
+                self.ferron.queue_redraw_all();
             }
             Action::FocusColumnLeftUnderMouse => {
-                if let Some((output, ws)) = self.aether.workspace_under_cursor(true) {
+                if let Some((output, ws)) = self.ferron.workspace_under_cursor(true) {
                     let ws_id = ws.id();
                     let ws = {
-                        let mut workspaces = self.aether.layout.workspaces_mut();
+                        let mut workspaces = self.ferron.layout.workspaces_mut();
                         workspaces.find(|ws| ws.id() == ws_id).unwrap()
                     };
                     ws.focus_left();
                     self.maybe_warp_cursor_to_focus();
-                    self.aether.layer_shell_on_demand_focus = None;
-                    self.aether.queue_redraw(&output);
+                    self.ferron.layer_shell_on_demand_focus = None;
+                    self.ferron.queue_redraw(&output);
                 }
             }
             Action::FocusColumnRight => {
                 if self
-                    .aether
+                    .ferron
                     .layout
                     .active_workspace()
                     .is_some_and(|workspace| workspace.floating_is_active())
                 {
                     self.snap_floating_window_to_side(true);
                 } else {
-                    self.aether.layout.focus_right();
+                    self.ferron.layout.focus_right();
                     self.maybe_warp_cursor_to_focus();
                 }
-                self.aether.layer_shell_on_demand_focus = None;
+                self.ferron.layer_shell_on_demand_focus = None;
                 // FIXME: granular
-                self.aether.queue_redraw_all();
+                self.ferron.queue_redraw_all();
             }
             Action::FocusColumnRightUnderMouse => {
-                if let Some((output, ws)) = self.aether.workspace_under_cursor(true) {
+                if let Some((output, ws)) = self.ferron.workspace_under_cursor(true) {
                     let ws_id = ws.id();
                     let ws = {
-                        let mut workspaces = self.aether.layout.workspaces_mut();
+                        let mut workspaces = self.ferron.layout.workspaces_mut();
                         workspaces.find(|ws| ws.id() == ws_id).unwrap()
                     };
                     ws.focus_right();
                     self.maybe_warp_cursor_to_focus();
-                    self.aether.layer_shell_on_demand_focus = None;
-                    self.aether.queue_redraw(&output);
+                    self.ferron.layer_shell_on_demand_focus = None;
+                    self.ferron.queue_redraw(&output);
                 }
             }
             Action::FocusColumnFirst => {
-                self.aether.layout.focus_column_first();
+                self.ferron.layout.focus_column_first();
                 self.maybe_warp_cursor_to_focus();
-                self.aether.layer_shell_on_demand_focus = None;
+                self.ferron.layer_shell_on_demand_focus = None;
                 // FIXME: granular
-                self.aether.queue_redraw_all();
+                self.ferron.queue_redraw_all();
             }
             Action::FocusColumnLast => {
-                self.aether.layout.focus_column_last();
+                self.ferron.layout.focus_column_last();
                 self.maybe_warp_cursor_to_focus();
-                self.aether.layer_shell_on_demand_focus = None;
+                self.ferron.layer_shell_on_demand_focus = None;
                 // FIXME: granular
-                self.aether.queue_redraw_all();
+                self.ferron.queue_redraw_all();
             }
             Action::FocusColumnRightOrFirst => {
-                self.aether.layout.focus_column_right_or_first();
+                self.ferron.layout.focus_column_right_or_first();
                 self.maybe_warp_cursor_to_focus();
-                self.aether.layer_shell_on_demand_focus = None;
+                self.ferron.layer_shell_on_demand_focus = None;
                 // FIXME: granular
-                self.aether.queue_redraw_all();
+                self.ferron.queue_redraw_all();
             }
             Action::FocusColumnLeftOrLast => {
-                self.aether.layout.focus_column_left_or_last();
+                self.ferron.layout.focus_column_left_or_last();
                 self.maybe_warp_cursor_to_focus();
-                self.aether.layer_shell_on_demand_focus = None;
+                self.ferron.layer_shell_on_demand_focus = None;
                 // FIXME: granular
-                self.aether.queue_redraw_all();
+                self.ferron.queue_redraw_all();
             }
             Action::FocusColumn(index) => {
-                self.aether.layout.focus_column(index);
+                self.ferron.layout.focus_column(index);
                 self.maybe_warp_cursor_to_focus();
-                self.aether.layer_shell_on_demand_focus = None;
+                self.ferron.layer_shell_on_demand_focus = None;
                 // FIXME: granular
-                self.aether.queue_redraw_all();
+                self.ferron.queue_redraw_all();
             }
             Action::FocusWindowOrMonitorUp => {
-                if let Some(output) = self.aether.output_up() {
-                    if self.aether.layout.focus_window_up_or_output(&output)
+                if let Some(output) = self.ferron.output_up() {
+                    if self.ferron.layout.focus_window_up_or_output(&output)
                         && !self.maybe_warp_cursor_to_focus_centered()
                     {
                         self.move_cursor_to_output(&output);
@@ -1576,17 +1576,17 @@ impl State {
                         self.maybe_warp_cursor_to_focus();
                     }
                 } else {
-                    self.aether.layout.focus_up();
+                    self.ferron.layout.focus_up();
                     self.maybe_warp_cursor_to_focus();
                 }
-                self.aether.layer_shell_on_demand_focus = None;
+                self.ferron.layer_shell_on_demand_focus = None;
 
                 // FIXME: granular
-                self.aether.queue_redraw_all();
+                self.ferron.queue_redraw_all();
             }
             Action::FocusWindowOrMonitorDown => {
-                if let Some(output) = self.aether.output_down() {
-                    if self.aether.layout.focus_window_down_or_output(&output)
+                if let Some(output) = self.ferron.output_down() {
+                    if self.ferron.layout.focus_window_down_or_output(&output)
                         && !self.maybe_warp_cursor_to_focus_centered()
                     {
                         self.move_cursor_to_output(&output);
@@ -1594,17 +1594,17 @@ impl State {
                         self.maybe_warp_cursor_to_focus();
                     }
                 } else {
-                    self.aether.layout.focus_down();
+                    self.ferron.layout.focus_down();
                     self.maybe_warp_cursor_to_focus();
                 }
-                self.aether.layer_shell_on_demand_focus = None;
+                self.ferron.layer_shell_on_demand_focus = None;
 
                 // FIXME: granular
-                self.aether.queue_redraw_all();
+                self.ferron.queue_redraw_all();
             }
             Action::FocusColumnOrMonitorLeft => {
-                if let Some(output) = self.aether.output_left() {
-                    if self.aether.layout.focus_column_left_or_output(&output)
+                if let Some(output) = self.ferron.output_left() {
+                    if self.ferron.layout.focus_column_left_or_output(&output)
                         && !self.maybe_warp_cursor_to_focus_centered()
                     {
                         self.move_cursor_to_output(&output);
@@ -1612,17 +1612,17 @@ impl State {
                         self.maybe_warp_cursor_to_focus();
                     }
                 } else {
-                    self.aether.layout.focus_left();
+                    self.ferron.layout.focus_left();
                     self.maybe_warp_cursor_to_focus();
                 }
-                self.aether.layer_shell_on_demand_focus = None;
+                self.ferron.layer_shell_on_demand_focus = None;
 
                 // FIXME: granular
-                self.aether.queue_redraw_all();
+                self.ferron.queue_redraw_all();
             }
             Action::FocusColumnOrMonitorRight => {
-                if let Some(output) = self.aether.output_right() {
-                    if self.aether.layout.focus_column_right_or_output(&output)
+                if let Some(output) = self.ferron.output_right() {
+                    if self.ferron.layout.focus_column_right_or_output(&output)
                         && !self.maybe_warp_cursor_to_focus_centered()
                     {
                         self.move_cursor_to_output(&output);
@@ -1630,145 +1630,145 @@ impl State {
                         self.maybe_warp_cursor_to_focus();
                     }
                 } else {
-                    self.aether.layout.focus_right();
+                    self.ferron.layout.focus_right();
                     self.maybe_warp_cursor_to_focus();
                 }
-                self.aether.layer_shell_on_demand_focus = None;
+                self.ferron.layer_shell_on_demand_focus = None;
 
                 // FIXME: granular
-                self.aether.queue_redraw_all();
+                self.ferron.queue_redraw_all();
             }
             Action::FocusWindowDown => {
                 let focused_maximized = self
-                    .aether
+                    .ferron
                     .layout
                     .focus()
                     .is_some_and(|window| window.pending_sizing_mode().is_maximized());
                 if focused_maximized {
-                    if let Some(window) = self.aether.layout.focus() {
+                    if let Some(window) = self.ferron.layout.focus() {
                         let id = window.window.clone();
-                        self.aether.layout.set_maximized(&id, false);
+                        self.ferron.layout.set_maximized(&id, false);
                     }
                 } else if self
-                    .aether
+                    .ferron
                     .layout
                     .active_workspace()
                     .is_some_and(|workspace| workspace.floating_is_active())
                 {
                     self.snap_floating_window_to_corner(true);
                 } else {
-                    self.aether.layout.focus_down();
+                    self.ferron.layout.focus_down();
                     self.maybe_warp_cursor_to_focus();
                 }
-                self.aether.layer_shell_on_demand_focus = None;
+                self.ferron.layer_shell_on_demand_focus = None;
                 // FIXME: granular
-                self.aether.queue_redraw_all();
+                self.ferron.queue_redraw_all();
             }
             Action::FocusWindowUp => {
                 if self
-                    .aether
+                    .ferron
                     .layout
                     .active_workspace()
                     .is_some_and(|workspace| workspace.floating_is_active())
                 {
                     self.snap_floating_window_to_corner(false);
                 } else {
-                    self.aether.layout.focus_up();
+                    self.ferron.layout.focus_up();
                     self.maybe_warp_cursor_to_focus();
                 }
-                self.aether.layer_shell_on_demand_focus = None;
+                self.ferron.layer_shell_on_demand_focus = None;
                 // FIXME: granular
-                self.aether.queue_redraw_all();
+                self.ferron.queue_redraw_all();
             }
             Action::FocusWindowDownOrColumnLeft => {
-                self.aether.layout.focus_down_or_left();
+                self.ferron.layout.focus_down_or_left();
                 self.maybe_warp_cursor_to_focus();
-                self.aether.layer_shell_on_demand_focus = None;
+                self.ferron.layer_shell_on_demand_focus = None;
                 // FIXME: granular
-                self.aether.queue_redraw_all();
+                self.ferron.queue_redraw_all();
             }
             Action::FocusWindowDownOrColumnRight => {
-                self.aether.layout.focus_down_or_right();
+                self.ferron.layout.focus_down_or_right();
                 self.maybe_warp_cursor_to_focus();
-                self.aether.layer_shell_on_demand_focus = None;
+                self.ferron.layer_shell_on_demand_focus = None;
                 // FIXME: granular
-                self.aether.queue_redraw_all();
+                self.ferron.queue_redraw_all();
             }
             Action::FocusWindowUpOrColumnLeft => {
-                self.aether.layout.focus_up_or_left();
+                self.ferron.layout.focus_up_or_left();
                 self.maybe_warp_cursor_to_focus();
-                self.aether.layer_shell_on_demand_focus = None;
+                self.ferron.layer_shell_on_demand_focus = None;
                 // FIXME: granular
-                self.aether.queue_redraw_all();
+                self.ferron.queue_redraw_all();
             }
             Action::FocusWindowUpOrColumnRight => {
-                self.aether.layout.focus_up_or_right();
+                self.ferron.layout.focus_up_or_right();
                 self.maybe_warp_cursor_to_focus();
-                self.aether.layer_shell_on_demand_focus = None;
+                self.ferron.layer_shell_on_demand_focus = None;
                 // FIXME: granular
-                self.aether.queue_redraw_all();
+                self.ferron.queue_redraw_all();
             }
             Action::FocusWindowOrWorkspaceDown => {
-                self.aether.layout.focus_window_or_workspace_down();
+                self.ferron.layout.focus_window_or_workspace_down();
                 self.maybe_warp_cursor_to_focus();
-                self.aether.layer_shell_on_demand_focus = None;
+                self.ferron.layer_shell_on_demand_focus = None;
                 // FIXME: granular
-                self.aether.queue_redraw_all();
+                self.ferron.queue_redraw_all();
             }
             Action::FocusWindowOrWorkspaceUp => {
-                self.aether.layout.focus_window_or_workspace_up();
+                self.ferron.layout.focus_window_or_workspace_up();
                 self.maybe_warp_cursor_to_focus();
-                self.aether.layer_shell_on_demand_focus = None;
+                self.ferron.layer_shell_on_demand_focus = None;
                 // FIXME: granular
-                self.aether.queue_redraw_all();
+                self.ferron.queue_redraw_all();
             }
             Action::FocusWindowTop => {
-                self.aether.layout.focus_window_top();
+                self.ferron.layout.focus_window_top();
                 self.maybe_warp_cursor_to_focus();
-                self.aether.layer_shell_on_demand_focus = None;
+                self.ferron.layer_shell_on_demand_focus = None;
                 // FIXME: granular
-                self.aether.queue_redraw_all();
+                self.ferron.queue_redraw_all();
             }
             Action::FocusWindowBottom => {
-                self.aether.layout.focus_window_bottom();
+                self.ferron.layout.focus_window_bottom();
                 self.maybe_warp_cursor_to_focus();
-                self.aether.layer_shell_on_demand_focus = None;
+                self.ferron.layer_shell_on_demand_focus = None;
                 // FIXME: granular
-                self.aether.queue_redraw_all();
+                self.ferron.queue_redraw_all();
             }
             Action::FocusWindowDownOrTop => {
-                self.aether.layout.focus_window_down_or_top();
+                self.ferron.layout.focus_window_down_or_top();
                 self.maybe_warp_cursor_to_focus();
-                self.aether.layer_shell_on_demand_focus = None;
+                self.ferron.layer_shell_on_demand_focus = None;
                 // FIXME: granular
-                self.aether.queue_redraw_all();
+                self.ferron.queue_redraw_all();
             }
             Action::FocusWindowUpOrBottom => {
-                self.aether.layout.focus_window_up_or_bottom();
+                self.ferron.layout.focus_window_up_or_bottom();
                 self.maybe_warp_cursor_to_focus();
-                self.aether.layer_shell_on_demand_focus = None;
+                self.ferron.layer_shell_on_demand_focus = None;
                 // FIXME: granular
-                self.aether.queue_redraw_all();
+                self.ferron.queue_redraw_all();
             }
             Action::MoveWindowToWorkspaceDown(focus) => {
-                self.aether.layout.move_to_workspace_down(focus);
+                self.ferron.layout.move_to_workspace_down(focus);
                 self.maybe_warp_cursor_to_focus();
                 // FIXME: granular
-                self.aether.queue_redraw_all();
+                self.ferron.queue_redraw_all();
             }
             Action::MoveWindowToWorkspaceUp(focus) => {
-                self.aether.layout.move_to_workspace_up(focus);
+                self.ferron.layout.move_to_workspace_up(focus);
                 self.maybe_warp_cursor_to_focus();
                 // FIXME: granular
-                self.aether.queue_redraw_all();
+                self.ferron.queue_redraw_all();
             }
             Action::MoveWindowToWorkspace(reference, focus) => {
                 if let Some((mut output, index)) =
-                    self.aether.find_output_and_workspace_index(reference)
+                    self.ferron.find_output_and_workspace_index(reference)
                 {
                     // The source output is always the active output, so if the target output is
                     // also the active output, we don't need to use move_to_output().
-                    if let Some(active) = self.aether.layout.active_output() {
+                    if let Some(active) = self.ferron.layout.active_output() {
                         if output.as_ref() == Some(active) {
                             output = None;
                         }
@@ -1781,7 +1781,7 @@ impl State {
                     };
 
                     if let Some(output) = output {
-                        self.aether
+                        self.ferron
                             .layout
                             .move_to_output(None, &output, Some(index), activate);
 
@@ -1793,12 +1793,12 @@ impl State {
                             self.maybe_warp_cursor_to_focus();
                         }
                     } else {
-                        self.aether.layout.move_to_workspace(None, index, activate);
+                        self.ferron.layout.move_to_workspace(None, index, activate);
                         self.maybe_warp_cursor_to_focus();
                     }
 
                     // FIXME: granular
-                    self.aether.queue_redraw_all();
+                    self.ferron.queue_redraw_all();
                 }
             }
             Action::MoveWindowToWorkspaceById {
@@ -1807,12 +1807,12 @@ impl State {
                 focus,
             } => {
                 let id = MappedId::specific(id);
-                if let Some(window) = self.aether.find_window_by_id(id) {
+                if let Some(window) = self.ferron.find_window_by_id(id) {
                     if let Some((output, index)) =
-                        self.aether.find_output_and_workspace_index(reference)
+                        self.ferron.find_output_and_workspace_index(reference)
                     {
                         let target_was_active = self
-                            .aether
+                            .ferron
                             .layout
                             .active_output()
                             .is_some_and(|active| output.as_ref() == Some(active));
@@ -1824,7 +1824,7 @@ impl State {
                         };
 
                         if let Some(output) = output {
-                            self.aether.layout.move_to_output(
+                            self.ferron.layout.move_to_output(
                                 Some(&window),
                                 &output,
                                 Some(index),
@@ -1834,477 +1834,477 @@ impl State {
                             // If the active output changed (window was moved and focused).
                             #[allow(clippy::collapsible_if)]
                             if !target_was_active
-                                && self.aether.layout.active_output() == Some(&output)
+                                && self.ferron.layout.active_output() == Some(&output)
                             {
                                 if !self.maybe_warp_cursor_to_focus_centered() {
                                     self.move_cursor_to_output(&output);
                                 }
                             }
                         } else {
-                            self.aether
+                            self.ferron
                                 .layout
                                 .move_to_workspace(Some(&window), index, activate);
 
                             // If we focused the target window.
-                            let new_focus = self.aether.layout.focus();
+                            let new_focus = self.ferron.layout.focus();
                             if new_focus.is_some_and(|win| win.window == window) {
                                 self.maybe_warp_cursor_to_focus();
                             }
                         }
 
                         // FIXME: granular
-                        self.aether.queue_redraw_all();
+                        self.ferron.queue_redraw_all();
                     }
                 }
             }
             Action::MoveColumnToWorkspaceDown(focus) => {
-                self.aether.layout.move_column_to_workspace_down(focus);
+                self.ferron.layout.move_column_to_workspace_down(focus);
                 self.maybe_warp_cursor_to_focus();
                 // FIXME: granular
-                self.aether.queue_redraw_all();
+                self.ferron.queue_redraw_all();
             }
             Action::MoveColumnToWorkspaceUp(focus) => {
-                self.aether.layout.move_column_to_workspace_up(focus);
+                self.ferron.layout.move_column_to_workspace_up(focus);
                 self.maybe_warp_cursor_to_focus();
                 // FIXME: granular
-                self.aether.queue_redraw_all();
+                self.ferron.queue_redraw_all();
             }
             Action::MoveColumnToWorkspace(reference, focus) => {
                 if let Some((mut output, index)) =
-                    self.aether.find_output_and_workspace_index(reference)
+                    self.ferron.find_output_and_workspace_index(reference)
                 {
-                    if let Some(active) = self.aether.layout.active_output() {
+                    if let Some(active) = self.ferron.layout.active_output() {
                         if output.as_ref() == Some(active) {
                             output = None;
                         }
                     }
 
                     if let Some(output) = output {
-                        self.aether
+                        self.ferron
                             .layout
                             .move_column_to_output(&output, Some(index), focus);
                         if focus && !self.maybe_warp_cursor_to_focus_centered() {
                             self.move_cursor_to_output(&output);
                         }
                     } else {
-                        self.aether.layout.move_column_to_workspace(index, focus);
+                        self.ferron.layout.move_column_to_workspace(index, focus);
                         if focus {
                             self.maybe_warp_cursor_to_focus();
                         }
                     }
 
                     // FIXME: granular
-                    self.aether.queue_redraw_all();
+                    self.ferron.queue_redraw_all();
                 }
             }
             Action::MoveColumnToIndex(idx) => {
-                self.aether.layout.move_column_to_index(idx);
+                self.ferron.layout.move_column_to_index(idx);
                 self.maybe_warp_cursor_to_focus();
                 // FIXME: granular
-                self.aether.queue_redraw_all();
+                self.ferron.queue_redraw_all();
             }
             Action::FocusWorkspaceDown => {
-                self.aether.layout.switch_workspace_down();
+                self.ferron.layout.switch_workspace_down();
                 self.maybe_warp_cursor_to_focus();
-                self.aether.layer_shell_on_demand_focus = None;
+                self.ferron.layer_shell_on_demand_focus = None;
                 // FIXME: granular
-                self.aether.queue_redraw_all();
+                self.ferron.queue_redraw_all();
             }
             Action::FocusWorkspaceDownUnderMouse => {
-                if let Some(output) = self.aether.output_under_cursor() {
-                    if let Some(mon) = self.aether.layout.monitor_for_output_mut(&output) {
+                if let Some(output) = self.ferron.output_under_cursor() {
+                    if let Some(mon) = self.ferron.layout.monitor_for_output_mut(&output) {
                         mon.switch_workspace_down();
                         self.maybe_warp_cursor_to_focus();
-                        self.aether.layer_shell_on_demand_focus = None;
-                        self.aether.queue_redraw(&output);
+                        self.ferron.layer_shell_on_demand_focus = None;
+                        self.ferron.queue_redraw(&output);
                     }
                 }
             }
             Action::FocusWorkspaceUp => {
-                self.aether.layout.switch_workspace_up();
+                self.ferron.layout.switch_workspace_up();
                 self.maybe_warp_cursor_to_focus();
-                self.aether.layer_shell_on_demand_focus = None;
+                self.ferron.layer_shell_on_demand_focus = None;
                 // FIXME: granular
-                self.aether.queue_redraw_all();
+                self.ferron.queue_redraw_all();
             }
             Action::FocusWorkspaceUpUnderMouse => {
-                if let Some(output) = self.aether.output_under_cursor() {
-                    if let Some(mon) = self.aether.layout.monitor_for_output_mut(&output) {
+                if let Some(output) = self.ferron.output_under_cursor() {
+                    if let Some(mon) = self.ferron.layout.monitor_for_output_mut(&output) {
                         mon.switch_workspace_up();
                         self.maybe_warp_cursor_to_focus();
-                        self.aether.layer_shell_on_demand_focus = None;
-                        self.aether.queue_redraw(&output);
+                        self.ferron.layer_shell_on_demand_focus = None;
+                        self.ferron.queue_redraw(&output);
                     }
                 }
             }
             Action::FocusWorkspace(reference) => {
                 if let Some((mut output, index)) =
-                    self.aether.find_output_and_workspace_index(reference)
+                    self.ferron.find_output_and_workspace_index(reference)
                 {
-                    if let Some(active) = self.aether.layout.active_output() {
+                    if let Some(active) = self.ferron.layout.active_output() {
                         if output.as_ref() == Some(active) {
                             output = None;
                         }
                     }
 
                     if let Some(output) = output {
-                        self.aether.layout.focus_output(&output);
-                        self.aether.layout.switch_workspace(index);
+                        self.ferron.layout.focus_output(&output);
+                        self.ferron.layout.switch_workspace(index);
                         if !self.maybe_warp_cursor_to_focus_centered() {
                             self.move_cursor_to_output(&output);
                         }
                     } else {
-                        let config = &self.aether.config;
+                        let config = &self.ferron.config;
                         if config.borrow().input.workspace_auto_back_and_forth {
-                            self.aether.layout.switch_workspace_auto_back_and_forth(index);
+                            self.ferron.layout.switch_workspace_auto_back_and_forth(index);
                         } else {
-                            self.aether.layout.switch_workspace(index);
+                            self.ferron.layout.switch_workspace(index);
                         }
                         self.maybe_warp_cursor_to_focus();
                     }
-                    self.aether.layer_shell_on_demand_focus = None;
+                    self.ferron.layer_shell_on_demand_focus = None;
 
                     // FIXME: granular
-                    self.aether.queue_redraw_all();
+                    self.ferron.queue_redraw_all();
                 }
             }
             Action::FocusWorkspacePrevious => {
-                self.aether.layout.switch_workspace_previous();
+                self.ferron.layout.switch_workspace_previous();
                 self.maybe_warp_cursor_to_focus();
-                self.aether.layer_shell_on_demand_focus = None;
+                self.ferron.layer_shell_on_demand_focus = None;
                 // FIXME: granular
-                self.aether.queue_redraw_all();
+                self.ferron.queue_redraw_all();
             }
             Action::MoveWorkspaceDown => {
-                self.aether.layout.move_workspace_down();
+                self.ferron.layout.move_workspace_down();
                 // FIXME: granular
-                self.aether.queue_redraw_all();
+                self.ferron.queue_redraw_all();
             }
             Action::MoveWorkspaceUp => {
-                self.aether.layout.move_workspace_up();
+                self.ferron.layout.move_workspace_up();
                 // FIXME: granular
-                self.aether.queue_redraw_all();
+                self.ferron.queue_redraw_all();
             }
             Action::MoveWorkspaceToIndex(new_idx) => {
                 let new_idx = new_idx.saturating_sub(1);
-                self.aether.layout.move_workspace_to_idx(None, new_idx);
+                self.ferron.layout.move_workspace_to_idx(None, new_idx);
                 // FIXME: granular
-                self.aether.queue_redraw_all();
+                self.ferron.queue_redraw_all();
             }
             Action::MoveWorkspaceToIndexByRef { new_idx, reference } => {
-                if let Some(res) = self.aether.find_output_and_workspace_index(reference) {
+                if let Some(res) = self.ferron.find_output_and_workspace_index(reference) {
                     let new_idx = new_idx.saturating_sub(1);
-                    self.aether.layout.move_workspace_to_idx(Some(res), new_idx);
+                    self.ferron.layout.move_workspace_to_idx(Some(res), new_idx);
                     // FIXME: granular
-                    self.aether.queue_redraw_all();
+                    self.ferron.queue_redraw_all();
                 }
             }
             Action::SetWorkspaceName(name) => {
-                self.aether.layout.set_workspace_name(name, None);
+                self.ferron.layout.set_workspace_name(name, None);
             }
             Action::SetWorkspaceNameByRef { name, reference } => {
-                self.aether.layout.set_workspace_name(name, Some(reference));
+                self.ferron.layout.set_workspace_name(name, Some(reference));
             }
             Action::UnsetWorkspaceName => {
-                self.aether.layout.unset_workspace_name(None);
+                self.ferron.layout.unset_workspace_name(None);
             }
             Action::UnsetWorkSpaceNameByRef(reference) => {
-                self.aether.layout.unset_workspace_name(Some(reference));
+                self.ferron.layout.unset_workspace_name(Some(reference));
             }
             Action::ConsumeWindowIntoColumn => {
-                self.aether.layout.consume_into_column();
+                self.ferron.layout.consume_into_column();
                 // This does not cause immediate focus or window size change, so warping mouse to
                 // focus won't do anything here.
                 // FIXME: granular
-                self.aether.queue_redraw_all();
+                self.ferron.queue_redraw_all();
             }
             Action::ExpelWindowFromColumn => {
-                self.aether.layout.expel_from_column();
+                self.ferron.layout.expel_from_column();
                 self.maybe_warp_cursor_to_focus();
                 // FIXME: granular
-                self.aether.queue_redraw_all();
+                self.ferron.queue_redraw_all();
             }
             Action::SwapWindowRight => {
-                self.aether
+                self.ferron
                     .layout
                     .swap_window_in_direction(ScrollDirection::Right);
                 self.maybe_warp_cursor_to_focus();
                 // FIXME: granular
-                self.aether.queue_redraw_all();
+                self.ferron.queue_redraw_all();
             }
             Action::SwapWindowLeft => {
-                self.aether
+                self.ferron
                     .layout
                     .swap_window_in_direction(ScrollDirection::Left);
                 self.maybe_warp_cursor_to_focus();
                 // FIXME: granular
-                self.aether.queue_redraw_all();
+                self.ferron.queue_redraw_all();
             }
             Action::ToggleColumnTabbedDisplay => {
-                self.aether.layout.toggle_column_tabbed_display();
+                self.ferron.layout.toggle_column_tabbed_display();
                 self.maybe_warp_cursor_to_focus();
                 // FIXME: granular
-                self.aether.queue_redraw_all();
+                self.ferron.queue_redraw_all();
             }
             Action::SetColumnDisplay(display) => {
-                self.aether.layout.set_column_display(display);
+                self.ferron.layout.set_column_display(display);
                 self.maybe_warp_cursor_to_focus();
                 // FIXME: granular
-                self.aether.queue_redraw_all();
+                self.ferron.queue_redraw_all();
             }
             Action::SwitchPresetColumnWidth => {
-                self.aether.layout.toggle_width(true);
+                self.ferron.layout.toggle_width(true);
             }
             Action::SwitchPresetColumnWidthBack => {
-                self.aether.layout.toggle_width(false);
+                self.ferron.layout.toggle_width(false);
             }
             Action::SwitchPresetWindowWidth => {
-                self.aether.layout.toggle_window_width(None, true);
+                self.ferron.layout.toggle_window_width(None, true);
             }
             Action::SwitchPresetWindowWidthBack => {
-                self.aether.layout.toggle_window_width(None, false);
+                self.ferron.layout.toggle_window_width(None, false);
             }
             Action::SwitchPresetWindowWidthById(id) => {
                 let id = MappedId::specific(id);
-                if let Some(window) = self.aether.find_window_by_id(id) {
-                    self.aether.layout.toggle_window_width(Some(&window), true);
+                if let Some(window) = self.ferron.find_window_by_id(id) {
+                    self.ferron.layout.toggle_window_width(Some(&window), true);
                 }
             }
             Action::SwitchPresetWindowWidthBackById(id) => {
                 let id = MappedId::specific(id);
-                if let Some(window) = self.aether.find_window_by_id(id) {
-                    self.aether.layout.toggle_window_width(Some(&window), false);
+                if let Some(window) = self.ferron.find_window_by_id(id) {
+                    self.ferron.layout.toggle_window_width(Some(&window), false);
                 }
             }
             Action::SwitchPresetWindowHeight => {
-                self.aether.layout.toggle_window_height(None, true);
+                self.ferron.layout.toggle_window_height(None, true);
             }
             Action::SwitchPresetWindowHeightBack => {
-                self.aether.layout.toggle_window_height(None, false);
+                self.ferron.layout.toggle_window_height(None, false);
             }
             Action::SwitchPresetWindowHeightById(id) => {
                 let id = MappedId::specific(id);
-                if let Some(window) = self.aether.find_window_by_id(id) {
-                    self.aether.layout.toggle_window_height(Some(&window), true);
+                if let Some(window) = self.ferron.find_window_by_id(id) {
+                    self.ferron.layout.toggle_window_height(Some(&window), true);
                 }
             }
             Action::SwitchPresetWindowHeightBackById(id) => {
                 let id = MappedId::specific(id);
-                if let Some(window) = self.aether.find_window_by_id(id) {
-                    self.aether.layout.toggle_window_height(Some(&window), false);
+                if let Some(window) = self.ferron.find_window_by_id(id) {
+                    self.ferron.layout.toggle_window_height(Some(&window), false);
                 }
             }
             Action::CenterColumn => {
-                self.aether.layout.center_column();
+                self.ferron.layout.center_column();
                 // FIXME: granular
-                self.aether.queue_redraw_all();
+                self.ferron.queue_redraw_all();
             }
             Action::CenterWindow => {
-                self.aether.layout.center_window(None);
+                self.ferron.layout.center_window(None);
                 // FIXME: granular
-                self.aether.queue_redraw_all();
+                self.ferron.queue_redraw_all();
             }
             Action::CenterWindowById(id) => {
                 let id = MappedId::specific(id);
-                if let Some(window) = self.aether.find_window_by_id(id) {
-                    self.aether.layout.center_window(Some(&window));
+                if let Some(window) = self.ferron.find_window_by_id(id) {
+                    self.ferron.layout.center_window(Some(&window));
                     // FIXME: granular
-                    self.aether.queue_redraw_all();
+                    self.ferron.queue_redraw_all();
                 }
             }
             Action::CenterVisibleColumns => {
-                self.aether.layout.center_visible_columns();
+                self.ferron.layout.center_visible_columns();
                 // FIXME: granular
-                self.aether.queue_redraw_all();
+                self.ferron.queue_redraw_all();
             }
             Action::MaximizeColumn => {
-                self.aether.layout.toggle_full_width();
+                self.ferron.layout.toggle_full_width();
             }
             Action::MaximizeWindowToEdges => {
-                let focus = self.aether.layout.focus().map(|m| m.window.clone());
+                let focus = self.ferron.layout.focus().map(|m| m.window.clone());
                 if let Some(window) = focus {
-                    self.aether.layout.toggle_maximized(&window);
+                    self.ferron.layout.toggle_maximized(&window);
                     // FIXME: granular
-                    self.aether.queue_redraw_all();
+                    self.ferron.queue_redraw_all();
                 }
             }
             Action::MaximizeWindowToEdgesById(id) => {
                 let id = MappedId::specific(id);
-                if let Some(window) = self.aether.find_window_by_id(id) {
-                    self.aether.layout.toggle_maximized(&window);
+                if let Some(window) = self.ferron.find_window_by_id(id) {
+                    self.ferron.layout.toggle_maximized(&window);
                     // FIXME: granular
-                    self.aether.queue_redraw_all();
+                    self.ferron.queue_redraw_all();
                 }
             }
             Action::FocusMonitorLeft => {
-                if let Some(output) = self.aether.output_left() {
-                    self.aether.layout.focus_output(&output);
+                if let Some(output) = self.ferron.output_left() {
+                    self.ferron.layout.focus_output(&output);
                     if !self.maybe_warp_cursor_to_focus_centered() {
                         self.move_cursor_to_output(&output);
                     }
-                    self.aether.layer_shell_on_demand_focus = None;
+                    self.ferron.layer_shell_on_demand_focus = None;
                 }
             }
             Action::FocusMonitorRight => {
-                if let Some(output) = self.aether.output_right() {
-                    self.aether.layout.focus_output(&output);
+                if let Some(output) = self.ferron.output_right() {
+                    self.ferron.layout.focus_output(&output);
                     if !self.maybe_warp_cursor_to_focus_centered() {
                         self.move_cursor_to_output(&output);
                     }
-                    self.aether.layer_shell_on_demand_focus = None;
+                    self.ferron.layer_shell_on_demand_focus = None;
                 }
             }
             Action::FocusMonitorDown => {
-                if let Some(output) = self.aether.output_down() {
-                    self.aether.layout.focus_output(&output);
+                if let Some(output) = self.ferron.output_down() {
+                    self.ferron.layout.focus_output(&output);
                     if !self.maybe_warp_cursor_to_focus_centered() {
                         self.move_cursor_to_output(&output);
                     }
-                    self.aether.layer_shell_on_demand_focus = None;
+                    self.ferron.layer_shell_on_demand_focus = None;
                 }
             }
             Action::FocusMonitorUp => {
-                if let Some(output) = self.aether.output_up() {
-                    self.aether.layout.focus_output(&output);
+                if let Some(output) = self.ferron.output_up() {
+                    self.ferron.layout.focus_output(&output);
                     if !self.maybe_warp_cursor_to_focus_centered() {
                         self.move_cursor_to_output(&output);
                     }
-                    self.aether.layer_shell_on_demand_focus = None;
+                    self.ferron.layer_shell_on_demand_focus = None;
                 }
             }
             Action::FocusMonitorPrevious => {
-                if let Some(output) = self.aether.output_previous() {
-                    self.aether.layout.focus_output(&output);
+                if let Some(output) = self.ferron.output_previous() {
+                    self.ferron.layout.focus_output(&output);
                     if !self.maybe_warp_cursor_to_focus_centered() {
                         self.move_cursor_to_output(&output);
                     }
-                    self.aether.layer_shell_on_demand_focus = None;
+                    self.ferron.layer_shell_on_demand_focus = None;
                 }
             }
             Action::FocusMonitorNext => {
-                if let Some(output) = self.aether.output_next() {
-                    self.aether.layout.focus_output(&output);
+                if let Some(output) = self.ferron.output_next() {
+                    self.ferron.layout.focus_output(&output);
                     if !self.maybe_warp_cursor_to_focus_centered() {
                         self.move_cursor_to_output(&output);
                     }
-                    self.aether.layer_shell_on_demand_focus = None;
+                    self.ferron.layer_shell_on_demand_focus = None;
                 }
             }
             Action::FocusMonitor(output) => {
-                if let Some(output) = self.aether.output_by_name_match(&output).cloned() {
-                    self.aether.layout.focus_output(&output);
+                if let Some(output) = self.ferron.output_by_name_match(&output).cloned() {
+                    self.ferron.layout.focus_output(&output);
                     if !self.maybe_warp_cursor_to_focus_centered() {
                         self.move_cursor_to_output(&output);
                     }
-                    self.aether.layer_shell_on_demand_focus = None;
+                    self.ferron.layer_shell_on_demand_focus = None;
                 }
             }
             Action::MoveWindowToMonitorLeft => {
-                if let Some(current_output) = self.aether.screenshot_ui.selection_output() {
-                    if let Some(target_output) = self.aether.output_left_of(current_output) {
+                if let Some(current_output) = self.ferron.screenshot_ui.selection_output() {
+                    if let Some(target_output) = self.ferron.output_left_of(current_output) {
                         self.move_cursor_to_output(&target_output);
-                        self.aether.screenshot_ui.move_to_output(target_output);
+                        self.ferron.screenshot_ui.move_to_output(target_output);
                     }
-                } else if let Some(output) = self.aether.output_left() {
-                    self.aether
+                } else if let Some(output) = self.ferron.output_left() {
+                    self.ferron
                         .layout
                         .move_to_output(None, &output, None, ActivateWindow::Smart);
-                    self.aether.layout.focus_output(&output);
+                    self.ferron.layout.focus_output(&output);
                     if !self.maybe_warp_cursor_to_focus_centered() {
                         self.move_cursor_to_output(&output);
                     }
                 }
             }
             Action::MoveWindowToMonitorRight => {
-                if let Some(current_output) = self.aether.screenshot_ui.selection_output() {
-                    if let Some(target_output) = self.aether.output_right_of(current_output) {
+                if let Some(current_output) = self.ferron.screenshot_ui.selection_output() {
+                    if let Some(target_output) = self.ferron.output_right_of(current_output) {
                         self.move_cursor_to_output(&target_output);
-                        self.aether.screenshot_ui.move_to_output(target_output);
+                        self.ferron.screenshot_ui.move_to_output(target_output);
                     }
-                } else if let Some(output) = self.aether.output_right() {
-                    self.aether
+                } else if let Some(output) = self.ferron.output_right() {
+                    self.ferron
                         .layout
                         .move_to_output(None, &output, None, ActivateWindow::Smart);
-                    self.aether.layout.focus_output(&output);
+                    self.ferron.layout.focus_output(&output);
                     if !self.maybe_warp_cursor_to_focus_centered() {
                         self.move_cursor_to_output(&output);
                     }
                 }
             }
             Action::MoveWindowToMonitorDown => {
-                if let Some(current_output) = self.aether.screenshot_ui.selection_output() {
-                    if let Some(target_output) = self.aether.output_down_of(current_output) {
+                if let Some(current_output) = self.ferron.screenshot_ui.selection_output() {
+                    if let Some(target_output) = self.ferron.output_down_of(current_output) {
                         self.move_cursor_to_output(&target_output);
-                        self.aether.screenshot_ui.move_to_output(target_output);
+                        self.ferron.screenshot_ui.move_to_output(target_output);
                     }
-                } else if let Some(output) = self.aether.output_down() {
-                    self.aether
+                } else if let Some(output) = self.ferron.output_down() {
+                    self.ferron
                         .layout
                         .move_to_output(None, &output, None, ActivateWindow::Smart);
-                    self.aether.layout.focus_output(&output);
+                    self.ferron.layout.focus_output(&output);
                     if !self.maybe_warp_cursor_to_focus_centered() {
                         self.move_cursor_to_output(&output);
                     }
                 }
             }
             Action::MoveWindowToMonitorUp => {
-                if let Some(current_output) = self.aether.screenshot_ui.selection_output() {
-                    if let Some(target_output) = self.aether.output_up_of(current_output) {
+                if let Some(current_output) = self.ferron.screenshot_ui.selection_output() {
+                    if let Some(target_output) = self.ferron.output_up_of(current_output) {
                         self.move_cursor_to_output(&target_output);
-                        self.aether.screenshot_ui.move_to_output(target_output);
+                        self.ferron.screenshot_ui.move_to_output(target_output);
                     }
-                } else if let Some(output) = self.aether.output_up() {
-                    self.aether
+                } else if let Some(output) = self.ferron.output_up() {
+                    self.ferron
                         .layout
                         .move_to_output(None, &output, None, ActivateWindow::Smart);
-                    self.aether.layout.focus_output(&output);
+                    self.ferron.layout.focus_output(&output);
                     if !self.maybe_warp_cursor_to_focus_centered() {
                         self.move_cursor_to_output(&output);
                     }
                 }
             }
             Action::MoveWindowToMonitorPrevious => {
-                if let Some(current_output) = self.aether.screenshot_ui.selection_output() {
-                    if let Some(target_output) = self.aether.output_previous_of(current_output) {
+                if let Some(current_output) = self.ferron.screenshot_ui.selection_output() {
+                    if let Some(target_output) = self.ferron.output_previous_of(current_output) {
                         self.move_cursor_to_output(&target_output);
-                        self.aether.screenshot_ui.move_to_output(target_output);
+                        self.ferron.screenshot_ui.move_to_output(target_output);
                     }
-                } else if let Some(output) = self.aether.output_previous() {
-                    self.aether
+                } else if let Some(output) = self.ferron.output_previous() {
+                    self.ferron
                         .layout
                         .move_to_output(None, &output, None, ActivateWindow::Smart);
-                    self.aether.layout.focus_output(&output);
+                    self.ferron.layout.focus_output(&output);
                     if !self.maybe_warp_cursor_to_focus_centered() {
                         self.move_cursor_to_output(&output);
                     }
                 }
             }
             Action::MoveWindowToMonitorNext => {
-                if let Some(current_output) = self.aether.screenshot_ui.selection_output() {
-                    if let Some(target_output) = self.aether.output_next_of(current_output) {
+                if let Some(current_output) = self.ferron.screenshot_ui.selection_output() {
+                    if let Some(target_output) = self.ferron.output_next_of(current_output) {
                         self.move_cursor_to_output(&target_output);
-                        self.aether.screenshot_ui.move_to_output(target_output);
+                        self.ferron.screenshot_ui.move_to_output(target_output);
                     }
-                } else if let Some(output) = self.aether.output_next() {
-                    self.aether
+                } else if let Some(output) = self.ferron.output_next() {
+                    self.ferron
                         .layout
                         .move_to_output(None, &output, None, ActivateWindow::Smart);
-                    self.aether.layout.focus_output(&output);
+                    self.ferron.layout.focus_output(&output);
                     if !self.maybe_warp_cursor_to_focus_centered() {
                         self.move_cursor_to_output(&output);
                     }
                 }
             }
             Action::MoveWindowToMonitor(output) => {
-                if let Some(output) = self.aether.output_by_name_match(&output).cloned() {
-                    if self.aether.screenshot_ui.is_open() {
+                if let Some(output) = self.ferron.output_by_name_match(&output).cloned() {
+                    if self.ferron.screenshot_ui.is_open() {
                         self.move_cursor_to_output(&output);
-                        self.aether.screenshot_ui.move_to_output(output);
+                        self.ferron.screenshot_ui.move_to_output(output);
                     } else {
-                        self.aether
+                        self.ferron
                             .layout
                             .move_to_output(None, &output, None, ActivateWindow::Smart);
-                        self.aether.layout.focus_output(&output);
+                        self.ferron.layout.focus_output(&output);
                         if !self.maybe_warp_cursor_to_focus_centered() {
                             self.move_cursor_to_output(&output);
                         }
@@ -2312,16 +2312,16 @@ impl State {
                 }
             }
             Action::MoveWindowToMonitorById { id, output } => {
-                if let Some(output) = self.aether.output_by_name_match(&output).cloned() {
+                if let Some(output) = self.ferron.output_by_name_match(&output).cloned() {
                     let id = MappedId::specific(id);
-                    if let Some(window) = self.aether.find_window_by_id(id) {
+                    if let Some(window) = self.ferron.find_window_by_id(id) {
                         let target_was_active = self
-                            .aether
+                            .ferron
                             .layout
                             .active_output()
                             .is_some_and(|active| output == *active);
 
-                        self.aether.layout.move_to_output(
+                        self.ferron.layout.move_to_output(
                             Some(&window),
                             &output,
                             None,
@@ -2330,7 +2330,7 @@ impl State {
 
                         // If the active output changed (window was moved and focused).
                         #[allow(clippy::collapsible_if)]
-                        if !target_was_active && self.aether.layout.active_output() == Some(&output) {
+                        if !target_was_active && self.ferron.layout.active_output() == Some(&output) {
                             if !self.maybe_warp_cursor_to_focus_centered() {
                                 self.move_cursor_to_output(&output);
                             }
@@ -2339,97 +2339,97 @@ impl State {
                 }
             }
             Action::MoveColumnToMonitorLeft => {
-                if let Some(current_output) = self.aether.screenshot_ui.selection_output() {
-                    if let Some(target_output) = self.aether.output_left_of(current_output) {
+                if let Some(current_output) = self.ferron.screenshot_ui.selection_output() {
+                    if let Some(target_output) = self.ferron.output_left_of(current_output) {
                         self.move_cursor_to_output(&target_output);
-                        self.aether.screenshot_ui.move_to_output(target_output);
+                        self.ferron.screenshot_ui.move_to_output(target_output);
                     }
-                } else if let Some(output) = self.aether.output_left() {
-                    self.aether.layout.move_column_to_output(&output, None, true);
-                    self.aether.layout.focus_output(&output);
+                } else if let Some(output) = self.ferron.output_left() {
+                    self.ferron.layout.move_column_to_output(&output, None, true);
+                    self.ferron.layout.focus_output(&output);
                     if !self.maybe_warp_cursor_to_focus_centered() {
                         self.move_cursor_to_output(&output);
                     }
                 }
             }
             Action::MoveColumnToMonitorRight => {
-                if let Some(current_output) = self.aether.screenshot_ui.selection_output() {
-                    if let Some(target_output) = self.aether.output_right_of(current_output) {
+                if let Some(current_output) = self.ferron.screenshot_ui.selection_output() {
+                    if let Some(target_output) = self.ferron.output_right_of(current_output) {
                         self.move_cursor_to_output(&target_output);
-                        self.aether.screenshot_ui.move_to_output(target_output);
+                        self.ferron.screenshot_ui.move_to_output(target_output);
                     }
-                } else if let Some(output) = self.aether.output_right() {
-                    self.aether.layout.move_column_to_output(&output, None, true);
-                    self.aether.layout.focus_output(&output);
+                } else if let Some(output) = self.ferron.output_right() {
+                    self.ferron.layout.move_column_to_output(&output, None, true);
+                    self.ferron.layout.focus_output(&output);
                     if !self.maybe_warp_cursor_to_focus_centered() {
                         self.move_cursor_to_output(&output);
                     }
                 }
             }
             Action::MoveColumnToMonitorDown => {
-                if let Some(current_output) = self.aether.screenshot_ui.selection_output() {
-                    if let Some(target_output) = self.aether.output_down_of(current_output) {
+                if let Some(current_output) = self.ferron.screenshot_ui.selection_output() {
+                    if let Some(target_output) = self.ferron.output_down_of(current_output) {
                         self.move_cursor_to_output(&target_output);
-                        self.aether.screenshot_ui.move_to_output(target_output);
+                        self.ferron.screenshot_ui.move_to_output(target_output);
                     }
-                } else if let Some(output) = self.aether.output_down() {
-                    self.aether.layout.move_column_to_output(&output, None, true);
-                    self.aether.layout.focus_output(&output);
+                } else if let Some(output) = self.ferron.output_down() {
+                    self.ferron.layout.move_column_to_output(&output, None, true);
+                    self.ferron.layout.focus_output(&output);
                     if !self.maybe_warp_cursor_to_focus_centered() {
                         self.move_cursor_to_output(&output);
                     }
                 }
             }
             Action::MoveColumnToMonitorUp => {
-                if let Some(current_output) = self.aether.screenshot_ui.selection_output() {
-                    if let Some(target_output) = self.aether.output_up_of(current_output) {
+                if let Some(current_output) = self.ferron.screenshot_ui.selection_output() {
+                    if let Some(target_output) = self.ferron.output_up_of(current_output) {
                         self.move_cursor_to_output(&target_output);
-                        self.aether.screenshot_ui.move_to_output(target_output);
+                        self.ferron.screenshot_ui.move_to_output(target_output);
                     }
-                } else if let Some(output) = self.aether.output_up() {
-                    self.aether.layout.move_column_to_output(&output, None, true);
-                    self.aether.layout.focus_output(&output);
+                } else if let Some(output) = self.ferron.output_up() {
+                    self.ferron.layout.move_column_to_output(&output, None, true);
+                    self.ferron.layout.focus_output(&output);
                     if !self.maybe_warp_cursor_to_focus_centered() {
                         self.move_cursor_to_output(&output);
                     }
                 }
             }
             Action::MoveColumnToMonitorPrevious => {
-                if let Some(current_output) = self.aether.screenshot_ui.selection_output() {
-                    if let Some(target_output) = self.aether.output_previous_of(current_output) {
+                if let Some(current_output) = self.ferron.screenshot_ui.selection_output() {
+                    if let Some(target_output) = self.ferron.output_previous_of(current_output) {
                         self.move_cursor_to_output(&target_output);
-                        self.aether.screenshot_ui.move_to_output(target_output);
+                        self.ferron.screenshot_ui.move_to_output(target_output);
                     }
-                } else if let Some(output) = self.aether.output_previous() {
-                    self.aether.layout.move_column_to_output(&output, None, true);
-                    self.aether.layout.focus_output(&output);
+                } else if let Some(output) = self.ferron.output_previous() {
+                    self.ferron.layout.move_column_to_output(&output, None, true);
+                    self.ferron.layout.focus_output(&output);
                     if !self.maybe_warp_cursor_to_focus_centered() {
                         self.move_cursor_to_output(&output);
                     }
                 }
             }
             Action::MoveColumnToMonitorNext => {
-                if let Some(current_output) = self.aether.screenshot_ui.selection_output() {
-                    if let Some(target_output) = self.aether.output_next_of(current_output) {
+                if let Some(current_output) = self.ferron.screenshot_ui.selection_output() {
+                    if let Some(target_output) = self.ferron.output_next_of(current_output) {
                         self.move_cursor_to_output(&target_output);
-                        self.aether.screenshot_ui.move_to_output(target_output);
+                        self.ferron.screenshot_ui.move_to_output(target_output);
                     }
-                } else if let Some(output) = self.aether.output_next() {
-                    self.aether.layout.move_column_to_output(&output, None, true);
-                    self.aether.layout.focus_output(&output);
+                } else if let Some(output) = self.ferron.output_next() {
+                    self.ferron.layout.move_column_to_output(&output, None, true);
+                    self.ferron.layout.focus_output(&output);
                     if !self.maybe_warp_cursor_to_focus_centered() {
                         self.move_cursor_to_output(&output);
                     }
                 }
             }
             Action::MoveColumnToMonitor(output) => {
-                if let Some(output) = self.aether.output_by_name_match(&output).cloned() {
-                    if self.aether.screenshot_ui.is_open() {
+                if let Some(output) = self.ferron.output_by_name_match(&output).cloned() {
+                    if self.ferron.screenshot_ui.is_open() {
                         self.move_cursor_to_output(&output);
-                        self.aether.screenshot_ui.move_to_output(output);
+                        self.ferron.screenshot_ui.move_to_output(output);
                     } else {
-                        self.aether.layout.move_column_to_output(&output, None, true);
-                        self.aether.layout.focus_output(&output);
+                        self.ferron.layout.move_column_to_output(&output, None, true);
+                        self.ferron.layout.focus_output(&output);
                         if !self.maybe_warp_cursor_to_focus_centered() {
                             self.move_cursor_to_output(&output);
                         }
@@ -2437,118 +2437,118 @@ impl State {
                 }
             }
             Action::SetColumnWidth(change) => {
-                if self.aether.screenshot_ui.is_open() {
-                    self.aether.screenshot_ui.set_width(change);
+                if self.ferron.screenshot_ui.is_open() {
+                    self.ferron.screenshot_ui.set_width(change);
 
                     // FIXME: granular
-                    self.aether.queue_redraw_all();
+                    self.ferron.queue_redraw_all();
                 } else {
-                    self.aether.layout.set_column_width(change);
+                    self.ferron.layout.set_column_width(change);
                 }
             }
             Action::SetWindowWidth(change) => {
-                if self.aether.screenshot_ui.is_open() {
-                    self.aether.screenshot_ui.set_width(change);
+                if self.ferron.screenshot_ui.is_open() {
+                    self.ferron.screenshot_ui.set_width(change);
 
                     // FIXME: granular
-                    self.aether.queue_redraw_all();
+                    self.ferron.queue_redraw_all();
                 } else {
-                    self.aether.layout.set_window_width(None, change);
+                    self.ferron.layout.set_window_width(None, change);
                 }
             }
             Action::SetWindowWidthById { id, change } => {
                 let id = MappedId::specific(id);
-                if let Some(window) = self.aether.find_window_by_id(id) {
-                    self.aether.layout.set_window_width(Some(&window), change);
+                if let Some(window) = self.ferron.find_window_by_id(id) {
+                    self.ferron.layout.set_window_width(Some(&window), change);
                 }
             }
             Action::SetWindowHeight(change) => {
-                if self.aether.screenshot_ui.is_open() {
-                    self.aether.screenshot_ui.set_height(change);
+                if self.ferron.screenshot_ui.is_open() {
+                    self.ferron.screenshot_ui.set_height(change);
 
                     // FIXME: granular
-                    self.aether.queue_redraw_all();
+                    self.ferron.queue_redraw_all();
                 } else {
-                    self.aether.layout.set_window_height(None, change);
+                    self.ferron.layout.set_window_height(None, change);
                 }
             }
             Action::SetWindowHeightById { id, change } => {
                 let id = MappedId::specific(id);
-                if let Some(window) = self.aether.find_window_by_id(id) {
-                    self.aether.layout.set_window_height(Some(&window), change);
+                if let Some(window) = self.ferron.find_window_by_id(id) {
+                    self.ferron.layout.set_window_height(Some(&window), change);
                 }
             }
             Action::ResetWindowHeight => {
-                self.aether.layout.reset_window_height(None);
+                self.ferron.layout.reset_window_height(None);
             }
             Action::ResetWindowHeightById(id) => {
                 let id = MappedId::specific(id);
-                if let Some(window) = self.aether.find_window_by_id(id) {
-                    self.aether.layout.reset_window_height(Some(&window));
+                if let Some(window) = self.ferron.find_window_by_id(id) {
+                    self.ferron.layout.reset_window_height(Some(&window));
                 }
             }
             Action::ExpandColumnToAvailableWidth => {
-                self.aether.layout.expand_column_to_available_width();
+                self.ferron.layout.expand_column_to_available_width();
             }
             Action::ShowHotkeyOverlay => {
-                if self.aether.hotkey_overlay.show() {
-                    self.aether.queue_redraw_all();
+                if self.ferron.hotkey_overlay.show() {
+                    self.ferron.queue_redraw_all();
 
                     #[cfg(feature = "dbus")]
-                    self.aether.a11y_announce_hotkey_overlay();
+                    self.ferron.a11y_announce_hotkey_overlay();
                 }
             }
             Action::MoveWorkspaceToMonitorLeft => {
-                if let Some(output) = self.aether.output_left() {
-                    self.aether.layout.move_workspace_to_output(&output);
+                if let Some(output) = self.ferron.output_left() {
+                    self.ferron.layout.move_workspace_to_output(&output);
                     if !self.maybe_warp_cursor_to_focus_centered() {
                         self.move_cursor_to_output(&output);
                     }
                 }
             }
             Action::MoveWorkspaceToMonitorRight => {
-                if let Some(output) = self.aether.output_right() {
-                    self.aether.layout.move_workspace_to_output(&output);
+                if let Some(output) = self.ferron.output_right() {
+                    self.ferron.layout.move_workspace_to_output(&output);
                     if !self.maybe_warp_cursor_to_focus_centered() {
                         self.move_cursor_to_output(&output);
                     }
                 }
             }
             Action::MoveWorkspaceToMonitorDown => {
-                if let Some(output) = self.aether.output_down() {
-                    self.aether.layout.move_workspace_to_output(&output);
+                if let Some(output) = self.ferron.output_down() {
+                    self.ferron.layout.move_workspace_to_output(&output);
                     if !self.maybe_warp_cursor_to_focus_centered() {
                         self.move_cursor_to_output(&output);
                     }
                 }
             }
             Action::MoveWorkspaceToMonitorUp => {
-                if let Some(output) = self.aether.output_up() {
-                    self.aether.layout.move_workspace_to_output(&output);
+                if let Some(output) = self.ferron.output_up() {
+                    self.ferron.layout.move_workspace_to_output(&output);
                     if !self.maybe_warp_cursor_to_focus_centered() {
                         self.move_cursor_to_output(&output);
                     }
                 }
             }
             Action::MoveWorkspaceToMonitorPrevious => {
-                if let Some(output) = self.aether.output_previous() {
-                    self.aether.layout.move_workspace_to_output(&output);
+                if let Some(output) = self.ferron.output_previous() {
+                    self.ferron.layout.move_workspace_to_output(&output);
                     if !self.maybe_warp_cursor_to_focus_centered() {
                         self.move_cursor_to_output(&output);
                     }
                 }
             }
             Action::MoveWorkspaceToMonitorNext => {
-                if let Some(output) = self.aether.output_next() {
-                    self.aether.layout.move_workspace_to_output(&output);
+                if let Some(output) = self.ferron.output_next() {
+                    self.ferron.layout.move_workspace_to_output(&output);
                     if !self.maybe_warp_cursor_to_focus_centered() {
                         self.move_cursor_to_output(&output);
                     }
                 }
             }
             Action::MoveWorkspaceToMonitor(new_output) => {
-                if let Some(new_output) = self.aether.output_by_name_match(&new_output).cloned() {
-                    if self.aether.layout.move_workspace_to_output(&new_output)
+                if let Some(new_output) = self.ferron.output_by_name_match(&new_output).cloned() {
+                    if self.ferron.layout.move_workspace_to_output(&new_output)
                         && !self.maybe_warp_cursor_to_focus_centered()
                     {
                         self.move_cursor_to_output(&new_output);
@@ -2560,11 +2560,11 @@ impl State {
                 reference,
             } => {
                 if let Some((output, old_idx)) =
-                    self.aether.find_output_and_workspace_index(reference)
+                    self.ferron.find_output_and_workspace_index(reference)
                 {
-                    if let Some(new_output) = self.aether.output_by_name_match(&output_name).cloned()
+                    if let Some(new_output) = self.ferron.output_by_name_match(&output_name).cloned()
                     {
-                        if self.aether.layout.move_workspace_to_output_by_id(
+                        if self.ferron.layout.move_workspace_to_output_by_id(
                             old_idx,
                             output,
                             &new_output,
@@ -2578,70 +2578,70 @@ impl State {
                 }
             }
             Action::ToggleWindowFloating => {
-                self.aether.layout.toggle_window_floating(None);
+                self.ferron.layout.toggle_window_floating(None);
                 // FIXME: granular
-                self.aether.queue_redraw_all();
+                self.ferron.queue_redraw_all();
             }
             Action::ToggleAllWindowsFloating => {
-                self.aether.layout.toggle_all_windows_floating();
-                self.aether.queue_redraw_all();
+                self.ferron.layout.toggle_all_windows_floating();
+                self.ferron.queue_redraw_all();
             }
             Action::ToggleWindowFloatingById(id) => {
                 let id = MappedId::specific(id);
-                if let Some(window) = self.aether.find_window_by_id(id) {
-                    self.aether.layout.toggle_window_floating(Some(&window));
+                if let Some(window) = self.ferron.find_window_by_id(id) {
+                    self.ferron.layout.toggle_window_floating(Some(&window));
                     // FIXME: granular
-                    self.aether.queue_redraw_all();
+                    self.ferron.queue_redraw_all();
                 }
             }
             Action::MoveWindowToFloating => {
-                self.aether.layout.set_window_floating(None, true);
+                self.ferron.layout.set_window_floating(None, true);
                 // FIXME: granular
-                self.aether.queue_redraw_all();
+                self.ferron.queue_redraw_all();
             }
             Action::MoveWindowToFloatingById(id) => {
                 let id = MappedId::specific(id);
-                if let Some(window) = self.aether.find_window_by_id(id) {
-                    self.aether.layout.set_window_floating(Some(&window), true);
+                if let Some(window) = self.ferron.find_window_by_id(id) {
+                    self.ferron.layout.set_window_floating(Some(&window), true);
                     // FIXME: granular
-                    self.aether.queue_redraw_all();
+                    self.ferron.queue_redraw_all();
                 }
             }
             Action::MoveWindowToTiling => {
-                self.aether.layout.set_window_floating(None, false);
+                self.ferron.layout.set_window_floating(None, false);
                 // FIXME: granular
-                self.aether.queue_redraw_all();
+                self.ferron.queue_redraw_all();
             }
             Action::MoveWindowToTilingById(id) => {
                 let id = MappedId::specific(id);
-                if let Some(window) = self.aether.find_window_by_id(id) {
-                    self.aether.layout.set_window_floating(Some(&window), false);
+                if let Some(window) = self.ferron.find_window_by_id(id) {
+                    self.ferron.layout.set_window_floating(Some(&window), false);
                     // FIXME: granular
-                    self.aether.queue_redraw_all();
+                    self.ferron.queue_redraw_all();
                 }
             }
             Action::FocusFloating => {
-                self.aether.layout.focus_floating();
+                self.ferron.layout.focus_floating();
                 self.maybe_warp_cursor_to_focus();
                 // FIXME: granular
-                self.aether.queue_redraw_all();
+                self.ferron.queue_redraw_all();
             }
             Action::FocusTiling => {
-                self.aether.layout.focus_tiling();
+                self.ferron.layout.focus_tiling();
                 self.maybe_warp_cursor_to_focus();
                 // FIXME: granular
-                self.aether.queue_redraw_all();
+                self.ferron.queue_redraw_all();
             }
             Action::SwitchFocusBetweenFloatingAndTiling => {
-                self.aether.layout.switch_focus_floating_tiling();
+                self.ferron.layout.switch_focus_floating_tiling();
                 self.maybe_warp_cursor_to_focus();
                 // FIXME: granular
-                self.aether.queue_redraw_all();
+                self.ferron.queue_redraw_all();
             }
             Action::MoveFloatingWindowById { id, x, y } => {
                 let window = if let Some(id) = id {
                     let id = MappedId::specific(id);
-                    let window = self.aether.find_window_by_id(id);
+                    let window = self.ferron.find_window_by_id(id);
                     if window.is_none() {
                         return;
                     }
@@ -2650,15 +2650,15 @@ impl State {
                     None
                 };
 
-                self.aether
+                self.ferron
                     .layout
                     .move_floating_window(window.as_ref(), x, y, true);
                 // FIXME: granular
-                self.aether.queue_redraw_all();
+                self.ferron.queue_redraw_all();
             }
             Action::ToggleWindowRuleOpacity => {
                 let active_window = self
-                    .aether
+                    .ferron
                     .layout
                     .active_workspace_mut()
                     .and_then(|ws| ws.active_window_mut());
@@ -2666,13 +2666,13 @@ impl State {
                     if window.rules().opacity.is_some_and(|o| o != 1.) {
                         window.toggle_ignore_opacity_window_rule();
                         // FIXME: granular
-                        self.aether.queue_redraw_all();
+                        self.ferron.queue_redraw_all();
                     }
                 }
             }
             Action::ToggleWindowRuleOpacityById(id) => {
                 let window = self
-                    .aether
+                    .ferron
                     .layout
                     .workspaces_mut()
                     .find_map(|ws| ws.windows_mut().find(|w| w.id().get() == id));
@@ -2680,13 +2680,13 @@ impl State {
                     if window.rules().opacity.is_some_and(|o| o != 1.) {
                         window.toggle_ignore_opacity_window_rule();
                         // FIXME: granular
-                        self.aether.queue_redraw_all();
+                        self.ferron.queue_redraw_all();
                     }
                 }
             }
             Action::SetDynamicCastWindow => {
                 let id = self
-                    .aether
+                    .ferron
                     .layout
                     .active_workspace()
                     .and_then(|ws| ws.active_window())
@@ -2696,15 +2696,15 @@ impl State {
                 }
             }
             Action::SetDynamicCastWindowById(id) => {
-                let layout = &self.aether.layout;
+                let layout = &self.ferron.layout;
                 if layout.windows().any(|(_, mapped)| mapped.id().get() == id) {
                     self.set_dynamic_cast_target(CastTarget::Window { id });
                 }
             }
             Action::SetDynamicCastMonitor(output) => {
                 let output = match output {
-                    None => self.aether.layout.active_output(),
-                    Some(name) => self.aether.output_by_name_match(&name),
+                    None => self.ferron.layout.active_output(),
+                    Some(name) => self.ferron.output_by_name_match(&name),
                 };
                 if let Some(output) = output {
                     self.set_dynamic_cast_target(CastTarget::output(output));
@@ -2714,25 +2714,25 @@ impl State {
                 self.set_dynamic_cast_target(CastTarget::Nothing);
             }
             Action::StopCast(session_id) => {
-                self.aether.stop_cast(CastSessionId::from(session_id));
+                self.ferron.stop_cast(CastSessionId::from(session_id));
             }
             Action::ToggleOverview => {
-                self.aether.layout.toggle_overview();
-                self.aether.queue_redraw_all();
+                self.ferron.layout.toggle_overview();
+                self.ferron.queue_redraw_all();
             }
             Action::OpenOverview => {
-                if self.aether.layout.open_overview() {
-                    self.aether.queue_redraw_all();
+                if self.ferron.layout.open_overview() {
+                    self.ferron.queue_redraw_all();
                 }
             }
             Action::CloseOverview => {
-                if self.aether.layout.close_overview() {
-                    self.aether.queue_redraw_all();
+                if self.ferron.layout.close_overview() {
+                    self.ferron.queue_redraw_all();
                 }
             }
             Action::ToggleWindowUrgent(id) => {
                 let window = self
-                    .aether
+                    .ferron
                     .layout
                     .workspaces_mut()
                     .find_map(|ws| ws.windows_mut().find(|w| w.id().get() == id));
@@ -2740,32 +2740,32 @@ impl State {
                     let urgent = window.is_urgent();
                     window.set_urgent(!urgent);
                 }
-                self.aether.queue_redraw_all();
+                self.ferron.queue_redraw_all();
             }
             Action::SetWindowUrgent(id) => {
                 let window = self
-                    .aether
+                    .ferron
                     .layout
                     .workspaces_mut()
                     .find_map(|ws| ws.windows_mut().find(|w| w.id().get() == id));
                 if let Some(window) = window {
                     window.set_urgent(true);
                 }
-                self.aether.queue_redraw_all();
+                self.ferron.queue_redraw_all();
             }
             Action::UnsetWindowUrgent(id) => {
                 let window = self
-                    .aether
+                    .ferron
                     .layout
                     .workspaces_mut()
                     .find_map(|ws| ws.windows_mut().find(|w| w.id().get() == id));
                 if let Some(window) = window {
                     window.set_urgent(false);
                 }
-                self.aether.queue_redraw_all();
+                self.ferron.queue_redraw_all();
             }
             Action::LoadConfigFile(path) => {
-                if let Some(watcher) = &self.aether.config_file_watcher {
+                if let Some(watcher) = &self.ferron.config_file_watcher {
                     watcher.load_config(path);
                 }
             }
@@ -2773,32 +2773,32 @@ impl State {
                 self.confirm_mru();
             }
             Action::MruCancel => {
-                self.aether.cancel_mru();
+                self.ferron.cancel_mru();
             }
             Action::MruAdvance {
                 direction,
                 scope,
                 filter,
             } => {
-                if self.aether.window_mru_ui.is_open() {
-                    self.aether.window_mru_ui.advance(direction, filter);
-                    self.aether.queue_redraw_mru_output();
-                } else if self.aether.config.borrow().recent_windows.on {
-                    self.aether.mru_apply_keyboard_commit();
+                if self.ferron.window_mru_ui.is_open() {
+                    self.ferron.window_mru_ui.advance(direction, filter);
+                    self.ferron.queue_redraw_mru_output();
+                } else if self.ferron.config.borrow().recent_windows.on {
+                    self.ferron.mru_apply_keyboard_commit();
 
-                    let config = self.aether.config.borrow();
-                    let scope = scope.unwrap_or(self.aether.window_mru_ui.scope());
+                    let config = self.ferron.config.borrow();
+                    let scope = scope.unwrap_or(self.ferron.window_mru_ui.scope());
 
-                    let mut wmru = WindowMru::new(&self.aether);
+                    let mut wmru = WindowMru::new(&self.ferron);
                     if !wmru.is_empty() {
                         wmru.set_scope(scope);
                         if let Some(filter) = filter {
                             wmru.set_filter(filter);
                         }
 
-                        if let Some(output) = self.aether.layout.active_output() {
-                            self.aether.window_mru_ui.open(
-                                self.aether.clock.clone(),
+                        if let Some(output) = self.ferron.layout.active_output() {
+                            self.ferron.window_mru_ui.open(
+                                self.ferron.clock.clone(),
                                 wmru,
                                 output.clone(),
                             );
@@ -2807,21 +2807,21 @@ impl State {
                             // first one) is already focused. If nothing is focused, keep the first
                             // window (which is logically the "previously selected" one).
                             let keep_first = direction == MruDirection::Forward
-                                && self.aether.layout.focus().is_none();
+                                && self.ferron.layout.focus().is_none();
                             if !keep_first {
-                                self.aether.window_mru_ui.advance(direction, None);
+                                self.ferron.window_mru_ui.advance(direction, None);
                             }
 
                             drop(config);
-                            self.aether.queue_redraw_all();
+                            self.ferron.queue_redraw_all();
                         }
                     }
                 }
             }
             Action::MruCloseCurrentWindow => {
-                if self.aether.window_mru_ui.is_open() {
-                    if let Some(id) = self.aether.window_mru_ui.current_window_id() {
-                        if let Some(w) = self.aether.find_window_by_id(id) {
+                if self.ferron.window_mru_ui.is_open() {
+                    if let Some(id) = self.ferron.window_mru_ui.current_window_id() {
+                        if let Some(w) = self.ferron.find_window_by_id(id) {
                             if let Some(tl) = w.toplevel() {
                                 tl.send_close();
                             }
@@ -2830,27 +2830,27 @@ impl State {
                 }
             }
             Action::MruFirst => {
-                if self.aether.window_mru_ui.is_open() {
-                    self.aether.window_mru_ui.first();
-                    self.aether.queue_redraw_mru_output();
+                if self.ferron.window_mru_ui.is_open() {
+                    self.ferron.window_mru_ui.first();
+                    self.ferron.queue_redraw_mru_output();
                 }
             }
             Action::MruLast => {
-                if self.aether.window_mru_ui.is_open() {
-                    self.aether.window_mru_ui.last();
-                    self.aether.queue_redraw_mru_output();
+                if self.ferron.window_mru_ui.is_open() {
+                    self.ferron.window_mru_ui.last();
+                    self.ferron.queue_redraw_mru_output();
                 }
             }
             Action::MruSetScope(scope) => {
-                if self.aether.window_mru_ui.is_open() {
-                    self.aether.window_mru_ui.set_scope(scope);
-                    self.aether.queue_redraw_mru_output();
+                if self.ferron.window_mru_ui.is_open() {
+                    self.ferron.window_mru_ui.set_scope(scope);
+                    self.ferron.queue_redraw_mru_output();
                 }
             }
             Action::MruCycleScope => {
-                if self.aether.window_mru_ui.is_open() {
-                    self.aether.window_mru_ui.cycle_scope();
-                    self.aether.queue_redraw_mru_output();
+                if self.ferron.window_mru_ui.is_open() {
+                    self.ferron.window_mru_ui.cycle_scope();
+                    self.ferron.queue_redraw_mru_output();
                 }
             }
             Action::GlobalShortcutActivateAction(action) => {
@@ -2858,14 +2858,14 @@ impl State {
                 let _ = action;
                 #[cfg(feature = "dbus")]
                 {
-                    let Some(shell) = self.aether.gnome_shell.as_ref() else {
+                    let Some(shell) = self.ferron.gnome_shell.as_ref() else {
                         error!(
                             "attempted to activate global shortcut {action} \
                              but gnome_shell is missing"
                         );
                         return;
                     };
-                    shell.activate_action(action, time, &mut self.aether.activation_state);
+                    shell.activate_action(action, time, &mut self.ferron.activation_state);
                 }
             }
             Action::GlobalShortcutDeactivateAction(action) => {
@@ -2873,38 +2873,38 @@ impl State {
                 let _ = action;
                 #[cfg(feature = "dbus")]
                 {
-                    let Some(shell) = self.aether.gnome_shell.as_ref() else {
+                    let Some(shell) = self.ferron.gnome_shell.as_ref() else {
                         error!(
                             "attempted to deactivate global shortcut {action} \
                              but gnome_shell is missing"
                         );
                         return;
                     };
-                    shell.deactivate_action(action, time, &mut self.aether.activation_state);
+                    shell.deactivate_action(action, time, &mut self.ferron.activation_state);
                 }
             }
             Action::TestAction => {
                 #[cfg(test)]
                 {
-                    self.aether.test_action_count += 1;
+                    self.ferron.test_action_count += 1;
                 }
             }
         }
     }
 
     fn on_pointer_motion<I: InputBackend>(&mut self, event: I::PointerMotionEvent) {
-        let was_inside_hot_corner = self.aether.pointer_inside_hot_corner;
+        let was_inside_hot_corner = self.ferron.pointer_inside_hot_corner;
         // Any of the early returns here mean that the pointer is not inside the hot corner.
-        self.aether.pointer_inside_hot_corner = false;
+        self.ferron.pointer_inside_hot_corner = false;
 
         // We need an output to be able to move the pointer.
-        if self.aether.global_space.outputs().next().is_none() {
+        if self.ferron.global_space.outputs().next().is_none() {
             return;
         }
 
         let serial = SERIAL_COUNTER.next_serial();
 
-        let pointer = self.aether.seat.get_pointer().unwrap();
+        let pointer = self.ferron.seat.get_pointer().unwrap();
 
         let pos = pointer.current_location();
 
@@ -2912,14 +2912,14 @@ impl State {
         let mut new_pos = pos + event.delta();
 
         // We received an event for the regular pointer, so show it now.
-        self.aether.pointer_visibility = PointerVisibility::Visible;
-        self.aether.tablet_cursor_location = None;
+        self.ferron.pointer_visibility = PointerVisibility::Visible;
+        self.ferron.tablet_cursor_location = None;
 
         // Check if we have an active pointer constraint.
         //
         // FIXME: ideally this should use the pointer focus with up-to-date global location.
         let mut pointer_confined = None;
-        if let Some(under) = &self.aether.pointer_contents.surface {
+        if let Some(under) = &self.ferron.pointer_contents.surface {
             // No need to check if the pointer focus surface matches, because here we're checking
             // for an already-active constraint, and the constraint is deactivated when the focused
             // surface changes.
@@ -2986,7 +2986,7 @@ impl State {
             None
         });
         if let Some((output, horizontal)) = spatial_grab.flatten() {
-            if let Some(geo) = self.aether.global_space.output_geometry(&output) {
+            if let Some(geo) = self.ferron.global_space.output_geometry(&output) {
                 let geo = geo.to_f64();
                 if horizontal {
                     new_pos.x = (new_pos.x - geo.loc.x).rem_euclid(geo.size.w) + geo.loc.x;
@@ -2999,17 +2999,17 @@ impl State {
         }
 
         if self
-            .aether
+            .ferron
             .global_space
             .output_under(new_pos)
             .next()
             .is_none()
         {
             // We ended up outside the outputs and need to clip the movement.
-            if let Some(output) = self.aether.global_space.output_under(pos).next() {
+            if let Some(output) = self.ferron.global_space.output_under(pos).next() {
                 // The pointer was previously on some output. Clip the movement against its
                 // boundaries.
-                let geom = self.aether.global_space.output_geometry(output).unwrap();
+                let geom = self.ferron.global_space.output_geometry(output).unwrap();
                 new_pos.x = new_pos
                     .x
                     .clamp(geom.loc.x as f64, (geom.loc.x + geom.size.w - 1) as f64);
@@ -3019,30 +3019,30 @@ impl State {
             } else {
                 // The pointer was not on any output in the first place. Find one for it.
                 // Let's do the simple thing and just put it on the first output.
-                let output = self.aether.global_space.outputs().next().unwrap();
-                let geom = self.aether.global_space.output_geometry(output).unwrap();
+                let output = self.ferron.global_space.outputs().next().unwrap();
+                let geom = self.ferron.global_space.output_geometry(output).unwrap();
                 new_pos = center(geom).to_f64();
             }
         }
 
-        if let Some(output) = self.aether.screenshot_ui.selection_output() {
-            let geom = self.aether.global_space.output_geometry(output).unwrap();
+        if let Some(output) = self.ferron.screenshot_ui.selection_output() {
+            let geom = self.ferron.global_space.output_geometry(output).unwrap();
             let point = (new_pos - geom.loc.to_f64())
                 .to_physical(output.current_scale().fractional_scale())
                 .to_i32_round::<i32>();
 
-            self.aether.screenshot_ui.pointer_motion(point, None);
+            self.ferron.screenshot_ui.pointer_motion(point, None);
         }
 
-        if let Some(mru_output) = self.aether.window_mru_ui.output() {
-            if let Some((output, pos_within_output)) = self.aether.output_under(new_pos) {
+        if let Some(mru_output) = self.ferron.window_mru_ui.output() {
+            if let Some((output, pos_within_output)) = self.ferron.output_under(new_pos) {
                 if mru_output == output {
-                    self.aether.window_mru_ui.pointer_motion(pos_within_output);
+                    self.ferron.window_mru_ui.pointer_motion(pos_within_output);
                 }
             }
         }
 
-        let under = self.aether.contents_under(new_pos);
+        let under = self.ferron.contents_under(new_pos);
 
         // Handle confined pointer.
         if let Some((focus_surface, region)) = pointer_confined {
@@ -3078,9 +3078,9 @@ impl State {
             }
         }
 
-        self.aether.handle_focus_follows_mouse(&under);
+        self.ferron.handle_focus_follows_mouse(&under);
 
-        self.aether.pointer_contents.clone_from(&under);
+        self.ferron.pointer_contents.clone_from(&under);
 
         pointer.motion(
             self,
@@ -3112,22 +3112,22 @@ impl State {
                     .with_grab(|_, grab| grab_allows_hot_corner(grab))
                     .unwrap_or(true)
             {
-                self.aether.layout.toggle_overview();
+                self.ferron.layout.toggle_overview();
             }
-            self.aether.pointer_inside_hot_corner = true;
+            self.ferron.pointer_inside_hot_corner = true;
         }
 
         // Activate a new confinement if necessary.
-        self.aether.maybe_activate_pointer_constraint();
+        self.ferron.maybe_activate_pointer_constraint();
 
         // Inform the layout of an ongoing DnD operation.
         let is_dnd_grab = pointer
             .with_grab(|_, grab| Self::is_dnd_grab(grab.as_any()))
             .unwrap_or(false);
         if is_dnd_grab {
-            if let Some((output, pos_within_output)) = self.aether.output_under(new_pos) {
+            if let Some((output, pos_within_output)) = self.ferron.output_under(new_pos) {
                 let output = output.clone();
-                self.aether.layout.dnd_update(output, pos_within_output);
+                self.ferron.layout.dnd_update(output, pos_within_output);
             }
         }
 
@@ -3137,16 +3137,16 @@ impl State {
 
         // Redraw to update the cursor position.
         // FIXME: redraw only outputs overlapping the cursor.
-        self.aether.queue_redraw_all();
+        self.ferron.queue_redraw_all();
     }
 
     fn on_pointer_motion_absolute<I: InputBackend>(
         &mut self,
         event: I::PointerMotionAbsoluteEvent,
     ) {
-        let was_inside_hot_corner = self.aether.pointer_inside_hot_corner;
+        let was_inside_hot_corner = self.ferron.pointer_inside_hot_corner;
         // Any of the early returns here mean that the pointer is not inside the hot corner.
-        self.aether.pointer_inside_hot_corner = false;
+        self.ferron.pointer_inside_hot_corner = false;
 
         let Some(pos) = self.compute_absolute_location(&event, None).or_else(|| {
             self.global_bounding_rectangle().map(|output_geo| {
@@ -3158,30 +3158,30 @@ impl State {
 
         let serial = SERIAL_COUNTER.next_serial();
 
-        let pointer = self.aether.seat.get_pointer().unwrap();
+        let pointer = self.ferron.seat.get_pointer().unwrap();
 
-        if let Some(output) = self.aether.screenshot_ui.selection_output() {
-            let geom = self.aether.global_space.output_geometry(output).unwrap();
+        if let Some(output) = self.ferron.screenshot_ui.selection_output() {
+            let geom = self.ferron.global_space.output_geometry(output).unwrap();
             let point = (pos - geom.loc.to_f64())
                 .to_physical(output.current_scale().fractional_scale())
                 .to_i32_round::<i32>();
 
-            self.aether.screenshot_ui.pointer_motion(point, None);
+            self.ferron.screenshot_ui.pointer_motion(point, None);
         }
 
-        if let Some(mru_output) = self.aether.window_mru_ui.output() {
-            if let Some((output, pos_within_output)) = self.aether.output_under(pos) {
+        if let Some(mru_output) = self.ferron.window_mru_ui.output() {
+            if let Some((output, pos_within_output)) = self.ferron.output_under(pos) {
                 if mru_output == output {
-                    self.aether.window_mru_ui.pointer_motion(pos_within_output);
+                    self.ferron.window_mru_ui.pointer_motion(pos_within_output);
                 }
             }
         }
 
-        let under = self.aether.contents_under(pos);
+        let under = self.ferron.contents_under(pos);
 
-        self.aether.handle_focus_follows_mouse(&under);
+        self.ferron.handle_focus_follows_mouse(&under);
 
-        self.aether.pointer_contents.clone_from(&under);
+        self.ferron.pointer_contents.clone_from(&under);
 
         pointer.motion(
             self,
@@ -3203,27 +3203,27 @@ impl State {
                     .with_grab(|_, grab| grab_allows_hot_corner(grab))
                     .unwrap_or(true)
             {
-                self.aether.layout.toggle_overview();
+                self.ferron.layout.toggle_overview();
             }
-            self.aether.pointer_inside_hot_corner = true;
+            self.ferron.pointer_inside_hot_corner = true;
         }
 
-        self.aether.maybe_activate_pointer_constraint();
+        self.ferron.maybe_activate_pointer_constraint();
 
         // We moved the pointer, show it.
-        self.aether.pointer_visibility = PointerVisibility::Visible;
+        self.ferron.pointer_visibility = PointerVisibility::Visible;
 
         // We moved the regular pointer, so show it now.
-        self.aether.tablet_cursor_location = None;
+        self.ferron.tablet_cursor_location = None;
 
         // Inform the layout of an ongoing DnD operation.
         let is_dnd_grab = pointer
             .with_grab(|_, grab| Self::is_dnd_grab(grab.as_any()))
             .unwrap_or(false);
         if is_dnd_grab {
-            if let Some((output, pos_within_output)) = self.aether.output_under(pos) {
+            if let Some((output, pos_within_output)) = self.ferron.output_under(pos) {
                 let output = output.clone();
-                self.aether.layout.dnd_update(output, pos_within_output);
+                self.ferron.layout.dnd_update(output, pos_within_output);
             }
         }
 
@@ -3233,7 +3233,7 @@ impl State {
 
         // Redraw to update the cursor position.
         // FIXME: redraw only outputs overlapping the cursor.
-        self.aether.queue_redraw_all();
+        self.ferron.queue_redraw_all();
     }
 
     fn find_pointer_bind(
@@ -3244,14 +3244,14 @@ impl State {
     ) -> Option<Bind> {
         let modifiers = modifiers_from_state(mods);
 
-        let config = self.aether.config.borrow();
+        let config = self.ferron.config.borrow();
         let bindings = make_binds_iter(
             &config,
-            &self.aether.screenshot_ui,
-            &mut self.aether.window_mru_ui,
+            &self.ferron.screenshot_ui,
+            &mut self.ferron.window_mru_ui,
             #[cfg(feature = "dbus")]
-            &self.aether.global_shortcuts_portal_binds,
-            self.aether.keyboard_focus.is_overview(),
+            &self.ferron.global_shortcuts_portal_binds,
+            self.ferron.keyboard_focus.is_overview(),
             modifiers,
         );
 
@@ -3259,7 +3259,7 @@ impl State {
     }
 
     fn on_pointer_button<I: InputBackend>(&mut self, event: I::PointerButtonEvent) {
-        let pointer = self.aether.seat.get_pointer().unwrap();
+        let pointer = self.ferron.seat.get_pointer().unwrap();
 
         let serial = SERIAL_COUNTER.next_serial();
 
@@ -3269,53 +3269,53 @@ impl State {
 
         let button_state = event.state();
 
-        let mod_key = self.backend.mod_key(&self.aether.config.borrow());
+        let mod_key = self.backend.mod_key(&self.ferron.config.borrow());
 
-        let mods = self.aether.seat.get_keyboard().unwrap().modifier_state();
+        let mods = self.ferron.seat.get_keyboard().unwrap().modifier_state();
         let modifiers = modifiers_from_state(mods);
         let mod_down = modifiers.contains(mod_key.to_modifiers());
 
         if ButtonState::Released == button_state {
-            if let Some(bind) = self.aether.pending_mouse_release_binds.remove(&button_code) {
-                self.aether.suppressed_buttons.remove(&button_code);
+            if let Some(bind) = self.ferron.pending_mouse_release_binds.remove(&button_code) {
+                self.ferron.suppressed_buttons.remove(&button_code);
                 self.handle_bind(bind, false, event.time());
                 return;
             }
         }
 
-        if self.aether.suppressed_buttons.remove(&button_code) {
+        if self.ferron.suppressed_buttons.remove(&button_code) {
             return;
         }
 
         if ButtonState::Pressed == button_state {
-            self.aether.cancel_interrupted_release_binds();
+            self.ferron.cancel_interrupted_release_binds();
 
             let mut is_mru_open = false;
-            if let Some(mru_output) = self.aether.window_mru_ui.output() {
+            if let Some(mru_output) = self.ferron.window_mru_ui.output() {
                 is_mru_open = true;
                 if let Some(MouseButton::Left) = button {
                     let location = pointer.current_location();
-                    let (output, pos_within_output) = self.aether.output_under(location).unwrap();
+                    let (output, pos_within_output) = self.ferron.output_under(location).unwrap();
                     if mru_output == output {
-                        let id = self.aether.window_mru_ui.pointer_motion(pos_within_output);
+                        let id = self.ferron.window_mru_ui.pointer_motion(pos_within_output);
                         if id.is_some() {
                             self.confirm_mru();
                         } else {
-                            self.aether.cancel_mru();
+                            self.ferron.cancel_mru();
                         }
                     } else {
-                        self.aether.cancel_mru();
+                        self.ferron.cancel_mru();
                     }
 
-                    self.aether.suppressed_buttons.insert(button_code);
+                    self.ferron.suppressed_buttons.insert(button_code);
                     return;
                 }
             }
 
-            if is_mru_open || self.aether.mods_with_mouse_binds.contains(&modifiers) {
+            if is_mru_open || self.ferron.mods_with_mouse_binds.contains(&modifiers) {
                 if let Some(bind) = match button {
                     // Screenshot UI takes precedence over binds.
-                    Some(MouseButton::Left) if self.aether.screenshot_ui.is_open() => None,
+                    Some(MouseButton::Left) if self.ferron.screenshot_ui.is_open() => None,
                     Some(MouseButton::Left) => Some(Trigger::MouseLeft),
                     Some(MouseButton::Right) => Some(Trigger::MouseRight),
                     Some(MouseButton::Middle) => Some(Trigger::MouseMiddle),
@@ -3325,14 +3325,14 @@ impl State {
                 }
                 .and_then(|trigger| self.find_pointer_bind(mod_key, trigger, mods))
                 {
-                    self.aether.suppressed_buttons.insert(button_code);
+                    self.ferron.suppressed_buttons.insert(button_code);
                     if should_record_release_bind(
                         &bind,
-                        self.aether.is_locked(),
-                        self.aether.screenshot_ui.is_open(),
-                        &self.aether.bind_cooldown_timers,
+                        self.ferron.is_locked(),
+                        self.ferron.screenshot_ui.is_open(),
+                        &self.ferron.bind_cooldown_timers,
                     ) {
-                        self.aether
+                        self.ferron
                             .pending_mouse_release_binds
                             .insert(button_code, bind.clone());
                     }
@@ -3344,17 +3344,17 @@ impl State {
             }
 
             // We received an event for the regular pointer, so show it now.
-            self.aether.pointer_visibility = PointerVisibility::Visible;
-            self.aether.tablet_cursor_location = None;
+            self.ferron.pointer_visibility = PointerVisibility::Visible;
+            self.ferron.tablet_cursor_location = None;
 
-            let is_overview_open = self.aether.layout.is_overview_open();
+            let is_overview_open = self.ferron.layout.is_overview_open();
 
             if is_overview_open && !pointer.is_grabbed() && button == Some(MouseButton::Right) {
-                if let Some((output, ws)) = self.aether.workspace_under_cursor(true) {
+                if let Some((output, ws)) = self.ferron.workspace_under_cursor(true) {
                     let ws_id = ws.id();
-                    let ws_idx = self.aether.layout.find_workspace_by_id(ws_id).unwrap().0;
+                    let ws_idx = self.ferron.layout.find_workspace_by_id(ws_id).unwrap().0;
 
-                    self.aether.layout.focus_output(&output);
+                    self.ferron.layout.focus_output(&output);
 
                     let location = pointer.current_location();
                     let start_data = PointerGrabStartData {
@@ -3362,17 +3362,17 @@ impl State {
                         button: button_code,
                         location,
                     };
-                    self.aether
+                    self.ferron
                         .layout
                         .view_offset_gesture_begin(&output, Some(ws_idx), false);
                     let grab = SpatialMovementGrab::new(start_data, output, ws_id, true);
                     pointer.set_grab(self, grab, serial, Focus::Clear);
-                    self.aether
+                    self.ferron
                         .cursor_manager
                         .set_cursor_image(CursorImageStatus::Named(CursorIcon::AllScroll));
 
                     // FIXME: granular.
-                    self.aether.queue_redraw_all();
+                    self.ferron.queue_redraw_all();
                     return;
                 }
             }
@@ -3380,16 +3380,16 @@ impl State {
             if button == Some(MouseButton::Middle)
                 && !pointer.is_grabbed()
                 && mod_down
-                && !self.aether.is_locked()
-                && !self.aether.screenshot_ui.is_open()
+                && !self.ferron.is_locked()
+                && !self.ferron.screenshot_ui.is_open()
             {
                 let output_ws = if is_overview_open {
-                    self.aether.workspace_under_cursor(true)
+                    self.ferron.workspace_under_cursor(true)
                 } else {
                     // We don't want to accidentally "catch" the wrong workspace during
                     // animations.
-                    self.aether.output_under_cursor().and_then(|output| {
-                        let mon = self.aether.layout.monitor_for_output(&output)?;
+                    self.ferron.output_under_cursor().and_then(|output| {
+                        let mon = self.ferron.layout.monitor_for_output(&output)?;
                         Some((output, mon.active_workspace_ref()))
                     })
                 };
@@ -3397,7 +3397,7 @@ impl State {
                 if let Some((output, ws)) = output_ws {
                     let ws_id = ws.id();
 
-                    self.aether.layout.focus_output(&output);
+                    self.ferron.layout.focus_output(&output);
 
                     let location = pointer.current_location();
                     let start_data = PointerGrabStartData {
@@ -3407,12 +3407,12 @@ impl State {
                     };
                     let grab = SpatialMovementGrab::new(start_data, output, ws_id, false);
                     pointer.set_grab(self, grab, serial, Focus::Clear);
-                    self.aether
+                    self.ferron
                         .cursor_manager
                         .set_cursor_image(CursorImageStatus::Named(CursorIcon::AllScroll));
 
                     // FIXME: granular.
-                    self.aether.queue_redraw_all();
+                    self.ferron.queue_redraw_all();
 
                     // Don't activate the window under the cursor to avoid unnecessary
                     // scrolling when e.g. Mod+MMB clicking on a partially off-screen window.
@@ -3421,25 +3421,25 @@ impl State {
             }
 
             if button == Some(MouseButton::Left) && !pointer.is_grabbed() && !mod_down {
-                if let Some((window, point_in_controls)) = self.aether.titlebar_under_cursor() {
+                if let Some((window, point_in_controls)) = self.ferron.titlebar_under_cursor() {
                     let window_for_action = window.clone();
-                    self.aether.layout.activate_window(&window);
+                    self.ferron.layout.activate_window(&window);
 
                     if let Some(control) = titlebar::hit_test(point_in_controls) {
-                        self.aether.suppressed_buttons.insert(button_code);
+                        self.ferron.suppressed_buttons.insert(button_code);
                         match control {
                             titlebar::Control::Close => {
-                                if let Some(mapped) = self.aether.layout.focus() {
+                                if let Some(mapped) = self.ferron.layout.focus() {
                                     mapped.toplevel().send_close();
                                 }
                             }
                             titlebar::Control::Minimize => {}
                             titlebar::Control::Maximize => {
-                                self.aether.layout.toggle_maximized(&window_for_action);
-                                self.aether.layout.activate_window(&window_for_action);
+                                self.ferron.layout.toggle_maximized(&window_for_action);
+                                self.ferron.layout.activate_window(&window_for_action);
                             }
                         }
-                        self.aether.queue_redraw_all();
+                        self.ferron.queue_redraw_all();
                         self.update_pointer_contents();
                         return;
                     }
@@ -3454,16 +3454,16 @@ impl State {
                         MoveGrab::new(self, start_data, window, false, Some(CursorIcon::Grabbing))
                     {
                         pointer.set_grab(self, grab, serial, Focus::Clear);
-                        self.aether
+                        self.ferron
                             .cursor_manager
                             .set_cursor_image(CursorImageStatus::Named(CursorIcon::Grabbing));
                     }
-                    self.aether.queue_redraw_all();
+                    self.ferron.queue_redraw_all();
                     return;
                 }
             }
 
-            if let Some(mapped) = self.aether.window_under_cursor() {
+            if let Some(mapped) = self.ferron.window_under_cursor() {
                 let window = mapped.window.clone();
 
                 // Check if we need to start an interactive move.
@@ -3472,7 +3472,7 @@ impl State {
                         let location = pointer.current_location();
 
                         if !is_overview_open {
-                            self.aether.layout.activate_window(&window);
+                            self.ferron.layout.activate_window(&window);
                         }
 
                         let start_data = PointerGrabStartData {
@@ -3493,7 +3493,7 @@ impl State {
                             // In the overview, we click to activate window and close the overview,
                             // in this case setting the cursor right away would be distracting.
                             if !is_overview_open {
-                                self.aether
+                                self.ferron
                                     .cursor_manager
                                     .set_cursor_image(CursorImageStatus::Named(icon));
                             }
@@ -3503,9 +3503,9 @@ impl State {
                 // Check if we need to start an interactive resize.
                 else if button == Some(MouseButton::Right) && !pointer.is_grabbed() && mod_down {
                     let location = pointer.current_location();
-                    let (output, pos_within_output) = self.aether.output_under(location).unwrap();
+                    let (output, pos_within_output) = self.ferron.output_under(location).unwrap();
                     let edges = self
-                        .aether
+                        .ferron
                         .layout
                         .resize_edges_under(output, pos_within_output)
                         .unwrap_or(ResizeEdge::empty());
@@ -3534,23 +3534,23 @@ impl State {
                                 if intersection.intersects(ResizeEdge::LEFT_RIGHT) {
                                     // FIXME: don't activate once we can pass specific windows
                                     // to actions.
-                                    self.aether.layout.activate_window(&window);
-                                    self.aether.layout.toggle_full_width();
+                                    self.ferron.layout.activate_window(&window);
+                                    self.ferron.layout.toggle_full_width();
                                 }
                                 if intersection.intersects(ResizeEdge::TOP_BOTTOM) {
-                                    self.aether.layout.activate_window(&window);
-                                    self.aether.layout.reset_window_height(Some(&window));
+                                    self.ferron.layout.activate_window(&window);
+                                    self.ferron.layout.reset_window_height(Some(&window));
                                 }
                                 // FIXME: granular.
-                                self.aether.queue_redraw_all();
+                                self.ferron.queue_redraw_all();
                                 return;
                             }
                         }
 
-                        self.aether.layout.activate_window(&window);
+                        self.ferron.layout.activate_window(&window);
 
                         if self
-                            .aether
+                            .ferron
                             .layout
                             .interactive_resize_begin(window.clone(), edges)
                         {
@@ -3562,7 +3562,7 @@ impl State {
                             let start_data = AnyStartData::Pointer(start_data);
                             let grab = ResizeGrab::new(start_data, window.clone());
                             pointer.set_grab(self, grab, serial, Focus::Clear);
-                            self.aether
+                            self.ferron
                                 .cursor_manager
                                 .set_cursor_image(CursorImageStatus::Named(edges.cursor_icon()));
                         }
@@ -3570,67 +3570,67 @@ impl State {
                 }
 
                 if !is_overview_open {
-                    self.aether.layout.activate_window(&window);
+                    self.ferron.layout.activate_window(&window);
                 }
 
                 // FIXME: granular.
-                self.aether.queue_redraw_all();
+                self.ferron.queue_redraw_all();
             } else if let Some((output, ws)) = is_overview_open
-                .then(|| self.aether.workspace_under_cursor(false))
+                .then(|| self.ferron.workspace_under_cursor(false))
                 .flatten()
             {
-                let ws_idx = self.aether.layout.find_workspace_by_id(ws.id()).unwrap().0;
+                let ws_idx = self.ferron.layout.find_workspace_by_id(ws.id()).unwrap().0;
 
-                self.aether.layout.focus_output(&output);
-                self.aether.layout.toggle_overview_to_workspace(ws_idx);
-
-                // FIXME: granular.
-                self.aether.queue_redraw_all();
-            } else if let Some(output) = self.aether.output_under_cursor() {
-                self.aether.layout.focus_output(&output);
+                self.ferron.layout.focus_output(&output);
+                self.ferron.layout.toggle_overview_to_workspace(ws_idx);
 
                 // FIXME: granular.
-                self.aether.queue_redraw_all();
+                self.ferron.queue_redraw_all();
+            } else if let Some(output) = self.ferron.output_under_cursor() {
+                self.ferron.layout.focus_output(&output);
+
+                // FIXME: granular.
+                self.ferron.queue_redraw_all();
             }
         };
 
         self.update_pointer_contents();
 
         if ButtonState::Pressed == button_state {
-            let layer_under = self.aether.pointer_contents.layer.clone();
-            self.aether.focus_layer_surface_if_on_demand(layer_under);
+            let layer_under = self.ferron.pointer_contents.layer.clone();
+            self.ferron.focus_layer_surface_if_on_demand(layer_under);
         }
 
-        if button == Some(MouseButton::Left) && self.aether.screenshot_ui.is_open() {
+        if button == Some(MouseButton::Left) && self.ferron.screenshot_ui.is_open() {
             if button_state == ButtonState::Pressed {
                 let pos = pointer.current_location();
 
                 // If we'll be moving the existing selection, use the selection output.
                 let output = if mod_down {
-                    self.aether.screenshot_ui.selection_output()
+                    self.ferron.screenshot_ui.selection_output()
                 } else {
-                    self.aether.output_under(pos).map(|(out, _)| out)
+                    self.ferron.output_under(pos).map(|(out, _)| out)
                 };
 
                 if let Some(output) = output.cloned() {
-                    let geom = self.aether.global_space.output_geometry(&output).unwrap();
+                    let geom = self.ferron.global_space.output_geometry(&output).unwrap();
                     let point = (pos - geom.loc.to_f64())
                         .to_physical(output.current_scale().fractional_scale())
                         .to_i32_round();
 
                     if self
-                        .aether
+                        .ferron
                         .screenshot_ui
                         .pointer_down(output, point, None, mod_down)
                     {
-                        self.aether.queue_redraw_all();
+                        self.ferron.queue_redraw_all();
                     }
                 }
-            } else if let Some(capture) = self.aether.screenshot_ui.pointer_up(None) {
+            } else if let Some(capture) = self.ferron.screenshot_ui.pointer_up(None) {
                 if capture {
                     self.confirm_screenshot(true);
                 } else {
-                    self.aether.queue_redraw_all();
+                    self.ferron.queue_redraw_all();
                 }
             }
         }
@@ -3648,19 +3648,19 @@ impl State {
     }
 
     fn on_pointer_axis<I: InputBackend>(&mut self, event: I::PointerAxisEvent) {
-        self.aether.cancel_interrupted_release_binds();
+        self.ferron.cancel_interrupted_release_binds();
 
-        let pointer = &self.aether.seat.get_pointer().unwrap();
+        let pointer = &self.ferron.seat.get_pointer().unwrap();
 
         let source = event.source();
 
-        let mod_key = self.backend.mod_key(&self.aether.config.borrow());
+        let mod_key = self.backend.mod_key(&self.ferron.config.borrow());
 
         // We received an event for the regular pointer, so show it now. This is also needed for
         // update_pointer_contents() below to return the real contents, necessary for the pointer
         // axis event to reach the window.
-        self.aether.pointer_visibility = PointerVisibility::Visible;
-        self.aether.tablet_cursor_location = None;
+        self.ferron.pointer_visibility = PointerVisibility::Visible;
+        self.ferron.tablet_cursor_location = None;
 
         let timestamp = Duration::from_micros(event.time().micros());
 
@@ -3679,31 +3679,31 @@ impl State {
         // Check the contents before updating them as pointer binds are supposed to act on the
         // previous focus.
         //
-        // Recompute rather than using self.aether.pointer_contents in order to take into account
+        // Recompute rather than using self.ferron.pointer_contents in order to take into account
         // making the pointer visible and unsetting the tablet cursor location.
         let should_handle_in_overview = self
-            .aether
+            .ferron
             .contents_under(pointer.current_location())
             .overview;
 
-        let is_mru_open = self.aether.window_mru_ui.is_open();
+        let is_mru_open = self.ferron.window_mru_ui.is_open();
 
         // Handle wheel scroll bindings.
         if source == AxisSource::Wheel {
             // If we have a scroll bind with current modifiers, then accumulate and don't pass to
             // Wayland. If there's no bind, reset the accumulator.
-            let mods = self.aether.seat.get_keyboard().unwrap().modifier_state();
+            let mods = self.ferron.seat.get_keyboard().unwrap().modifier_state();
             let modifiers = modifiers_from_state(mods);
             let use_builtin_bindings = should_handle_in_overview || is_mru_open;
 
             if use_builtin_bindings
                 || self
-                    .aether
+                    .ferron
                     .mods_with_horizontal_wheel_binds
                     .contains(&modifiers)
             {
                 let horizontal = horizontal_amount_v120.unwrap_or(0.);
-                let ticks = self.aether.horizontal_wheel_tracker.accumulate(horizontal);
+                let ticks = self.ferron.horizontal_wheel_tracker.accumulate(horizontal);
                 if ticks != 0 {
                     let (bind_left, bind_right) =
                         if should_handle_in_overview && modifiers.is_empty() {
@@ -3755,17 +3755,17 @@ impl State {
 
                 horizontal_amount = 0.0;
             } else {
-                self.aether.horizontal_wheel_tracker.reset();
+                self.ferron.horizontal_wheel_tracker.reset();
             }
 
             if use_builtin_bindings
                 || self
-                    .aether
+                    .ferron
                     .mods_with_vertical_wheel_binds
                     .contains(&modifiers)
             {
                 let vertical = vertical_amount_v120.unwrap_or(0.);
-                let ticks = self.aether.vertical_wheel_tracker.accumulate(vertical);
+                let ticks = self.ferron.vertical_wheel_tracker.accumulate(vertical);
                 if ticks != 0 {
                     let (bind_up, bind_down) = if should_handle_in_overview && modifiers.is_empty()
                     {
@@ -3845,7 +3845,7 @@ impl State {
 
                 vertical_amount = 0.0;
             } else {
-                self.aether.vertical_wheel_tracker.reset();
+                self.ferron.vertical_wheel_tracker.reset();
             }
 
             if horizontal_amount == 0.0 && vertical_amount == 0.0 {
@@ -3854,7 +3854,7 @@ impl State {
         }
         // Handle touchpad and continuous scroll bindings.
         else if source == AxisSource::Finger || source == AxisSource::Continuous {
-            let mods = self.aether.seat.get_keyboard().unwrap().modifier_state();
+            let mods = self.ferron.seat.get_keyboard().unwrap().modifier_state();
             let modifiers = modifiers_from_state(mods);
 
             let horizontal = event.amount(Axis::Horizontal).unwrap_or(0.);
@@ -3864,21 +3864,21 @@ impl State {
                 let mut redraw = false;
 
                 let action = self
-                    .aether
+                    .ferron
                     .overview_scroll_swipe_gesture
                     .update(horizontal, vertical);
-                let is_vertical = self.aether.overview_scroll_swipe_gesture.is_vertical();
+                let is_vertical = self.ferron.overview_scroll_swipe_gesture.is_vertical();
 
                 if action.end() {
                     if is_vertical {
                         redraw |= self
-                            .aether
+                            .ferron
                             .layout
                             .workspace_switch_gesture_end(Some(true))
                             .is_some();
                     } else {
                         redraw |= self
-                            .aether
+                            .ferron
                             .layout
                             .view_offset_gesture_end(Some(true))
                             .is_some();
@@ -3887,8 +3887,8 @@ impl State {
                     // Maybe begin, then update.
                     if is_vertical {
                         if action.begin() {
-                            if let Some(output) = self.aether.output_under_cursor() {
-                                self.aether
+                            if let Some(output) = self.ferron.output_under_cursor() {
+                                self.ferron
                                     .layout
                                     .workspace_switch_gesture_begin(&output, true);
                                 redraw = true;
@@ -3896,7 +3896,7 @@ impl State {
                         }
 
                         let res = self
-                            .aether
+                            .ferron
                             .layout
                             .workspace_switch_gesture_update(vertical, timestamp, true);
                         if let Some(Some(_)) = res {
@@ -3904,12 +3904,12 @@ impl State {
                         }
                     } else {
                         if action.begin() {
-                            if let Some((output, ws)) = self.aether.workspace_under_cursor(true) {
+                            if let Some((output, ws)) = self.ferron.workspace_under_cursor(true) {
                                 let ws_id = ws.id();
                                 let ws_idx =
-                                    self.aether.layout.find_workspace_by_id(ws_id).unwrap().0;
+                                    self.ferron.layout.find_workspace_by_id(ws_id).unwrap().0;
 
-                                self.aether.layout.view_offset_gesture_begin(
+                                self.ferron.layout.view_offset_gesture_begin(
                                     &output,
                                     Some(ws_idx),
                                     true,
@@ -3919,7 +3919,7 @@ impl State {
                         }
 
                         let res = self
-                            .aether
+                            .ferron
                             .layout
                             .view_offset_gesture_update(horizontal, timestamp, true);
                         if let Some(Some(_)) = res {
@@ -3929,35 +3929,35 @@ impl State {
                 }
 
                 if redraw {
-                    self.aether.queue_redraw_all();
+                    self.ferron.queue_redraw_all();
                 }
 
                 return;
             } else {
                 let mut redraw = false;
-                if self.aether.overview_scroll_swipe_gesture.reset() {
-                    if self.aether.overview_scroll_swipe_gesture.is_vertical() {
+                if self.ferron.overview_scroll_swipe_gesture.reset() {
+                    if self.ferron.overview_scroll_swipe_gesture.is_vertical() {
                         redraw |= self
-                            .aether
+                            .ferron
                             .layout
                             .workspace_switch_gesture_end(Some(true))
                             .is_some();
                     } else {
                         redraw |= self
-                            .aether
+                            .ferron
                             .layout
                             .view_offset_gesture_end(Some(true))
                             .is_some();
                     }
                 }
                 if redraw {
-                    self.aether.queue_redraw_all();
+                    self.ferron.queue_redraw_all();
                 }
             }
 
-            if is_mru_open || self.aether.mods_with_finger_scroll_binds.contains(&modifiers) {
+            if is_mru_open || self.ferron.mods_with_finger_scroll_binds.contains(&modifiers) {
                 let ticks = self
-                    .aether
+                    .ferron
                     .horizontal_finger_scroll_tracker
                     .accumulate(horizontal);
                 if ticks != 0 {
@@ -3979,7 +3979,7 @@ impl State {
                 }
 
                 let ticks = self
-                    .aether
+                    .ferron
                     .vertical_finger_scroll_tracker
                     .accumulate(vertical);
                 if ticks != 0 {
@@ -4002,15 +4002,15 @@ impl State {
 
                 return;
             } else {
-                self.aether.horizontal_finger_scroll_tracker.reset();
-                self.aether.vertical_finger_scroll_tracker.reset();
+                self.ferron.horizontal_finger_scroll_tracker.reset();
+                self.ferron.vertical_finger_scroll_tracker.reset();
             }
         }
 
         self.update_pointer_contents();
 
         let device_scroll_factor = {
-            let config = self.aether.config.borrow();
+            let config = self.ferron.config.borrow();
             match source {
                 AxisSource::Wheel => config.input.mouse.scroll_factor,
                 AxisSource::Finger => config.input.touchpad.scroll_factor,
@@ -4021,8 +4021,8 @@ impl State {
         // Get window-specific scroll factor
         let window_scroll_factor = pointer
             .current_focus()
-            .map(|focused| self.aether.find_root_shell_surface(&focused))
-            .and_then(|root| self.aether.layout.find_window_and_output(&root).unzip().0)
+            .map(|focused| self.ferron.find_root_shell_surface(&focused))
+            .and_then(|root| self.ferron.layout.find_window_and_output(&root).unzip().0)
             .and_then(|window| window.rules().scroll_factor)
             .unwrap_or(1.);
 
@@ -4090,26 +4090,26 @@ impl State {
             return;
         };
 
-        if let Some(output) = self.aether.screenshot_ui.selection_output() {
-            let geom = self.aether.global_space.output_geometry(output).unwrap();
+        if let Some(output) = self.ferron.screenshot_ui.selection_output() {
+            let geom = self.ferron.global_space.output_geometry(output).unwrap();
             let point = (pos - geom.loc.to_f64())
                 .to_physical(output.current_scale().fractional_scale())
                 .to_i32_round::<i32>();
 
-            self.aether.screenshot_ui.pointer_motion(point, None);
+            self.ferron.screenshot_ui.pointer_motion(point, None);
         }
 
-        if let Some(mru_output) = self.aether.window_mru_ui.output() {
-            if let Some((output, pos_within_output)) = self.aether.output_under(pos) {
+        if let Some(mru_output) = self.ferron.window_mru_ui.output() {
+            if let Some((output, pos_within_output)) = self.ferron.output_under(pos) {
                 if mru_output == output {
-                    self.aether.window_mru_ui.pointer_motion(pos_within_output);
+                    self.ferron.window_mru_ui.pointer_motion(pos_within_output);
                 }
             }
         }
 
-        let under = self.aether.contents_under(pos);
+        let under = self.ferron.contents_under(pos);
 
-        let tablet_seat = self.aether.seat.tablet_seat();
+        let tablet_seat = self.ferron.seat.tablet_seat();
         let tool = tablet_seat.get_tool(&event.tool());
         if let Some(tool) = tool {
             let time = event.time();
@@ -4142,20 +4142,20 @@ impl State {
                 tool.frame(self, time);
             }
 
-            self.aether.pointer_visibility = PointerVisibility::Visible;
-            self.aether.tablet_cursor_location = Some(pos);
+            self.ferron.pointer_visibility = PointerVisibility::Visible;
+            self.ferron.tablet_cursor_location = Some(pos);
         }
 
         // Redraw to update the cursor position.
         // FIXME: redraw only outputs overlapping the cursor.
-        self.aether.queue_redraw_all();
+        self.ferron.queue_redraw_all();
     }
 
     fn on_tablet_tool_tip<I: InputBackend>(&mut self, event: I::TabletToolTipEvent)
     where
         I::Device: 'static,
     {
-        let tool = self.aether.seat.tablet_seat().get_tool(&event.tool());
+        let tool = self.ferron.seat.tablet_seat().get_tool(&event.tool());
 
         let Some(tool) = tool else {
             return;
@@ -4172,65 +4172,65 @@ impl State {
 
         match tip_state {
             TabletToolTipState::Down => {
-                self.aether.cancel_interrupted_release_binds();
+                self.ferron.cancel_interrupted_release_binds();
 
-                if let Some(pos) = self.aether.tablet_cursor_location {
-                    let under = self.aether.contents_under(pos);
+                if let Some(pos) = self.ferron.tablet_cursor_location {
+                    let under = self.ferron.contents_under(pos);
 
-                    let mod_key = self.backend.mod_key(&self.aether.config.borrow());
-                    let mods = self.aether.seat.get_keyboard().unwrap().modifier_state();
+                    let mod_key = self.backend.mod_key(&self.ferron.config.borrow());
+                    let mods = self.ferron.seat.get_keyboard().unwrap().modifier_state();
                     let modifiers = modifiers_from_state(mods);
                     let mod_down = modifiers.contains(mod_key.to_modifiers());
 
-                    if self.aether.screenshot_ui.is_open() {
+                    if self.ferron.screenshot_ui.is_open() {
                         // If we'll be moving the existing selection, use the selection output.
                         let output = if mod_down {
-                            self.aether.screenshot_ui.selection_output()
+                            self.ferron.screenshot_ui.selection_output()
                         } else {
                             under.output.as_ref()
                         };
 
                         if let Some(output) = output.cloned() {
-                            let geom = self.aether.global_space.output_geometry(&output).unwrap();
+                            let geom = self.ferron.global_space.output_geometry(&output).unwrap();
                             let point = (pos - geom.loc.to_f64())
                                 .to_physical(output.current_scale().fractional_scale())
                                 .to_i32_round();
 
                             if self
-                                .aether
+                                .ferron
                                 .screenshot_ui
                                 .pointer_down(output, point, None, mod_down)
                             {
-                                self.aether.queue_redraw_all();
+                                self.ferron.queue_redraw_all();
                             }
                         }
-                    } else if let Some(mru_output) = self.aether.window_mru_ui.output() {
-                        if let Some((output, pos_within_output)) = self.aether.output_under(pos) {
+                    } else if let Some(mru_output) = self.ferron.window_mru_ui.output() {
+                        if let Some((output, pos_within_output)) = self.ferron.output_under(pos) {
                             if mru_output == output {
-                                let id = self.aether.window_mru_ui.pointer_motion(pos_within_output);
+                                let id = self.ferron.window_mru_ui.pointer_motion(pos_within_output);
                                 if id.is_some() {
                                     self.confirm_mru();
                                 } else {
-                                    self.aether.cancel_mru();
+                                    self.ferron.cancel_mru();
                                 }
                             } else {
-                                self.aether.cancel_mru();
+                                self.ferron.cancel_mru();
                             }
                         }
                     } else if !tool.is_grabbed() {
                         if under.overview && !mod_down && under.output.is_some() {
-                            let (output, pos_within_output) = self.aether.output_under(pos).unwrap();
+                            let (output, pos_within_output) = self.ferron.output_under(pos).unwrap();
                             let output = output.clone();
 
                             let mut matched_narrow = true;
-                            let mut ws = self.aether.workspace_under(false, pos);
+                            let mut ws = self.ferron.workspace_under(false, pos);
                             if ws.is_none() {
                                 matched_narrow = false;
-                                ws = self.aether.workspace_under(true, pos);
+                                ws = self.ferron.workspace_under(true, pos);
                             }
                             let ws_id = ws.map(|(_, ws)| ws.id());
 
-                            let mapped = self.aether.window_under(pos);
+                            let mapped = self.ferron.window_under(pos);
                             let window = mapped.map(|mapped| mapped.window.clone());
 
                             let start_data = TabletToolGrabStartData {
@@ -4251,7 +4251,7 @@ impl State {
                             );
                             tool.set_grab(self, grab, time, serial, Focus::Clear);
                         } else if let Some((window, _)) = under.window {
-                            self.aether.layout.activate_window(&window);
+                            self.ferron.layout.activate_window(&window);
 
                             // Check if we need to start a tablet tool move grab.
                             if mod_down {
@@ -4274,25 +4274,25 @@ impl State {
                             }
 
                             // FIXME: granular.
-                            self.aether.queue_redraw_all();
+                            self.ferron.queue_redraw_all();
                         } else if let Some(output) = under.output {
-                            self.aether.layout.focus_output(&output);
+                            self.ferron.layout.focus_output(&output);
 
                             // FIXME: granular.
-                            self.aether.queue_redraw_all();
+                            self.ferron.queue_redraw_all();
                         }
-                        self.aether.focus_layer_surface_if_on_demand(under.layer);
+                        self.ferron.focus_layer_surface_if_on_demand(under.layer);
                     }
                 }
 
                 tool.down(self, &tablet::tool::DownEvent { serial, time });
             }
             TabletToolTipState::Up => {
-                if let Some(capture) = self.aether.screenshot_ui.pointer_up(None) {
+                if let Some(capture) = self.ferron.screenshot_ui.pointer_up(None) {
                     if capture {
                         self.confirm_screenshot(true);
                     } else {
-                        self.aether.queue_redraw_all();
+                        self.ferron.queue_redraw_all();
                     }
                 }
 
@@ -4313,10 +4313,10 @@ impl State {
             return;
         };
 
-        let under = self.aether.contents_under(pos);
+        let under = self.ferron.contents_under(pos);
 
-        let tablet_seat = self.aether.seat.tablet_seat();
-        let display_handle = self.aether.display_handle.clone();
+        let tablet_seat = self.ferron.seat.tablet_seat();
+        let display_handle = self.ferron.display_handle.clone();
         let tool = tablet_seat
             .get_tool(&event.tool())
             .unwrap_or_else(|| tablet_seat.add_wp_tool(self, &display_handle, &event.tool()));
@@ -4355,8 +4355,8 @@ impl State {
                     // batch all of them in.
                     tool.frame(self, time);
 
-                    self.aether.pointer_visibility = PointerVisibility::Visible;
-                    self.aether.tablet_cursor_location = Some(pos);
+                    self.ferron.pointer_visibility = PointerVisibility::Visible;
+                    self.ferron.tablet_cursor_location = Some(pos);
                 }
                 ProximityState::Out => {
                     tool.proximity_out(self, &tablet::tool::ProximityOutEvent { serial, time });
@@ -4366,17 +4366,17 @@ impl State {
                     //
                     // Plus, Wayland SDL2 currently warps the pointer into some weird
                     // location on proximity out, so this should help it a little.
-                    if let Some(pos) = self.aether.tablet_cursor_location {
+                    if let Some(pos) = self.ferron.tablet_cursor_location {
                         self.move_cursor(pos);
                     }
 
-                    self.aether.pointer_visibility = PointerVisibility::Visible;
-                    self.aether.tablet_cursor_location = None;
+                    self.ferron.pointer_visibility = PointerVisibility::Visible;
+                    self.ferron.tablet_cursor_location = None;
                 }
             }
 
             // FIXME: granular.
-            self.aether.queue_redraw_all();
+            self.ferron.queue_redraw_all();
         }
     }
 
@@ -4385,13 +4385,13 @@ impl State {
         const BTN_STYLUS: u32 = 0x14b;
         const BTN_STYLUS2: u32 = 0x14c;
 
-        let tool = self.aether.seat.tablet_seat().get_tool(&event.tool());
+        let tool = self.ferron.seat.tablet_seat().get_tool(&event.tool());
 
         if let Some(tool) = tool {
             let button = event.button();
             let button_state = event.button_state();
 
-            let mod_key = self.backend.mod_key(&self.aether.config.borrow());
+            let mod_key = self.backend.mod_key(&self.ferron.config.borrow());
 
             let trigger = match button {
                 BTN_STYLUS => Some(Trigger::TabletStylusButton1),
@@ -4402,37 +4402,37 @@ impl State {
 
             // Handle release binds.
             if button_state == ButtonState::Released {
-                if let Some(bind) = self.aether.pending_tablet_release_binds.remove(&button) {
-                    self.aether.suppressed_buttons.remove(&button);
+                if let Some(bind) = self.ferron.pending_tablet_release_binds.remove(&button) {
+                    self.ferron.suppressed_buttons.remove(&button);
                     self.handle_bind(bind, false, event.time());
                     return;
                 }
             }
 
-            if self.aether.suppressed_buttons.remove(&button) {
+            if self.ferron.suppressed_buttons.remove(&button) {
                 return;
             }
 
             if button_state == ButtonState::Pressed {
-                self.aether.cancel_interrupted_release_binds();
+                self.ferron.cancel_interrupted_release_binds();
             }
 
             // Handle press binds.
             if let Some(trigger) = trigger {
                 if button_state == ButtonState::Pressed {
-                    let mods = self.aether.seat.get_keyboard().unwrap().modifier_state();
+                    let mods = self.ferron.seat.get_keyboard().unwrap().modifier_state();
                     let modifiers = modifiers_from_state(mods);
 
-                    if self.aether.mods_with_tablet_stylus_binds.contains(&modifiers) {
+                    if self.ferron.mods_with_tablet_stylus_binds.contains(&modifiers) {
                         if let Some(bind) = self.find_pointer_bind(mod_key, trigger, mods) {
-                            self.aether.suppressed_buttons.insert(button);
+                            self.ferron.suppressed_buttons.insert(button);
                             if should_record_release_bind(
                                 &bind,
-                                self.aether.is_locked(),
-                                self.aether.screenshot_ui.is_open(),
-                                &self.aether.bind_cooldown_timers,
+                                self.ferron.is_locked(),
+                                self.ferron.screenshot_ui.is_open(),
+                                &self.ferron.bind_cooldown_timers,
                             ) {
-                                self.aether
+                                self.ferron
                                     .pending_tablet_release_binds
                                     .insert(button, bind.clone());
                             }
@@ -4462,22 +4462,22 @@ impl State {
     }
 
     fn on_gesture_swipe_begin<I: InputBackend>(&mut self, event: I::GestureSwipeBeginEvent) {
-        self.aether.cancel_interrupted_release_binds();
+        self.ferron.cancel_interrupted_release_binds();
 
-        if self.aether.window_mru_ui.is_open() || self.aether.screenshot_ui.is_open() {
+        if self.ferron.window_mru_ui.is_open() || self.ferron.screenshot_ui.is_open() {
             // Don't start swipe gestures while in the compositor UI.
             return;
         }
 
-        if !self.aether.is_locked() {
+        if !self.ferron.is_locked() {
             if event.fingers() == 3 {
-                self.aether.gesture_swipe_3f_cumulative = Some((0., 0.));
+                self.ferron.gesture_swipe_3f_cumulative = Some((0., 0.));
 
                 // We handled this event.
                 return;
             } else if event.fingers() == 4 {
-                self.aether.layout.overview_gesture_begin();
-                self.aether.queue_redraw_all();
+                self.ferron.layout.overview_gesture_begin();
+                self.ferron.queue_redraw_all();
 
                 // We handled this event.
                 return;
@@ -4485,7 +4485,7 @@ impl State {
         }
 
         let serial = SERIAL_COUNTER.next_serial();
-        let pointer = self.aether.seat.get_pointer().unwrap();
+        let pointer = self.ferron.seat.get_pointer().unwrap();
 
         if self.update_pointer_contents() {
             pointer.frame(self);
@@ -4527,38 +4527,38 @@ impl State {
             }
         }
 
-        let is_overview_open = self.aether.layout.is_overview_open();
+        let is_overview_open = self.ferron.layout.is_overview_open();
 
-        if let Some((cx, cy)) = &mut self.aether.gesture_swipe_3f_cumulative {
+        if let Some((cx, cy)) = &mut self.ferron.gesture_swipe_3f_cumulative {
             *cx += delta_x;
             *cy += delta_y;
 
             // Check if the gesture moved far enough to decide. Threshold copied from GNOME Shell.
             let (cx, cy) = (*cx, *cy);
             if cx * cx + cy * cy >= 16. * 16. {
-                self.aether.gesture_swipe_3f_cumulative = None;
+                self.ferron.gesture_swipe_3f_cumulative = None;
 
-                if let Some(output) = self.aether.output_under_cursor() {
+                if let Some(output) = self.ferron.output_under_cursor() {
                     if cx.abs() > cy.abs() {
                         let output_ws = if is_overview_open {
-                            self.aether.workspace_under_cursor(true)
+                            self.ferron.workspace_under_cursor(true)
                         } else {
                             // We don't want to accidentally "catch" the wrong workspace during
                             // animations.
-                            self.aether.output_under_cursor().and_then(|output| {
-                                let mon = self.aether.layout.monitor_for_output(&output)?;
+                            self.ferron.output_under_cursor().and_then(|output| {
+                                let mon = self.ferron.layout.monitor_for_output(&output)?;
                                 Some((output, mon.active_workspace_ref()))
                             })
                         };
 
                         if let Some((output, ws)) = output_ws {
-                            let ws_idx = self.aether.layout.find_workspace_by_id(ws.id()).unwrap().0;
-                            self.aether
+                            let ws_idx = self.ferron.layout.find_workspace_by_id(ws.id()).unwrap().0;
+                            self.ferron
                                 .layout
                                 .view_offset_gesture_begin(&output, Some(ws_idx), true);
                         }
                     } else {
-                        self.aether
+                        self.ferron
                             .layout
                             .workspace_switch_gesture_begin(&output, true);
                     }
@@ -4570,34 +4570,34 @@ impl State {
 
         let mut handled = false;
         let res = self
-            .aether
+            .ferron
             .layout
             .workspace_switch_gesture_update(delta_y, timestamp, true);
         if let Some(output) = res {
             if let Some(output) = output {
-                self.aether.queue_redraw(&output);
+                self.ferron.queue_redraw(&output);
             }
             handled = true;
         }
 
         let res = self
-            .aether
+            .ferron
             .layout
             .view_offset_gesture_update(delta_x, timestamp, true);
         if let Some(output) = res {
             if let Some(output) = output {
-                self.aether.queue_redraw(&output);
+                self.ferron.queue_redraw(&output);
             }
             handled = true;
         }
 
         let res = self
-            .aether
+            .ferron
             .layout
             .overview_gesture_update(-uninverted_delta_y, timestamp);
         if let Some(redraw) = res {
             if redraw {
-                self.aether.queue_redraw_all();
+                self.ferron.queue_redraw_all();
             }
             handled = true;
         }
@@ -4607,7 +4607,7 @@ impl State {
             return;
         }
 
-        let pointer = self.aether.seat.get_pointer().unwrap();
+        let pointer = self.ferron.seat.get_pointer().unwrap();
 
         if self.update_pointer_contents() {
             pointer.frame(self);
@@ -4623,24 +4623,24 @@ impl State {
     }
 
     fn on_gesture_swipe_end<I: InputBackend>(&mut self, event: I::GestureSwipeEndEvent) {
-        self.aether.gesture_swipe_3f_cumulative = None;
+        self.ferron.gesture_swipe_3f_cumulative = None;
 
         let mut handled = false;
-        let res = self.aether.layout.workspace_switch_gesture_end(Some(true));
+        let res = self.ferron.layout.workspace_switch_gesture_end(Some(true));
         if let Some(output) = res {
-            self.aether.queue_redraw(&output);
+            self.ferron.queue_redraw(&output);
             handled = true;
         }
 
-        let res = self.aether.layout.view_offset_gesture_end(Some(true));
+        let res = self.ferron.layout.view_offset_gesture_end(Some(true));
         if let Some(output) = res {
-            self.aether.queue_redraw(&output);
+            self.ferron.queue_redraw(&output);
             handled = true;
         }
 
-        let res = self.aether.layout.overview_gesture_end();
+        let res = self.ferron.layout.overview_gesture_end();
         if res {
-            self.aether.queue_redraw_all();
+            self.ferron.queue_redraw_all();
             handled = true;
         }
 
@@ -4650,7 +4650,7 @@ impl State {
         }
 
         let serial = SERIAL_COUNTER.next_serial();
-        let pointer = self.aether.seat.get_pointer().unwrap();
+        let pointer = self.ferron.seat.get_pointer().unwrap();
 
         if self.update_pointer_contents() {
             pointer.frame(self);
@@ -4667,10 +4667,10 @@ impl State {
     }
 
     fn on_gesture_pinch_begin<I: InputBackend>(&mut self, event: I::GesturePinchBeginEvent) {
-        self.aether.cancel_interrupted_release_binds();
+        self.ferron.cancel_interrupted_release_binds();
 
         let serial = SERIAL_COUNTER.next_serial();
-        let pointer = self.aether.seat.get_pointer().unwrap();
+        let pointer = self.ferron.seat.get_pointer().unwrap();
 
         if self.update_pointer_contents() {
             pointer.frame(self);
@@ -4687,14 +4687,14 @@ impl State {
     }
 
     fn on_gesture_pinch_update<I: InputBackend>(&mut self, event: I::GesturePinchUpdateEvent) {
-        let pointer = self.aether.seat.get_pointer().unwrap();
+        let pointer = self.ferron.seat.get_pointer().unwrap();
 
         if self.update_pointer_contents() {
             pointer.frame(self);
         }
 
         let input_sensitivity = self
-            .aether
+            .ferron
             .config
             .borrow()
             .input
@@ -4704,8 +4704,8 @@ impl State {
             .unwrap_or(1.);
         let window_sensitivity = pointer
             .current_focus()
-            .map(|focused| self.aether.find_root_shell_surface(&focused))
-            .and_then(|root| self.aether.layout.find_window_and_output(&root).unzip().0)
+            .map(|focused| self.ferron.find_root_shell_surface(&focused))
+            .and_then(|root| self.ferron.layout.find_window_and_output(&root).unzip().0)
             .and_then(|window| window.rules().pinch_sensitivity)
             .unwrap_or(1.);
         let sensitivity = input_sensitivity * window_sensitivity;
@@ -4723,7 +4723,7 @@ impl State {
 
     fn on_gesture_pinch_end<I: InputBackend>(&mut self, event: I::GesturePinchEndEvent) {
         let serial = SERIAL_COUNTER.next_serial();
-        let pointer = self.aether.seat.get_pointer().unwrap();
+        let pointer = self.ferron.seat.get_pointer().unwrap();
 
         if self.update_pointer_contents() {
             pointer.frame(self);
@@ -4740,10 +4740,10 @@ impl State {
     }
 
     fn on_gesture_hold_begin<I: InputBackend>(&mut self, event: I::GestureHoldBeginEvent) {
-        self.aether.cancel_interrupted_release_binds();
+        self.ferron.cancel_interrupted_release_binds();
 
         let serial = SERIAL_COUNTER.next_serial();
-        let pointer = self.aether.seat.get_pointer().unwrap();
+        let pointer = self.ferron.seat.get_pointer().unwrap();
 
         if self.update_pointer_contents() {
             pointer.frame(self);
@@ -4761,7 +4761,7 @@ impl State {
 
     fn on_gesture_hold_end<I: InputBackend>(&mut self, event: I::GestureHoldEndEvent) {
         let serial = SERIAL_COUNTER.next_serial();
-        let pointer = self.aether.seat.get_pointer().unwrap();
+        let pointer = self.ferron.seat.get_pointer().unwrap();
 
         if self.update_pointer_contents() {
             pointer.frame(self);
@@ -4783,9 +4783,9 @@ impl State {
         fallback_output: Option<&Output>,
     ) -> Option<Point<f64, Logical>> {
         let output = evt.device().output(self);
-        let output = output.filter(|output| self.aether.output_exists(output));
+        let output = output.filter(|output| self.ferron.output_exists(output));
         let output = output.as_ref().or(fallback_output)?;
-        let output_geo = self.aether.global_space.output_geometry(output).unwrap();
+        let output_geo = self.ferron.global_space.output_geometry(output).unwrap();
         let transform = output.current_transform();
         let size = transform.invert().transform_size(output_geo.size);
         Some(
@@ -4801,11 +4801,11 @@ impl State {
         &self,
         evt: &impl AbsolutePositionEvent<I>,
     ) -> Option<Point<f64, Logical>> {
-        self.compute_absolute_location(evt, self.aether.output_for_touch())
+        self.compute_absolute_location(evt, self.ferron.output_for_touch())
     }
 
     fn on_touch_down<I: InputBackend>(&mut self, evt: I::TouchDownEvent) {
-        let Some(handle) = self.aether.seat.get_touch() else {
+        let Some(handle) = self.ferron.seat.get_touch() else {
             return;
         };
         let Some(pos) = self.compute_touch_location(&evt) else {
@@ -4813,66 +4813,66 @@ impl State {
         };
         let slot = evt.slot();
 
-        self.aether.cancel_interrupted_release_binds();
+        self.ferron.cancel_interrupted_release_binds();
 
         let serial = SERIAL_COUNTER.next_serial();
 
-        let under = self.aether.contents_under(pos);
+        let under = self.ferron.contents_under(pos);
 
-        let mod_key = self.backend.mod_key(&self.aether.config.borrow());
-        let mods = self.aether.seat.get_keyboard().unwrap().modifier_state();
+        let mod_key = self.backend.mod_key(&self.ferron.config.borrow());
+        let mods = self.ferron.seat.get_keyboard().unwrap().modifier_state();
         let mods = modifiers_from_state(mods);
         let mod_down = mods.contains(mod_key.to_modifiers());
 
-        if self.aether.screenshot_ui.is_open() {
+        if self.ferron.screenshot_ui.is_open() {
             // If we'll be moving the existing selection, use the selection output.
             let output = if mod_down {
-                self.aether.screenshot_ui.selection_output()
+                self.ferron.screenshot_ui.selection_output()
             } else {
                 under.output.as_ref()
             };
 
             if let Some(output) = output.cloned() {
-                let geom = self.aether.global_space.output_geometry(&output).unwrap();
+                let geom = self.ferron.global_space.output_geometry(&output).unwrap();
                 let point = (pos - geom.loc.to_f64())
                     .to_physical(output.current_scale().fractional_scale())
                     .to_i32_round();
 
                 if self
-                    .aether
+                    .ferron
                     .screenshot_ui
                     .pointer_down(output, point, Some(slot), mod_down)
                 {
-                    self.aether.queue_redraw_all();
+                    self.ferron.queue_redraw_all();
                 }
             }
-        } else if let Some(mru_output) = self.aether.window_mru_ui.output() {
-            if let Some((output, pos_within_output)) = self.aether.output_under(pos) {
+        } else if let Some(mru_output) = self.ferron.window_mru_ui.output() {
+            if let Some((output, pos_within_output)) = self.ferron.output_under(pos) {
                 if mru_output == output {
-                    let id = self.aether.window_mru_ui.pointer_motion(pos_within_output);
+                    let id = self.ferron.window_mru_ui.pointer_motion(pos_within_output);
                     if id.is_some() {
                         self.confirm_mru();
                     } else {
-                        self.aether.cancel_mru();
+                        self.ferron.cancel_mru();
                     }
                 } else {
-                    self.aether.cancel_mru();
+                    self.ferron.cancel_mru();
                 }
             }
         } else if !handle.is_grabbed() {
             if under.overview && !mod_down && under.output.is_some() {
-                let (output, pos_within_output) = self.aether.output_under(pos).unwrap();
+                let (output, pos_within_output) = self.ferron.output_under(pos).unwrap();
                 let output = output.clone();
 
                 let mut matched_narrow = true;
-                let mut ws = self.aether.workspace_under(false, pos);
+                let mut ws = self.ferron.workspace_under(false, pos);
                 if ws.is_none() {
                     matched_narrow = false;
-                    ws = self.aether.workspace_under(true, pos);
+                    ws = self.ferron.workspace_under(true, pos);
                 }
                 let ws_id = ws.map(|(_, ws)| ws.id());
 
-                let mapped = self.aether.window_under(pos);
+                let mapped = self.ferron.window_under(pos);
                 let window = mapped.map(|mapped| mapped.window.clone());
 
                 let start_data = TouchGrabStartData {
@@ -4893,7 +4893,7 @@ impl State {
                 );
                 handle.set_grab(self, grab, serial);
             } else if let Some((window, _)) = under.window {
-                self.aether.layout.activate_window(&window);
+                self.ferron.layout.activate_window(&window);
 
                 // Check if we need to start a touch move grab.
                 if mod_down {
@@ -4910,14 +4910,14 @@ impl State {
                 }
 
                 // FIXME: granular.
-                self.aether.queue_redraw_all();
+                self.ferron.queue_redraw_all();
             } else if let Some(output) = under.output {
-                self.aether.layout.focus_output(&output);
+                self.ferron.layout.focus_output(&output);
 
                 // FIXME: granular.
-                self.aether.queue_redraw_all();
+                self.ferron.queue_redraw_all();
             }
-            self.aether.focus_layer_surface_if_on_demand(under.layer);
+            self.ferron.focus_layer_surface_if_on_demand(under.layer);
         };
 
         handle.down(
@@ -4932,19 +4932,19 @@ impl State {
         );
 
         // We're using touch, hide the pointer.
-        self.aether.pointer_visibility = PointerVisibility::Disabled;
+        self.ferron.pointer_visibility = PointerVisibility::Disabled;
     }
     fn on_touch_up<I: InputBackend>(&mut self, evt: I::TouchUpEvent) {
-        let Some(handle) = self.aether.seat.get_touch() else {
+        let Some(handle) = self.ferron.seat.get_touch() else {
             return;
         };
         let slot = evt.slot();
 
-        if let Some(capture) = self.aether.screenshot_ui.pointer_up(Some(slot)) {
+        if let Some(capture) = self.ferron.screenshot_ui.pointer_up(Some(slot)) {
             if capture {
                 self.confirm_screenshot(true);
             } else {
-                self.aether.queue_redraw_all();
+                self.ferron.queue_redraw_all();
             }
         }
 
@@ -4959,7 +4959,7 @@ impl State {
         )
     }
     fn on_touch_motion<I: InputBackend>(&mut self, evt: I::TouchMotionEvent) {
-        let Some(handle) = self.aether.seat.get_touch() else {
+        let Some(handle) = self.ferron.seat.get_touch() else {
             return;
         };
         let Some(pos) = self.compute_touch_location(&evt) else {
@@ -4967,17 +4967,17 @@ impl State {
         };
         let slot = evt.slot();
 
-        if let Some(output) = self.aether.screenshot_ui.selection_output().cloned() {
-            let geom = self.aether.global_space.output_geometry(&output).unwrap();
+        if let Some(output) = self.ferron.screenshot_ui.selection_output().cloned() {
+            let geom = self.ferron.global_space.output_geometry(&output).unwrap();
             let point = (pos - geom.loc.to_f64())
                 .to_physical(output.current_scale().fractional_scale())
                 .to_i32_round::<i32>();
 
-            self.aether.screenshot_ui.pointer_motion(point, Some(slot));
-            self.aether.queue_redraw(&output);
+            self.ferron.screenshot_ui.pointer_motion(point, Some(slot));
+            self.ferron.queue_redraw(&output);
         }
 
-        let under = self.aether.contents_under(pos);
+        let under = self.ferron.contents_under(pos);
         handle.motion(
             self,
             under.surface,
@@ -4993,20 +4993,20 @@ impl State {
             .with_grab(|_, grab| Self::is_dnd_grab(grab.as_any()))
             .unwrap_or(false);
         if is_dnd_grab {
-            if let Some((output, pos_within_output)) = self.aether.output_under(pos) {
+            if let Some((output, pos_within_output)) = self.ferron.output_under(pos) {
                 let output = output.clone();
-                self.aether.layout.dnd_update(output, pos_within_output);
+                self.ferron.layout.dnd_update(output, pos_within_output);
             }
         }
     }
     fn on_touch_frame<I: InputBackend>(&mut self, _evt: I::TouchFrameEvent) {
-        let Some(handle) = self.aether.seat.get_touch() else {
+        let Some(handle) = self.ferron.seat.get_touch() else {
             return;
         };
         handle.frame(self);
     }
     fn on_touch_cancel<I: InputBackend>(&mut self, _evt: I::TouchCancelEvent) {
-        let Some(handle) = self.aether.seat.get_touch() else {
+        let Some(handle) = self.ferron.seat.get_touch() else {
             return;
         };
         handle.cancel(self);
@@ -5024,7 +5024,7 @@ impl State {
         }
 
         let action = {
-            let bindings = &self.aether.config.borrow().switch_events;
+            let bindings = &self.ferron.config.borrow().switch_events;
             find_configured_switch_action(bindings, switch, evt.state())
         };
 
@@ -5069,7 +5069,7 @@ impl State {
             keysym.key_char().is_some_and(|c| !c.is_ascii_control())
         }
 
-        if !self.aether.keyboard_focus.is_overview() {
+        if !self.ferron.keyboard_focus.is_overview() {
             return false;
         }
 
@@ -5081,7 +5081,7 @@ impl State {
         //
         // The focus is on the overview, so we know there are no exclusive or grabbing
         // layer surfaces.
-        let Some(surface) = self.aether.layout.active_output().and_then(|output| {
+        let Some(surface) = self.ferron.layout.active_output().and_then(|output| {
             let layers = layer_map_for_output(output);
 
             // The order matches how update_keyboard_focus() generally works.
@@ -5094,7 +5094,7 @@ impl State {
                     return false;
                 }
 
-                self.aether
+                self.ferron
                     .mapped_layer_surfaces
                     .get(surface)
                     .is_some_and(|mapped| mapped.rules().focus_on_type_in_overview)
@@ -5104,12 +5104,12 @@ impl State {
             return false;
         };
 
-        self.aether.layer_shell_on_demand_focus = Some(surface);
+        self.ferron.layer_shell_on_demand_focus = Some(surface);
         true
     }
 }
 
-impl Aether {
+impl Ferron {
     fn cancel_interrupted_release_binds(&mut self) {
         retain_press_binds(&mut self.pending_release_binds);
         retain_press_binds(&mut self.pending_mouse_release_binds);

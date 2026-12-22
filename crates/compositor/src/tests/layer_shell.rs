@@ -37,12 +37,12 @@ fn simple_top_anchor() {
 }
 
 #[test]
-fn aether_shell_layer_enables_background_blur() {
+fn ferron_shell_layer_enables_background_blur() {
     let mut f = Fixture::new();
     f.add_output(1, (1920, 1080));
     let id = f.add_client();
 
-    let layer = f.client(id).create_layer(None, Layer::Top, "aether-shell");
+    let layer = f.client(id).create_layer(None, Layer::Top, "ferron-shell");
     let surface = layer.surface.clone();
     layer.set_configure_props(LayerConfigureProps {
         anchor: Some(Anchor::Left | Anchor::Right | Anchor::Top),
@@ -59,24 +59,24 @@ fn aether_shell_layer_enables_background_blur() {
     f.double_roundtrip(id);
 
     let mapped = f
-        .aether()
+        .ferron()
         .mapped_layer_surfaces
         .values()
-        .find(|mapped| mapped.surface().namespace() == "aether-shell")
+        .find(|mapped| mapped.surface().namespace() == "ferron-shell")
         .unwrap();
     assert_eq!(mapped.rules().background_effect.blur, Some(true));
     assert_eq!(mapped.rules().background_effect.xray, Some(false));
 }
 
 #[test]
-fn aether_shell_menu_layer_enables_non_xray_blur() {
+fn ferron_shell_menu_layer_enables_non_xray_blur() {
     let mut f = Fixture::new();
     f.add_output(1, (1920, 1080));
     let id = f.add_client();
 
     let layer = f
         .client(id)
-        .create_layer(None, Layer::Top, "aether-shell-menu");
+        .create_layer(None, Layer::Top, "ferron-shell-menu");
     let surface = layer.surface.clone();
     layer.set_configure_props(LayerConfigureProps {
         anchor: Some(Anchor::Left | Anchor::Top),
@@ -93,10 +93,10 @@ fn aether_shell_menu_layer_enables_non_xray_blur() {
     f.double_roundtrip(id);
 
     let mapped = f
-        .aether()
+        .ferron()
         .mapped_layer_surfaces
         .values()
-        .find(|mapped| mapped.surface().namespace() == "aether-shell-menu")
+        .find(|mapped| mapped.surface().namespace() == "ferron-shell-menu")
         .unwrap();
     assert_eq!(mapped.rules().background_effect.blur, Some(true));
     assert_eq!(mapped.rules().background_effect.xray, Some(false));
@@ -463,7 +463,7 @@ fn focus_on_type_in_overview() {
     let id = f.add_client();
 
     // Open the overview.
-    f.aether().layout.toggle_overview();
+    f.ferron().layout.toggle_overview();
 
     // Spawn a None->OnDemand layer surface (no automatic keyboard focus).
     let layer = f.client(id).create_layer(None, Layer::Overlay, "");
@@ -494,7 +494,7 @@ fn focus_on_type_in_overview() {
     let event = |f: &mut Fixture, key: &str, down: bool| {
         let state = f.niri_state();
 
-        let keyboard = state.aether.seat.get_keyboard().unwrap();
+        let keyboard = state.ferron.seat.get_keyboard().unwrap();
         let code = keyboard.with_xkb_state(state, |xkb| {
             let xkb = xkb.xkb().lock().unwrap();
             let keymap = unsafe { xkb.keymap() };
@@ -512,7 +512,7 @@ fn focus_on_type_in_overview() {
                 time: InputTime::from_micros(0),
                 code,
                 state: key_state,
-                count: 1, // aether doesn't use this
+                count: 1, // ferron doesn't use this
             },
         });
     };

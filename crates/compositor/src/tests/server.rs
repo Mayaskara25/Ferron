@@ -4,7 +4,7 @@ use calloop::EventLoop;
 use niri_config::Config;
 use smithay::reexports::wayland_server::Display;
 
-use crate::aether::State;
+use crate::ferron::State;
 
 pub struct Server {
     pub event_loop: EventLoop<'static, State>,

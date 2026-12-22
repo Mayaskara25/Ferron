@@ -1,142 +1,58 @@
-<h1 align="center"><img alt="aether" src="https://github.com/user-attachments/assets/07d05cd0-d5dc-4a28-9a35-51bae8f119a0"></h1>
-<p align="center">A scrollable-tiling Wayland compositor.</p>
 <p align="center">
-    <a href="https://matrix.to/#/#aether:matrix.org"><img alt="Matrix" src="https://img.shields.io/badge/matrix-%23niri-blue?logo=matrix"></a>
-    <a href="https://github.com/jeganxthan/aether/blob/main/LICENSE"><img alt="GitHub License" src="https://img.shields.io/github/license/aether-wm/aether"></a>
-    <a href="https://github.com/jeganxthan/aether/releases"><img alt="GitHub Release" src="https://img.shields.io/github/v/release/aether-wm/aether?logo=github"></a>
+  <img src="../ferron-themes/assets/icons/ferron.png" width="112" alt="Ferron icon">
+</p>
+
+<h1 align="center">Ferron compositor</h1>
+
+<p align="center">
+  A scrollable-tiling Wayland compositor and the compositor component of Ferron.
 </p>
 
 <p align="center">
-    <a href="https://aether-wm.github.io/aether/Getting-Started.html">Getting Started</a> | <a href="https://aether-wm.github.io/aether/Configuration%3A-Introduction.html">Configuration</a> | <a href="https://github.com/jeganxthan/aether/discussions/325">Setup&nbsp;Showcase</a>
+  <a href="https://github.com/jeganxthan/Ferron">Repository</a> ·
+  <a href="https://github.com/jeganxthan/Ferron/discussions">Discussions</a> ·
+  <a href="../../README.md">Ferron overview</a>
 </p>
 
-<img width="1280" height="720" alt="aether with a few windows open" src="https://github.com/user-attachments/assets/dea5909e-1859-4aaa-9d88-d37f9663e00b" />
+Ferron organizes windows in horizontal columns and workspaces vertically.
+Columns can be navigated without resizing neighboring windows, and each
+monitor maintains its own layout. The compositor is developed alongside the
+Ferron shell, settings application, and shared services; see the repository
+README for the broader desktop architecture and screenshots.
 
-## About
+The compositor is maintained in a separate Cargo workspace. It uses Smithay
+and retains upstream attribution and source-history references in the code.
+Its license is GPL-3.0-or-later; see this workspace's `Cargo.toml` and license
+headers for details.
 
-Windows are arranged in columns on an infinite strip going to the right.
-Opening a new window never causes existing windows to resize.
+## Build
 
-Every monitor has its own separate window strip.
-Windows can never "overflow" onto an adjacent monitor.
+From the repository root:
 
-Workspaces are dynamic and arranged vertically.
-Every monitor has an independent set of workspaces, and there's always one empty workspace present all the way down.
+```sh
+cargo build --release --manifest-path crates/compositor/Cargo.toml
+cargo test --manifest-path crates/compositor/Cargo.toml
+```
 
-The workspace arrangement is preserved across disconnecting and connecting monitors where it makes sense.
-When a monitor disconnects, its workspaces will move to another monitor, but upon reconnection they will move back to the original monitor.
+Or, from this directory:
 
-## Features
+```sh
+cargo build --release
+cargo test
+```
 
-- Built from the ground up for scrollable tiling
-- [Dynamic workspaces](https://aether-wm.github.io/aether/Workspaces.html) like in GNOME
-- An [Overview](https://github.com/user-attachments/assets/379a5d1f-acdb-4c11-b36c-e85fd91f0995) that zooms out workspaces and windows
-- Built-in screenshot UI
-- Monitor and window screencasting through xdg-desktop-portal-gnome
-    - You can [block out](https://aether-wm.github.io/aether/Configuration%3A-Window-Rules.html#block-out-from) sensitive windows from screencasts
-    - [Dynamic cast target](https://aether-wm.github.io/aether/Screencasting.html#dynamic-screencast-target) that can change what it shows on the go
-- [Touchpad](https://github.com/jeganxthan/aether/assets/1794388/946a910e-9bec-4cd1-a923-4a9421707515) and [mouse](https://github.com/jeganxthan/aether/assets/1794388/8464e65d-4bf2-44fa-8c8e-5883355bd000) gestures
-- Group windows into [tabs](https://aether-wm.github.io/aether/Tabs.html)
-- Configurable layout: gaps, borders, struts, window sizes
-- [Gradient borders](https://aether-wm.github.io/aether/Configuration%3A-Layout.html#gradients) with Oklab and Oklch support
-- [Background blur](https://aether-wm.github.io/aether/Window-Effects.html) for windows and layer-shell surfaces
-- [Animations](https://github.com/jeganxthan/aether/assets/1794388/ce178da2-af9e-4c51-876f-8709c241d95e) with support for [custom shaders](https://github.com/jeganxthan/aether/assets/1794388/27a238d6-0a22-4692-b794-30dc7a626fad)
-- Live-reloading config
-- Works with [screen readers](https://aether-wm.github.io/aether/Accessibility.html)
+The build requires the native development libraries used by Smithay and its
+enabled Wayland, DRM, input, and rendering backends. If Cargo reports a missing
+system library, install the corresponding development package for your Linux
+distribution.
 
-## Video Demo
-
-https://github.com/jeganxthan/aether/assets/1794388/bce834b0-f205-434e-a027-b373495f9729
-
-Also check out these videos that showcase a lot of the aether functionality:
-
-- [Aether Is My New Favorite Wayland Compositor](https://www.youtube.com/watch?v=DeYx2exm04M) by Brodie Robertson
-- [How Is aether This Good? Live Demo + Config](https://www.youtube.com/watch?v=7XmD5UyyhZQ) by Nick Janetakis
-
-## Status
-
-Aether is stable for day-to-day use and does most things expected of a Wayland compositor.
-Many people are daily-driving aether, and are happy to help in our [Matrix channel].
-
-Give it a try!
-Follow the instructions on the [Getting Started](https://aether-wm.github.io/aether/Getting-Started.html) page.
-Grab a desktop shell like [Dux Modular Shell] or [Noctalia] (or build a more traditional setup): aether by itself is not a complete desktop environment.
-Also check out [awesome-aether], a list of aether-related links and projects.
-
-Here are some points you may have questions about:
-
-- **Multi-monitor**: yes, a core part of the design from the very start. Mixed DPI works.
-- **Fractional scaling**: yes, plus all aether UI stays pixel-perfect.
-- **NVIDIA**: seems to work fine.
-- **Floating windows**: yes, starting from aether 25.01.
-- **Input devices**: aether supports tablets, touchpads, and touchscreens.
-You can map the tablet to a specific monitor, or use [OpenTabletDriver].
-We have touchpad gestures, but no touchscreen gestures yet.
-- **Wlr protocols**: yes, we have most of the important ones like layer-shell, gamma-control, screencopy.
-You can check on [wayland.app](https://wayland.app) at the bottom of each protocol's page.
-- **Performance**: while I run aether on beefy machines, I try to stay conscious of performance.
-I've seen someone use it fine on an Eee PC 900 from 2008, of all things.
-- **Xwayland**: [integrated](https://aether-wm.github.io/aether/Xwayland.html#using-xwayland-satellite) via xwayland-satellite starting from aether 25.08.
-
-## Media
-
-[aether: Making a Wayland compositor in Rust](https://youtu.be/Kmz8ODolnDg?list=PLRdS-n5seLRqrmWDQY4KDqtRMfIwU0U3T) · *December 2024*
-
-My talk from the 2024 Moscow RustCon about aether, and how I do randomized property testing and profiling, and measure input latency.
-The talk is in Russian, but I prepared full English subtitles that you can find in YouTube's subtitle language selector.
-
-[An interview with Ivan, the developer behind Aether](https://www.trommelspeicher.de/podcast/special_the_developer_behind_niri) · *June 2025*
-
-An interview by a German tech podcast Das Triumvirat (in English).
-We talk about aether development and history, and my experience building and maintaining aether.
-
-[A tour of the aether scrolling-tiling Wayland compositor](https://lwn.net/Articles/1025866/) · *July 2025*
-
-An LWN article with a nice overview and introduction to aether.
-
-[How to test a Wayland compositor?](https://youtu.be/w44fYK5z418?list=PLK4NE4dSsLlw) · *October 2026*
-
-My talk about some testing techniques used in aether: property-based tests, snapshot tests, client-server tests.
-The first half overlaps with my RustCon talk, the second half is new.
-The talk is in Russian, but I prepared full English subtitles that you can find in YouTube's subtitle language selector.
+The compositor reads its configuration from
+`$XDG_CONFIG_HOME/ferron/config.kdl` (or `~/.config/ferron/config.kdl` when
+`XDG_CONFIG_HOME` is unset). The repository includes a starter configuration
+at [`resources/default-config.kdl`](resources/default-config.kdl).
 
 ## Contributing
 
-If you'd like to help with aether, there are plenty of both coding- and non-coding-related ways to do so.
-See [CONTRIBUTING.md](https://github.com/jeganxthan/aether/blob/main/CONTRIBUTING.md) for an overview.
-
-## Inspiration
-
-Aether is heavily inspired by [PaperWM] which implements scrollable tiling on top of GNOME Shell.
-
-One of the reasons that prompted me to try writing my own compositor is being able to properly separate the monitors.
-Being a GNOME Shell extension, PaperWM has to work against Shell's global window coordinate space to prevent windows from overflowing.
-
-## Tile Scrollably Elsewhere
-
-Here are some other projects which implement a similar workflow:
-
-- [PaperWM]: scrollable tiling on top of GNOME Shell.
-- [karousel]: scrollable tiling on top of KDE.
-- [scroll](https://github.com/dawsers/scroll) and [papersway]: scrollable tiling on top of sway/i3.
-- Hyprland has a built-in [scrolling layout](https://wiki.hypr.land/Configuring/Layouts/Scrolling-Layout/).
-- [Paneru] and [PaperWM.spoon]: scrollable tiling on top of macOS.
-
-## Contact
-
-Our main communication channel is a Matrix chat, feel free to join and ask a question: https://matrix.to/#/#aether:matrix.org
-
-We also have a community Discord server: https://discord.gg/vT8Sfjy7sx
-
-[PaperWM]: https://github.com/paperwm/PaperWM
-[waybar]: https://github.com/Alexays/Waybar
-[fuzzel]: https://codeberg.org/dnkl/fuzzel
-[awesome-aether]: https://github.com/aether-wm/awesome-aether
-[karousel]: https://github.com/peterfajdiga/karousel
-[papersway]: https://spwhitton.name/tech/code/papersway/
-[Paneru]: https://github.com/karinushka/paneru
-[PaperWM.spoon]: https://github.com/mogenson/PaperWM.spoon
-[Matrix channel]: https://matrix.to/#/#aether:matrix.org
-[OpenTabletDriver]: https://opentabletdriver.net/
-[Dux Modular Shell]: https://duxlabs.dev/
-[Noctalia]: https://noctalia.dev/
+See the repository's [contribution guide](../../CONTRIBUTING.md). Please keep
+compositor changes within this workspace and run the relevant checks from the
+compositor directory.

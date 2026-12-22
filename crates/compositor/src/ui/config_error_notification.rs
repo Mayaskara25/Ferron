@@ -249,9 +249,9 @@ fn render(
 
 pub fn error_text(markup: bool) -> String {
     let command = if markup {
-        "<span face='JetBrains Mono' bgcolor='#000000'>aether validate</span>"
+        "<span face='JetBrains Mono' bgcolor='#000000'>ferron validate</span>"
     } else {
-        "aether validate"
+        "ferron validate"
     };
 
     format!("Failed to parse the config file. Please run {command} to see the errors.")

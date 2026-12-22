@@ -1,6 +1,6 @@
 # This flake file is community maintained
 {
-  description = "Aether: A scrollable-tiling Wayland compositor.";
+  description = "Ferron: A scrollable-tiling Wayland compositor.";
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
 
@@ -11,7 +11,7 @@
     }:
     let
       revision = self.shortRev or self.dirtyShortRev or "unknown";
-      aether-package =
+      ferron-package =
         {
           lib,
           cairo,
@@ -36,15 +36,15 @@
         }:
 
         rustPlatform.buildRustPackage {
-          pname = "aether";
+          pname = "ferron";
           version = revision;
 
           src = lib.fileset.toSource {
             root = ./.;
             fileset = lib.fileset.unions [
-              ./aether-config
-              ./aether-ipc
-              ./aether-visual-tests
+              ./ferron-config
+              ./ferron-ipc
+              ./ferron-visual-tests
               ./resources
               ./src
               ./Cargo.toml
@@ -54,9 +54,9 @@
           };
 
           postPatch = ''
-            patchShebangs resources/aether-session
-            substituteInPlace resources/aether.service \
-              --replace-fail 'ExecStart=aether' "ExecStart=$out/bin/aether"
+            patchShebangs resources/ferron-session
+            substituteInPlace resources/ferron.service \
+              --replace-fail 'ExecStart=ferron' "ExecStart=$out/bin/ferron"
           '';
 
           cargoLock = {
@@ -99,8 +99,8 @@
           buildNoDefaultFeatures = true;
 
           # ever since this commit:
-          # https://github.com/jeganxthan/aether/commit/771ea1e81557ffe7af9cbdbec161601575b64d81
-          # aether now runs an actual instance of the real compositor (with a mock backend) during tests
+          # https://github.com/jeganxthan/Ferron/commit/771ea1e81557ffe7af9cbdbec161601575b64d81
+          # ferron now runs an actual instance of the real compositor (with a mock backend) during tests
           # and thus creates a real socket file in the runtime dir.
           # this is fine for our build, we just need to make sure it has a directory to write to.
           preCheck = ''
@@ -115,18 +115,18 @@
 
           postInstall =
             ''
-              installShellCompletion --cmd aether \
-                --bash <($out/bin/aether completions bash) \
-                --fish <($out/bin/aether completions fish) \
-                --nushell <($out/bin/aether completions nushell) \
-                --zsh <($out/bin/aether completions zsh)
+              installShellCompletion --cmd ferron \
+                --bash <($out/bin/ferron completions bash) \
+                --fish <($out/bin/ferron completions fish) \
+                --nushell <($out/bin/ferron completions nushell) \
+                --zsh <($out/bin/ferron completions zsh)
 
-              install -Dm644 resources/aether.desktop -t $out/share/wayland-sessions
-              install -Dm644 resources/aether-portals.conf -t $out/share/xdg-desktop-portal
+              install -Dm644 resources/ferron.desktop -t $out/share/wayland-sessions
+              install -Dm644 resources/ferron-portals.conf -t $out/share/xdg-desktop-portal
             ''
             + lib.optionalString withSystemd ''
-              install -Dm755 resources/aether-session $out/bin/aether-session
-              install -Dm644 resources/aether{.service,-shutdown.target} -t $out/lib/systemd/user
+              install -Dm755 resources/ferron-session $out/bin/ferron-session
+              install -Dm644 resources/ferron{.service,-shutdown.target} -t $out/lib/systemd/user
             '';
 
           env = {
@@ -144,14 +144,14 @@
           };
 
           passthru = {
-            providedSessions = [ "aether" ];
+            providedSessions = [ "ferron" ];
           };
 
           meta = {
             description = "Scrollable-tiling Wayland compositor";
-            homepage = "https://github.com/jeganxthan/aether";
+            homepage = "https://github.com/jeganxthan/Ferron";
             license = lib.licenses.gpl3Only;
-            mainProgram = "aether";
+            mainProgram = "ferron";
             platforms = lib.platforms.linux;
           };
         };
@@ -166,7 +166,7 @@
     {
       checks = forAllSystems (system: {
         # We use the debug build here to save a bit of time
-        inherit (self.packages.${system}) aether-debug;
+        inherit (self.packages.${system}) ferron-debug;
       });
 
       devShells = forAllSystems (
@@ -174,7 +174,7 @@
         let
           pkgs = nixpkgsFor.${system};
           rustfmt' = pkgs.rustfmt.override { asNightly = true; };
-          inherit (self.packages.${system}) aether;
+          inherit (self.packages.${system}) ferron;
         in
         {
           default = pkgs.mkShell {
@@ -191,11 +191,11 @@
             nativeBuildInputs = [
               pkgs.rustPlatform.bindgenHook
               pkgs.pkg-config
-              pkgs.wrapGAppsHook4 # For `aether-visual-tests`
+              pkgs.wrapGAppsHook4 # For `ferron-visual-tests`
             ];
 
-            buildInputs = aether.buildInputs ++ [
-              pkgs.libadwaita # For `aether-visual-tests`
+            buildInputs = ferron.buildInputs ++ [
+              pkgs.libadwaita # For `ferron-visual-tests`
             ];
 
             env = {
@@ -204,7 +204,7 @@
               # in the package expression
               #
               # This should only be set with `RUSTFLAGS="$RUSTFLAGS -C your-flags"`
-              RUSTFLAGS = aether.RUSTFLAGS;
+              RUSTFLAGS = ferron.RUSTFLAGS;
             };
           };
         }
@@ -215,17 +215,17 @@
       packages = forAllSystems (
         system:
         let
-          aether = nixpkgsFor.${system}.callPackage aether-package { };
+          ferron = nixpkgsFor.${system}.callPackage ferron-package { };
         in
         {
-          inherit aether;
+          inherit ferron;
 
           # NOTE: This is for development purposes only
           #
           # It is primarily to help with quickly iterating on
           # changes made to the above expression - though it is
-          # also not stripped in order to better debug aether itself
-          aether-debug = aether.overrideAttrs (
+          # also not stripped in order to better debug ferron itself
+          ferron-debug = ferron.overrideAttrs (
             newAttrs: oldAttrs: {
               pname = oldAttrs.pname + "-debug";
 
@@ -236,12 +236,12 @@
             }
           );
 
-          default = aether;
+          default = ferron;
         }
       );
 
       overlays.default = final: _: {
-        aether = final.callPackage aether-package { };
+        ferron = final.callPackage ferron-package { };
       };
     };
 }

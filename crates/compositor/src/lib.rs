@@ -16,7 +16,7 @@ pub mod ipc;
 pub mod layer;
 pub mod layout;
 #[path = "niri.rs"]
-pub mod aether;
+pub mod ferron;
 pub mod protocols;
 pub mod render_helpers;
 pub mod rubber_band;
