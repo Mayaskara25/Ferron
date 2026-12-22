@@ -1,0 +1,520 @@
+//! The `org.freedesktop.Notifications` service and the runtime thread that owns it.
+//!
+//! Pure service/D-Bus logic: never touches Wayland. It mutates the shared queue and
+//! invokes the `on_notify` callback; the UI side mutates the same queue and pushes
+//! [`CloseRequest`]s back here.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use tokio::sync::mpsc;
+use zbus::object_server::SignalEmitter;
+
+use super::{
+    hints::{icon_from, Hints},
+    icon,
+    model::{
+        CloseRequest, Dismiss, Notification, Shared, DEFAULT_TIMEOUT, REASON_CLOSE_CALL,
+        REASON_DISMISSED,
+    },
+    sound,
+};
+
+pub const BUS_NAME: &str = "org.freedesktop.Notifications";
+pub const PATH: &str = "/org/freedesktop/Notifications";
+
+/// The interface behind `ferron-shell --notifications dismiss`, on the same connection
+/// but kept off the notification object so the two never have to share a namespace.
+pub const CONTROL_INTERFACE: &str = "org.plush.Control";
+pub const CONTROL_PATH: &str = "/org/plush/Control";
+
+pub fn request_dismiss(what: Dismiss) -> zbus::Result<()> {
+    let method = match what {
+        Dismiss::Newest => "Dismiss",
+        Dismiss::All => "DismissAll",
+    };
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|err| zbus::Error::Failure(err.to_string()))?;
+    runtime.block_on(async {
+        let connection = zbus::Connection::session().await?;
+        connection
+            .call_method(
+                Some(BUS_NAME),
+                CONTROL_PATH,
+                Some(CONTROL_INTERFACE),
+                method,
+                &(),
+            )
+            .await?;
+        Ok(())
+    })
+}
+
+struct Control {
+    store: Shared,
+    on_notify: Arc<dyn Fn() + Send + Sync>,
+    closed: mpsc::Sender<CloseRequest>,
+}
+
+#[zbus::interface(name = "org.plush.Control")]
+impl Control {
+    fn dismiss(&self) {
+        let newest = self.store.lock().unwrap().items.first().map(|n| n.id);
+        self.retire(newest.into_iter().collect());
+    }
+
+    fn dismiss_all(&self) {
+        let ids = self
+            .store
+            .lock()
+            .unwrap()
+            .items
+            .iter()
+            .map(|n| n.id)
+            .collect();
+        self.retire(ids);
+    }
+}
+
+impl Control {
+    fn retire(&self, ids: Vec<u32>) {
+        if ids.is_empty() {
+            return;
+        }
+        self.store.lock().unwrap().remove_many(&ids);
+        for id in ids {
+            let _ = self.closed.try_send(CloseRequest {
+                activate: false,
+                id,
+                reason: REASON_DISMISSED,
+            });
+        }
+        (self.on_notify)();
+    }
+}
+
+struct Notifications {
+    store: Shared,
+    on_notify: Arc<dyn Fn() + Send + Sync>,
+}
+
+#[zbus::interface(name = "org.freedesktop.Notifications")]
+impl Notifications {
+    fn get_capabilities(&self) -> Vec<String> {
+        vec!["body".to_string()]
+    }
+
+    fn get_server_information(&self) -> (String, String, String, String) {
+        (
+            "Ferron".to_string(),
+            "Ferron".to_string(),
+            env!("CARGO_PKG_VERSION").to_string(),
+            "1.2".to_string(),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn notify(
+        &self,
+        app_name: String,
+        replaces_id: u32,
+        app_icon: String,
+        summary: String,
+        body: String,
+        actions: Vec<String>,
+        hints: Hints,
+        expire_timeout: i32,
+    ) -> u32 {
+        let timeout = match expire_timeout {
+            0 => None,
+            ms if ms > 0 => Some(Duration::from_millis(ms as u64)),
+            _ => Some(DEFAULT_TIMEOUT),
+        };
+        let quiet = sound::preference("quiet");
+        let suppressed = hints
+            .get("suppress-sound")
+            .and_then(|v| bool::try_from(v).ok())
+            .unwrap_or(false);
+        let resolved_icon =
+            icon_from(&hints).or_else(|| Some(icon::resolve(&app_icon, &app_name)));
+
+        let id = {
+            let mut store = self.store.lock().unwrap();
+            let id = store.next_id_for(replaces_id);
+            if quiet {
+                store.remove(id);
+                (self.on_notify)();
+                return id;
+            }
+            store.replace(Notification {
+                id,
+                app_name,
+                summary,
+                body,
+                timeout,
+                icon: resolved_icon,
+                default_action: actions.chunks_exact(2).any(|pair| pair[0] == "default"),
+            });
+            id
+        };
+
+        if !suppressed && replaces_id == 0 {
+            sound::play();
+        }
+        (self.on_notify)();
+        id
+    }
+
+    async fn close_notification(
+        &self,
+        id: u32,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+    ) {
+        let was_shown = self.store.lock().unwrap().remove(id);
+        (self.on_notify)();
+        if was_shown {
+            let _ = emitter.notification_closed(id, REASON_CLOSE_CALL).await;
+        }
+    }
+
+    #[zbus(signal)]
+    async fn action_invoked(emitter: &SignalEmitter<'_>, id: u32, key: &str) -> zbus::Result<()>;
+
+    #[zbus(signal)]
+    async fn notification_closed(
+        emitter: &SignalEmitter<'_>,
+        id: u32,
+        reason: u32,
+    ) -> zbus::Result<()>;
+}
+
+/// Starts the D-Bus service thread. The returned sender asks it to emit
+/// `NotificationClosed` (and optionally `ActionInvoked`); the UI thread is the only caller.
+pub fn spawn<F>(store: Shared, on_notify: F) -> mpsc::Sender<CloseRequest>
+where
+    F: Fn() + Send + Sync + 'static,
+{
+    let (tx, rx) = mpsc::channel(32);
+    let control = tx.clone();
+    let on_notify: Arc<dyn Fn() + Send + Sync> = Arc::new(on_notify);
+
+    std::thread::Builder::new()
+        .name("ferron-notifications-dbus".to_string())
+        .spawn(move || {
+            if let Err(err) = run(store, on_notify, rx, control) {
+                eprintln!("ferron-notifications: D-Bus service stopped: {err}");
+                std::process::exit(1);
+            }
+        })
+        .expect("spawn notification D-Bus thread");
+    tx
+}
+
+fn run(
+    store: Shared,
+    on_notify: Arc<dyn Fn() + Send + Sync>,
+    mut closed: mpsc::Receiver<CloseRequest>,
+    control: mpsc::Sender<CloseRequest>,
+) -> zbus::Result<()> {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|err| zbus::Error::Failure(err.to_string()))?;
+
+    runtime.block_on(async move {
+        let connection = zbus::connection::Builder::session()
+            .name(BUS_NAME)
+            .serve_at(
+                PATH,
+                Notifications {
+                    store: store.clone(),
+                    on_notify: on_notify.clone(),
+                },
+            )
+            .serve_at(
+                CONTROL_PATH,
+                Control {
+                    store,
+                    on_notify,
+                    closed: control,
+                },
+            )
+            .build()
+            .await?;
+
+        let path = PATH.try_into().expect("valid object path");
+        let emitter = SignalEmitter::from_parts(connection.clone(), path);
+
+        while let Some(request) = closed.recv().await {
+            if request.activate {
+                emitter.action_invoked(request.id, "default").await?;
+            }
+            emitter
+                .notification_closed(request.id, request.reason)
+                .await?;
+        }
+        Ok(())
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::services::notifications::model::shared;
+    use zbus::zvariant::Structure;
+    use zbus::{OwnedVariant, Variant};
+
+    fn noop() -> Arc<dyn Fn() + Send + Sync> {
+        Arc::new(|| {})
+    }
+
+    fn control() -> (Control, Shared, mpsc::Receiver<CloseRequest>) {
+        let store = shared();
+        {
+            let mut s = store.lock().unwrap();
+            for id in [3, 2, 1] {
+                s.items.push(Notification {
+                    id,
+                    default_action: false,
+                    app_name: "app".into(),
+                    summary: "summary".into(),
+                    body: String::new(),
+                    timeout: None,
+                    icon: None,
+                });
+            }
+        }
+        let (closed, requests) = mpsc::channel(8);
+        (
+            Control {
+                store: store.clone(),
+                on_notify: noop(),
+                closed,
+            },
+            store,
+            requests,
+        )
+    }
+
+    fn ids(store: &Shared) -> Vec<u32> {
+        store.lock().unwrap().items.iter().map(|n| n.id).collect()
+    }
+
+    #[test]
+    fn dismiss_takes_the_newest_notification() {
+        let (control, store, mut requests) = control();
+
+        control.dismiss();
+
+        assert_eq!(ids(&store), vec![2, 1], "only the top panel goes");
+        let request = requests.try_recv().expect("a close was announced");
+        assert_eq!(request.id, 3);
+        assert_eq!(request.reason, REASON_DISMISSED);
+    }
+
+    #[test]
+    fn dismiss_all_clears_the_queue() {
+        let (control, store, mut requests) = control();
+
+        control.dismiss_all();
+
+        assert!(ids(&store).is_empty());
+        let announced: Vec<u32> = std::iter::from_fn(|| requests.try_recv().ok())
+            .map(|request| request.id)
+            .collect();
+        assert_eq!(announced.len(), 3, "every notification is announced");
+        assert!(announced.contains(&1) && announced.contains(&2) && announced.contains(&3));
+    }
+
+    #[test]
+    fn dismissing_an_empty_queue_is_quiet() {
+        let store = shared();
+        let (closed, mut requests) = mpsc::channel(8);
+        let control = Control {
+            store,
+            on_notify: noop(),
+            closed,
+        };
+
+        control.dismiss();
+        control.dismiss_all();
+
+        assert!(requests.try_recv().is_err(), "nothing to announce");
+    }
+
+    fn image_data(
+        width: i32,
+        height: i32,
+        stride: i32,
+        has_alpha: bool,
+        bits: i32,
+        channels: i32,
+        data: Vec<u8>,
+    ) -> Hints {
+        let structure =
+            Structure::from((width, height, stride, has_alpha, bits, channels, data));
+        hints("image-data", Variant::Structure(structure))
+    }
+
+    fn hints(name: &str, value: Variant<'static>) -> Hints {
+        let mut hints = Hints::new();
+        hints.insert(
+            name.to_string(),
+            OwnedVariant::try_from(value).expect("an owned value"),
+        );
+        hints
+    }
+
+    #[test]
+    fn a_four_channel_hint_becomes_premultiplied_rgba() {
+        let hint = image_data(2, 1, 8, true, 8, 4, vec![10, 20, 30, 40, 50, 60, 70, 80]);
+        let icon = icon_from(&hint).expect("a usable hint");
+        assert_eq!((icon.width, icon.height), (2, 1));
+        assert_eq!(icon.rgba, vec![30, 20, 10, 40, 70, 60, 50, 80]);
+    }
+
+    #[test]
+    fn a_three_channel_hint_is_opaque() {
+        let hint = image_data(2, 1, 6, false, 8, 3, vec![10, 20, 30, 50, 60, 70]);
+        let icon = icon_from(&hint).expect("a usable hint");
+        assert_eq!(icon.rgba, vec![30, 20, 10, 255, 70, 60, 50, 255]);
+    }
+
+    #[test]
+    fn a_padded_row_stride_is_respected() {
+        let hint = image_data(
+            1,
+            2,
+            8,
+            true,
+            8,
+            4,
+            vec![10, 20, 30, 40, 9, 9, 9, 9, 50, 60, 70, 80, 9, 9, 9, 9],
+        );
+        let icon = icon_from(&hint).expect("a usable hint");
+        assert_eq!(icon.rgba, vec![30, 20, 10, 40, 70, 60, 50, 80]);
+    }
+
+    #[test]
+    fn a_variant_wrapped_hint_is_unwrapped() {
+        let structure = Structure::from((1, 1, 4, true, 8, 4, vec![1u8, 2, 3, 4]));
+        let wrapped = Variant::Variant(Box::new(Variant::Structure(structure)));
+        let icon = icon_from(&hints("image-data", wrapped)).expect("a usable hint");
+        assert_eq!(icon.rgba, vec![3, 2, 1, 4]);
+    }
+
+    #[test]
+    fn hints_that_are_not_an_icon_are_dropped() {
+        let good = || vec![1u8, 2, 3, 4];
+        let cases: Vec<(&str, Hints)> = vec![
+            ("no hint at all", Hints::new()),
+            (
+                "a hint under another name",
+                hints("image-path", Variant::Str("icon.png".into())),
+            ),
+            (
+                "a plain string",
+                hints("image-data", Variant::Str("4x4".into())),
+            ),
+            ("a structure of three fields", {
+                let structure = Structure::from((1, 1, 4));
+                hints("image-data", Variant::Structure(structure))
+            }),
+            ("a data array that is not bytes", {
+                let structure = Structure::from((1, 1, 4, true, 8, 4, vec![1i32, 2, 3, 4]));
+                hints("image-data", Variant::Structure(structure))
+            }),
+            ("16 bits per sample", image_data(1, 1, 8, true, 16, 4, good())),
+            ("one channel", image_data(1, 1, 1, false, 8, 1, vec![1])),
+            (
+                "five channels",
+                image_data(1, 1, 5, true, 8, 5, vec![1, 2, 3, 4, 5]),
+            ),
+            ("no width", image_data(0, 1, 4, true, 8, 4, good())),
+            ("a negative height", image_data(1, -1, 4, true, 8, 4, good())),
+            (
+                "a stride narrower than a row",
+                image_data(2, 1, 4, true, 8, 4, good()),
+            ),
+            ("a negative stride", image_data(2, 1, -8, true, 8, 4, good())),
+            (
+                "less data than it claims",
+                image_data(4, 4, 16, true, 8, 4, good()),
+            ),
+            (
+                "an image too big to hold",
+                image_data(4096, 4096, 16384, true, 8, 4, good()),
+            ),
+        ];
+
+        for (what, hint) in cases {
+            assert!(
+                icon_from(&hint).is_none(),
+                "{what} should not become an icon"
+            );
+        }
+    }
+
+    #[test]
+    fn a_notification_carries_the_icon_it_was_sent() {
+        let store = shared();
+        let notifications = Notifications {
+            store: store.clone(),
+            on_notify: noop(),
+        };
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let call = |hints: Hints| {
+            rt.block_on(notifications.notify(
+                "test".into(),
+                0,
+                String::new(),
+                "summary".into(),
+                "body".into(),
+                Vec::new(),
+                hints,
+                -1,
+            ))
+        };
+
+        let id = call(image_data(1, 1, 4, true, 8, 4, vec![1, 2, 3, 4]));
+        let id_without_icon = call(hints("image-data", Variant::Str("nope".into())));
+
+        let items = store.lock().unwrap();
+        let with_icon = items.items.iter().find(|n| n.id == id).unwrap();
+        let without = items.items.iter().find(|n| n.id == id_without_icon).unwrap();
+        assert_eq!(
+            with_icon.icon.as_ref().map(|icon| icon.rgba.clone()),
+            Some(vec![3, 2, 1, 4])
+        );
+        assert!(without.icon.is_some(), "fall back to the bell");
+        assert_eq!(without.summary, "summary");
+    }
+
+    #[test]
+    fn a_notification_with_no_timeout_never_expires() {
+        let store = shared();
+        let notifications = Notifications {
+            store: store.clone(),
+            on_notify: noop(),
+        };
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        rt.block_on(notifications.notify(
+            "test".into(),
+            0,
+            String::new(),
+            "summary".into(),
+            String::new(),
+            Vec::new(),
+            Hints::new(),
+            0,
+        ));
+
+        assert_eq!(store.lock().unwrap().items[0].timeout, None);
+    }
+}

@@ -4,6 +4,7 @@ mod blur;
 mod credentials;
 mod display;
 mod gallery;
+mod notifications;
 mod sidebar;
 #[path = "../../ferron-themes/src/wallpaper.rs"]
 mod wallpaper;
@@ -22,7 +23,7 @@ struct Settings {
     wifi: wifi::Wifi,
     bluetooth_enabled: bool,
     animations: bool,
-    do_not_disturb: bool,
+    notifications: notifications::Preferences,
     blur: blur::WindowBlur,
 }
 
@@ -38,7 +39,7 @@ impl Default for Settings {
             wifi: Default::default(),
             bluetooth_enabled: false,
             animations: true,
-            do_not_disturb: false,
+            notifications: Default::default(),
             blur: Default::default(),
         }
     }
@@ -99,7 +100,7 @@ impl Settings {
                 ui.switch(&mut self.bluetooth_enabled, "Bluetooth");
             }
             Page::Notifications => {
-                ui.switch(&mut self.do_not_disturb, "Do Not Disturb");
+                self.notifications.show(ui);
             }
             Page::About => {
                 ui.heading("Ferron Desktop");
@@ -129,6 +130,7 @@ fn main() -> Result<(), cpui::Error> {
     let page = match std::env::args().nth(1).as_deref() {
         Some("--watch-alerts") => alerts::watch(),
         Some("--fingerprint") => return alerts::popup(),
+        Some("--notifications") => Page::Notifications,
         Some("--credentials") => Page::Credentials,
         Some("--wallpaper") => Page::Wallpaper,
         Some("--display") => Page::Display,

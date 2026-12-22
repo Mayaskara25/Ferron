@@ -22,4 +22,4 @@ wayland-protocols = { version = "0.32", features = ["client", "staging", "unstab
 calloop = "0.14"
 calloop-wayland-source = "0.4"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
-
+resvg = { version = "0.45", default-features = false }

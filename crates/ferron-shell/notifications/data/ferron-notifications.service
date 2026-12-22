@@ -1,0 +1,16 @@
+[Unit]
+Description=Ferron notification banners
+PartOf=graphical-session.target
+After=graphical-session-pre.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=dbus
+BusName=org.freedesktop.Notifications
+ExecStart=%h/.local/bin/ferron-shell --notifications
+Restart=on-failure
+RestartSec=4
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=graphical-session.target

@@ -2,6 +2,10 @@ mod lock;
 use ferron_shell::{bar::spawn_listener, wayland};
 
 fn main() {
+    if std::env::args_os().nth(1).is_some_and(|arg| arg == "--notifications") {
+        ferron_notifications::run();
+        return;
+    }
     if std::env::args_os()
         .nth(1)
         .is_some_and(|arg| arg == "--lock")

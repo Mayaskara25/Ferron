@@ -123,3 +123,5 @@ pub fn show(ui: &mut Ui<'_>, page: &mut Page, search: &mut String) {
     ui.container(Style::column().w(1).h_fill().bg(theme.border))
         .children(|_| {});
 }
+
+// make the notification service use the best opensource that is in rust or do the own but do the UI by clean UI with minimal sound with icon check out the ma

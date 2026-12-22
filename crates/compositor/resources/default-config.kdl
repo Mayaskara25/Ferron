@@ -322,9 +322,9 @@ window-rule {
     }
 }
 
-// Keep the Ferron Shell bar and menu popup translucent so their background can show blur.
+// Keep the Ferron/Aether Shell bar, menu popup, and launcher translucent so their background can show blur.
 layer-rule {
-    match namespace="^ferron-(shell(-menu)?|launcher)$"
+    match namespace="^(aether|ferron)-(shell(-menu)?|launcher)$"
     background-effect {
         blur true
         xray false
@@ -674,9 +674,33 @@ binds {
 
 window-rule {
     match app-id="^ferron-auth$"
+    background-effect {
+        blur true
+        xray false
+    }
     open-floating true
     open-focused false
     draw-border-with-background false
     geometry-corner-radius 20
     clip-to-geometry true
+}
+
+layer-rule {
+    match namespace="^ferron-notifications$"
+    background-effect {
+        blur true
+        xray false
+    }
+}
+
+// Use the system authentication agent for PolicyKit requests.
+spawn-at-startup "systemctl" "--user" "start" "plasma-polkit-agent.service"
+
+window-rule {
+    match app-id=r#"^org\.kde\.polkit-kde-authentication-agent-1$"#
+    open-floating true
+    background-effect {
+        blur true
+        xray false
+    }
 }

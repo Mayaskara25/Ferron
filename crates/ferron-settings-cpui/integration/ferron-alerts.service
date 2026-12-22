@@ -2,6 +2,7 @@
 Description=Ferron fingerprint reminders and low memory alerts
 PartOf=graphical-session.target
 After=graphical-session-pre.target
+StartLimitIntervalSec=0
 
 [Service]
 ExecStart=%h/.local/bin/ferron-settings-cpui --watch-alerts

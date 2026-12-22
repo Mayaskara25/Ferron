@@ -14,7 +14,9 @@ systemctl --user enable --now ferron-alerts.service
 
 Existing Aether configurations need the ferron-auth window rule from the end of crates/compositor/resources/default-config.kdl. Preview it with `ferron-settings-cpui --fingerprint`.
 
-The watcher listens to fprintd verification signals on the system bus. These can also come from graphical applications. It cannot identify password-only terminal prompts. Cancel dismisses the reminder. Use Password shows how to continue in the originating program. Only that program can cancel its authentication or advance its PAM conversation.
+The watcher listens to fprintd verification signals on the system bus. These can also come from graphical applications. It cannot identify password-only terminal prompts. Dismiss closes the reminder. Use Password shows how to continue in the originating program and closes after three seconds. Only that program can cancel its authentication or advance its PAM conversation.
+
+Aether starts the installed PolicyKit agent for commands that request authorization through PolicyKit. The agent owns its own credential dialog. Fingerprint events do not contain the requesting command or a password response channel.
 
 The watcher requires read access to the bustd journal and a desktop notification daemon. A confirmed exit produces one notification with the process name. Previewing the fingerprint window never starts a verification.
 

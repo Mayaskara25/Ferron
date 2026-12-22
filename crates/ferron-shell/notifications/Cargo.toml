@@ -1,0 +1,21 @@
+[package]
+name = "ferron-notifications"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.86"
+description = "Notification UI for Ferron desktop shell"
+license = "MIT"
+repository = "https://github.com/codethare/plush"
+
+[dependencies]
+ferron-services = { path = "../../ferron-services" }
+calloop = "0.14"
+calloop-wayland-source = "0.4"
+cosmic-text = "0.19"
+serde = { version = "1", features = ["derive"] }
+smithay-client-toolkit = { version = "0.21.1", default-features = false, features = ["calloop"] }
+tiny-skia = "0.12"
+tokio = { version = "1", features = ["sync"] }
+toml = "0.9"
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }

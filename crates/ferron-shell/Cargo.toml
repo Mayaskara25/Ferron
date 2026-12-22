@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+ferron-notifications = { path = "notifications" }
 ferron-ui = { path = "../ferron-ui" }
 ferron-themes = { path = "../ferron-themes" }
 ferron-services = { path = "../ferron-services" }
