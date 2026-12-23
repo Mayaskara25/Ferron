@@ -1,252 +1,156 @@
-<table align="center" border="0" cellpadding="12" cellspacing="0">
-  <tr>
-    <td align="center" bgcolor="#111318">
-      <img src="crates/ferron-themes/assets/icons/ferron.png" width="104" alt="Ferron icon">
-    </td>
-  </tr>
-</table>
+<p align="center">
+  <img src="crates/ferron-themes/assets/icons/ferron.png" width="104" alt="Ferron icon">
+</p>
 
 <h1 align="center">Ferron</h1>
 
 <p align="center">
-  A Rust-based Wayland desktop combining scrollable tiling, a custom shell,
-  and compositor-backed glass effects.
+  An experimental Rust-based Wayland desktop: scrollable tiling, a custom shell,
+  CPUI settings, and compositor-backed effects.
 </p>
 
 <p align="center">
-  Rust · Wayland · Smithay · GPUI · session D-Bus
+  <a href="https://github.com/jeganxthan/Ferron">Source</a> ·
+  <a href="https://jeganxthan.github.io/Ferron/">Documentation</a>
 </p>
 
 ## Overview
 
-Ferron is an experimental Linux desktop project. It brings together a
-scrollable-tiling Wayland compositor and the desktop pieces around it: a shell,
-a launcher, settings, shared system services, and a consistent theme.
+Ferron brings a Smithay-based Wayland compositor and its desktop components
+together in one actively developed project. It includes a shell bar, an
+on-demand launcher, a CPUI settings application, notifications, wallpaper
+support, and session services.
 
-The shell keeps its controls lightweight: Rust rasterizes UI into Wayland
-shared-memory buffers, while the compositor handles final surface composition
-and, when supported, background blur. The result is a deliberate CPU/GPU
-division rather than a second full-screen renderer inside every panel.
+**Ferron is not finished and is not a Linux distribution.** Features,
+installation, and interfaces are still changing. Use a test machine or a
+separate account while trying the session.
+
+## The desktop
 
 <p align="center">
-  <img src="docs/ferron-docs/public/screenshots/desktop-screenshot.png" alt="Ferron desktop with a terminal window open" width="900">
+  <img src="docs/ferron-docs/public/screenshots/settings.png" alt="Ferron Settings wallpaper page over the desktop" width="920">
+</p>
+<p align="center"><sub>Ferron Settings is built with CPUI. The Wallpaper page manages the current background and saved wallpapers.</sub></p>
+
+<p align="center">
+  <img src="docs/ferron-docs/public/screenshots/launcher.png" alt="Ferron launcher open over the desktop" width="920">
+</p>
+<p align="center"><sub>The launcher is started on demand and runs only while its window is open.</sub></p>
+
+<p align="center">
+  <img src="docs/ferron-docs/public/screenshots/launcher.gif" alt="Animated preview of the Ferron launcher opening and being used" width="920">
 </p>
 
-> **Project status:** Ferron is under active development. Capabilities and
-> setup details can change; performance and memory figures below describe
-> rendering costs, not measured whole-system benchmarks.
+<p align="center">
+  <img src="docs/ferron-docs/public/screenshots/notification.png" alt="Ferron desktop notification banner" width="560">
+</p>
+<p align="center"><sub>Desktop notification rendered by the Ferron notification service.</sub></p>
 
-## How the rendering works
+<p align="center">
+  <img src="docs/ferron-docs/public/screenshots/sudopopup.png" alt="Graphical fingerprint prompt shown while sudo waits in a terminal" width="920">
+</p>
+<p align="center"><sub>When fingerprint authentication is requested, a graphical prompt can appear while the original sudo command remains in the terminal.</sub></p>
 
-The main shell surfaces are not rendered by GPUI. `ferron-shell` uses the
-shared `ferron-ui` CPU canvas to draw the top bar, launcher, menus, and control
-panels. The compositor owns the Wayland surfaces and composes them with the
-rest of the desktop. On a GPU-backed compositor renderer, that final composition
-and the compositor's background effect use the GPU.
+## Approximate process memory
 
-```text
-input and desktop state
-          │
-          ▼
-Rust shell ── CPU rasterizes text, icons, shapes, and translucent tint
-          │
-          ▼
-Wayland ARGB8888 shared-memory surface + blur-region request
-          │
-          ▼
-Ferron compositor ── surface composition + background blur when available
-          │
-          ▼
-       display
+The following approximate figures are shared as a practical snapshot of
+Ferron's desktop processes. They are not controlled benchmark results or
+memory limits; actual usage varies with the build, machine, display, and
+workload.
+
+| Component | Approximate memory | Notes |
+| --- | ---: | --- |
+| Wallpaper | 4.9 MB | Wallpaper component process |
+| Launcher | 16 MB | Starts when opened; not kept running in the background |
+| Notifications | 9.8 MB | Notification component process |
+| Shell bar | 16 MB | Persistent desktop bar |
+
+## How it works
+
+- **Compositor:** Rust and Smithay manage windows, inputs, outputs, and Wayland
+  surface composition.
+- **Shell bar:** Ferron's Rust canvas draws controls into Wayland
+  shared-memory buffers. The compositor performs final composition and
+  background blur when the relevant protocol is available.
+- **Settings:** a separate native application built with CPUI, including
+  appearance, wallpaper, Wi-Fi, display, notification, and credential pages.
+- **Launcher:** a separate process that starts on demand; close it to end the
+  launcher process.
+- **Authentication and notifications:** desktop notification banners are
+  handled by Ferron's notification component. On supported PAM/fingerprint
+  setups, a graphical fingerprint prompt can accompany sudo authentication.
+  The terminal remains the place to inspect the command and use password
+  authentication.
+
+## Clone and install
+
+The repository's SDDM installer is
+[`crates/compositor/install-sddm.sh`](crates/compositor/install-sddm.sh).
+There is no root-level `install.sh` in this checkout. Clone the repository,
+then run the project's installer from the repository root as your normal
+desktop user:
+
+```sh
+git clone https://github.com/jeganxthan/Ferron.git
+cd Ferron
+./crates/compositor/install-sddm.sh --build-only
 ```
 
-### Why ask the compositor to blur?
+After reviewing the build and the installer's system/user changes, install the
+session with:
 
-The shell draws a translucent tint and registers the rounded panel's bounds
-as a background-effect region. It converts the panel's physical-pixel
-coordinates to Wayland's logical coordinates and sends the region through the
-Wayland background-effect protocol. The compositor can then blur the scene
-behind that surface as part of its own composition.
+```sh
+./crates/compositor/install-sddm.sh
+```
 
-This avoids copying the desktop background into the shell and avoids
-implementing a second blur pipeline in every popup. The canvas approximates
-rounded blur regions using narrow rectangular bands because Wayland regions
-are rectangular. If the compositor does not expose the background-effect
-protocol, Ferron still draws its tint and border; the blur itself is simply
-unavailable.
+The installer builds Ferron's release applications, installs user services
+and binaries, registers the SDDM session, and installs/enables the system
+`bustd` memory-pressure service. It requests administrator access only for
+system-level files. If fingerprint authentication is configured, Ferron's
+graphical prompt may appear while sudo waits; otherwise authenticate using
+the normal terminal prompt.
 
-### Rasterizing geometry into pixels
+To stage files for inspection instead of installing them into the live
+system, provide a new absolute `DESTDIR` other than `/`:
 
-The canvas maps geometry to the physical output resolution. For logical
-dimensions $L_w \times L_h$ and scale factor $s$:
+```sh
+DESTDIR=/tmp/ferron-stage ./crates/compositor/install-sddm.sh
+```
 
-$$
-P_w = \operatorname{round}(L_w s), \qquad
-P_h = \operatorname{round}(L_h s)
-$$
+The installer may adjust the Ferron user configuration to avoid starting a
+second bar. Save your work and reboot after installation before selecting
+Ferron in SDDM. Keep another login session available while testing this
+in-development project. See the [installation guide](https://jeganxthan.github.io/Ferron/docs/installation)
+for details.
 
-Each output pixel is a 32-bit premultiplied ARGB value. Rounded rectangles
-are rasterized with a signed-distance function. The sample position is the
-pixel center, $p=(x+0.5,y+0.5)$. For rectangle center $c$, half-size
-$b=(b_x,b_y)$, and corner radius $r$:
+## Development
 
-$$
-q = |p-c|-(b-r)
-$$
-d = \|\max(q,0)\|_2 + \min(\max(q_x,q_y),0)-r
-
-The distance \(d\) is converted to one-pixel edge coverage:
-
-$$
-\alpha_{\text{coverage}} = \operatorname{clamp}(0.5-d,\;0,\;1)
-$$
-
-That coverage scales the shape's alpha, smoothing edges without a separate
-multisample buffer. The resulting premultiplied source pixel is composited
-over the existing destination using source-over blending:
-
-$$
-A_o = A_s + A_d(1-A_s), \qquad
-C_o = C_s + C_d(1-A_s)
-$$
-
-Here \(C_s\) and \(C_d\) are already multiplied by their alpha values. This
-keeps transparent icons, antialiased edges, glass tints, and text consistent
-when layers overlap.
-
-### The GPUI boundary
-
-GPUI is included in the repository's root package for a separate
-GPU-oriented layer-shell UI path. It is not the renderer used by the current
-`ferron-shell` canvas surfaces. Keeping that distinction clear matters:
-GPUI's rendering path and the compositor's background-blur protocol are
-different parts of the system. The current shell sends pixels and effect
-regions to the compositor; it does not ask GPUI to blur the desktop.
-
-## Keeping memory and work bounded
-
-The shell's optimizations focus on reusing pixel storage and avoiding work
-that does not change what is visible:
-
-- **A compact surface format.** A tightly packed ARGB8888 surface uses
-  $4P_wP_h$ bytes. For example, one 1920 × 1200 buffer is 9,216,000 bytes
-  (about 8.79 MiB); one 3840 × 2160 buffer is about 31.64 MiB. These are
-  framebuffer costs only, not Ferron's total memory use.
-- **Reusable shared-memory pools.** Shell surfaces keep their Wayland
-  `SlotPool` and grow it when a larger buffer is needed instead of rebuilding
-  the pool on every draw.
-- **Dirty-driven drawing.** Input and service events mark surfaces dirty.
-  Unchanged UI is not continuously repainted by an animation loop.
-- **No-op frame suppression.** The shell hashes the rendered pixels and
-  surface dimensions. If both the pixel output and blur-region set are
-  unchanged, it skips the buffer attach and commit. Computing the hash still
-  reads the buffer; this saves redundant Wayland work rather than the hash
-  itself.
-- **Raster asset caches.** SVGs and application icons are resolved and
-  rasterized on demand, then cached at the sizes the UI uses.
-- **Bounded artwork.** Media artwork is limited to 8 MiB and dimensions up to
-  4096 × 4096 before being resized to a 128 × 128 premultiplied buffer.
-- **Background launcher search.** The application index is loaded once per
-  launcher session; Nucleo searches it on a worker pool capped at four threads
-  so matching does not block the Wayland event loop.
-
-These are implementation choices, not a claim that the entire desktop uses a
-fixed amount of RAM. Total memory depends on output sizes, open applications,
-the compositor renderer, and enabled services.
-
-## Desktop features
-
-- **Scrollable-tiling compositor:** navigate windows horizontally without
-  shrinking existing columns.
-- **Ferron shell:** a translucent top bar, application global menus, and
-  compact system-control panels.
-- **Launcher:** open with <kbd>Super</kbd>+<kbd>Space</kbd>; search applications
-  by name, executable, keywords, or categories. Exact and prefix matches are
-  combined with Nucleo fuzzy matching and locally persisted usage signals.
-  Arrow keys move through results and <kbd>Enter</kbd> launches the selection.
-- **Appearance and wallpaper:** theme selection shared across the shell and
-  settings application, plus wallpaper controls.
-- **System integrations:** application discovery, networking, battery status,
-  media controls, audio, and brightness, where the corresponding service and
-  hardware are available.
-
-<p align="center">
-  <img src="docs/ferron-docs/public/screenshots/btop-ferron-shell-screenshot.png" alt="Ferron shell with btop in a terminal" width="900">
-</p>
-
-<p align="center">
-  <img src="docs/ferron-docs/public/screenshots/launcher.png" alt="Ferron launcher showing ranked application results" width="760">
-</p>
-
-<p align="center">
-  <img src="docs/ferron-docs/public/screenshots/global-menu.png" alt="Application global-menu entries in the Ferron top bar" width="900">
-</p>
-
-<p align="center">
-  <img src="docs/ferron-docs/public/screenshots/launcherOpened.png" alt="A browser window open under the Ferron shell" width="900">
-</p>
-
-## Project structure
-
-| Path | Responsibility |
-| --- | --- |
-| [`crates/compositor`](crates/compositor/) | Standalone Smithay-based Wayland compositor workspace |
-| [`crates/ferron-shell`](crates/ferron-shell/) | Wayland shell surfaces, drawing, menus, controls, and launcher |
-| [`crates/ferron-settings`](crates/ferron-settings/) | Desktop settings application |
-| [`crates/ferron-services`](crates/ferron-services/) | Session D-Bus services and system integrations |
-| [`crates/ferron-ui`](crates/ferron-ui/) | CPU canvas, typography, glass styling, and shared UI primitives |
-| [`crates/ferron-themes`](crates/ferron-themes/) | Theme definitions, icons, wallpaper, and typography assets |
-| [`docs/ferron-docs`](docs/ferron-docs/) | Documentation website and screenshots |
-
-The root Cargo workspace contains the Ferron applications and shared crates.
-The compositor has its own Cargo workspace and is intentionally excluded from
-root-workspace commands.
-
-## Build and run
-
-Requirements include Linux with a Wayland session, Rust with edition 2024
-support, and a session D-Bus. Optional integrations require their system
-backends; for example, NetworkManager for Wi-Fi, PipeWire/WirePlumber and
-`wpctl` for audio, `brightnessctl` for backlight controls, and `qrencode` for
-Wi-Fi QR codes. The compositor and GPUI may need additional native development
-libraries; consult their project documentation if a build reports missing
-system packages.
-
-From the repository root, build and test the application workspace:
+Ferron's application crates live in the root Cargo workspace; the compositor
+is a separate workspace.
 
 ```sh
 cargo check --workspace
 cargo test --workspace
 cargo build --workspace
-```
-
-Build the compositor separately:
-
-```sh
 cargo build --manifest-path crates/compositor/Cargo.toml
 ```
 
-To run the applications from source inside an Ferron Wayland session, start
-the services daemon and shell in separate terminals:
+The desktop requires Linux and a Wayland session. Optional integrations
+depend on system services and native development libraries; see the installer
+and component documentation for details.
 
-```sh
-cargo run -p ferron-services
-cargo run -p ferron-shell
-```
+## Project layout
 
-Run settings separately when needed:
+| Path | Purpose |
+| --- | --- |
+| [`crates/compositor`](crates/compositor/) | Smithay-based Wayland compositor and SDDM session |
+| [`crates/ferron-shell`](crates/ferron-shell/) | Shell bar, launcher, lock screen, and notifications |
+| [`crates/ferron-settings`](crates/ferron-settings/) | CPUI settings application |
+| [`crates/ferron-services`](crates/ferron-services/) | Session services and system integrations |
+| [`crates/ferron-themes`](crates/ferron-themes/) | Theme, wallpaper, icon, and font assets |
+| [`crates/ferron-ui`](crates/ferron-ui/) | Shared shell canvas and UI primitives |
+| [`docs/ferron-docs`](docs/ferron-docs/) | Ferron documentation website |
 
-```sh
-cargo run -p ferron-settings
-```
-
-The shell requires the Wayland and compositor IPC environment supplied by the
-session. The services daemon uses the session D-Bus and should be running for
-features that depend on application discovery or system-service integrations.
-
-## Contributing and license
-
-See [`CONTRIBUTING.md`](CONTRIBUTING.md) for development and pull-request
-guidance. The root workspace is licensed under Apache-2.0; see
-[`LICENSE`](LICENSE). The standalone compositor retains its own licensing
-details in [`crates/compositor`](crates/compositor/).
+See the [documentation](https://jeganxthan.github.io/Ferron/) and
+[`CONTRIBUTING.md`](CONTRIBUTING.md). The root workspace is Apache-2.0;
+the standalone compositor has its own GPL-3.0-or-later license.

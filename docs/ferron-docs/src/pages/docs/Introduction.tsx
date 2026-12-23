@@ -1,120 +1,120 @@
+import { Link } from "react-router-dom";
+
 import DocPage from "../../components/docs/DocPage";
-import { FeatureGrid, Section } from "../../components/docs/Content";
+import { FeatureGrid, Note, ScreenshotFigure, Section } from "../../components/docs/Content";
 
 const sections = [
-  { id: "what-is-ferron", title: "What is Ferron?" },
-  { id: "philosophy", title: "Design philosophy" },
-  { id: "features", title: "Key features" },
-  { id: "getting-started", title: "Getting started" },
+  { id: "overview", title: "Overview" },
+  { id: "desktop", title: "The desktop" },
+  { id: "in-development", title: "In development" },
 ];
 
 const features = [
   {
     number: "01",
     title: "Scrollable tiling",
-    description: "Windows are arranged in columns on an infinite strip. Existing windows never resize.",
+    description:
+      "Arrange windows in columns across a horizontal workspace. Adding a window does not resize its neighbors.",
   },
   {
     number: "02",
-    title: "Dynamic workspaces",
-    description: "Each monitor has its own workspaces, with an empty workspace always waiting below.",
+    title: "Ferron Settings",
+    description:
+      "A native settings application built with CPUI for appearance, wallpaper, Wi-Fi, display, notifications, and more.",
   },
   {
     number: "03",
-    title: "Multi-monitor",
-    description: "Every monitor keeps an independent strip, including across disconnect and reconnect.",
+    title: "On-demand launcher",
+    description:
+      "Open the launcher with Super+Space. Its process starts when requested and exits when closed.",
   },
   {
     number: "04",
-    title: "Rust-Powered Performance",
+    title: "Integrated shell",
     description:
-      "Built with Rust for memory safety, efficient resource management, and blazing-fast performance without compromising responsiveness.",
+      "A compact shell bar, desktop notifications, and a graphical fingerprint prompt work with the compositor.",
   },
-  // {
-  //   number: "04",
-  //   title: "Live configuration",
-  //   description: "A readable KDL config that reloads as you edit it, without restarting your session.",
-  // },
 ];
 
 export default function Introduction() {
   return (
     <DocPage
-      eyebrow="Getting started"
-      title="Introduction"
-      description="Learn what Ferron is, the ideas behind it, and how to get a session running."
+      eyebrow="Ferron desktop"
+      title="A desktop in progress"
+      description="Ferron is an experimental Wayland desktop project: a compositor, shell, CPUI settings app, and supporting services, built together in Rust."
       sections={sections}
     >
-
-      <div className="border border-line bg-panel px-7 py-9 sm:px-10 sm:py-11">
-        <p className="text-[10px] font-semibold uppercase tracking-[0.22em] text-emphasis">
-          Introducing Ferron
-        </p>
-
-        <h2 className="mt-5 max-w-xl font-display text-3xl leading-tight tracking-tight sm:text-4xl">
-          A desktop that moves with you.
-        </h2>
-
-        <p className="mt-4 max-w-xl text-sm leading-7 text-muted">
-
-          Ferron is a modern Wayland compositor with dynamic tiling and floating window management.
-          Arrange windows effortlessly with flexible layouts, smooth transitions, and the freedom
-          to organize your desktop exactly the way you want.
-
-        </p>
-      </div>
-
-
-      <Section id="what-is-ferron" index="01" title="What is Ferron?">
+      <Section id="overview" index="01" title="Overview">
         <p>
-          Ferron is an independent Linux distribution in development, built with Rust
-          and designed around a modern Wayland experience. It brings together a custom
-          compositor, desktop shell, graphical settings, and essential system services
-          into one cohesive platform.
+          Ferron is not a finished distribution or a complete, stable desktop
+          release. It is an actively developed project bringing its compositor
+          and desktop components into one coherent Wayland session. Features,
+          installation steps, and interfaces may change as development
+          continues.
         </p>
-        <p>
-          Built on the foundations of open-source Linux technologies, Ferron aims to
-          provide a thoughtfully integrated desktop experience. From window management
-          and system configuration to service communication through D-Bus, every
-          component is an opportunity to explore and build a better understanding of
-          Linux from the ground up.
-        </p>
+        <div className="flex flex-wrap gap-3">
+          <Link
+            to="/docs/installation"
+            className="inline-flex items-center gap-2 rounded-md bg-ink px-4 py-2.5 text-sm font-medium text-bg transition-opacity hover:opacity-85"
+          >
+            Build and install
+            <span aria-hidden="true">→</span>
+          </Link>
+          <Link
+            to="/docs/architecture"
+            className="inline-flex items-center gap-2 rounded-md border border-line px-4 py-2.5 text-sm text-muted transition-colors hover:bg-panel hover:text-ink"
+          >
+            Explore the architecture
+          </Link>
+        </div>
+        <Note>
+          Use a test machine or a separate user account when trying an in-progress
+          desktop session. The installer changes your session setup and installs
+          system components.
+        </Note>
       </Section>
 
-      <Section id="philosophy" index="02" title="Design philosophy">
-        <p>
-          Performance, modularity, and user control are the foundations of Ferron. Layouts should
-          be predictable, configuration should be readable, and the compositor should never make
-          you fight for screen space.
-        </p>
-      </Section>
-
-      <Section id="features" index="03" title="Key features">
+      <Section id="desktop" index="02" title="The desktop">
+        <div className="space-y-4">
+          <ScreenshotFigure
+            src="settings.png"
+            alt="Ferron Settings wallpaper page over the active desktop"
+            caption="Ferron Settings is built with CPUI. The Wallpaper page manages the current background and saved wallpapers."
+          />
+          <div className="grid gap-4 md:grid-cols-2">
+            <ScreenshotFigure
+              src="launcher.png"
+              alt="Ferron launcher opened over the desktop"
+              caption="The launcher appears on demand; its process runs only while the launcher is open."
+            />
+            <ScreenshotFigure
+              src="launcher.gif"
+              alt="Animated preview of opening and using the Ferron launcher"
+              caption="Launcher interaction preview."
+            />
+            <ScreenshotFigure
+              src="notification.png"
+              alt="A Ferron desktop notification banner"
+              caption="Desktop notifications use Ferron's notification service."
+            />
+            <ScreenshotFigure
+              src="sudopopup.png"
+              alt="A graphical fingerprint prompt while sudo waits in a terminal"
+              caption="When fingerprint authentication is requested, Ferron can show a graphical prompt while the original sudo command remains in the terminal."
+            />
+          </div>
+        </div>
         <FeatureGrid items={features} />
       </Section>
 
-      {/* <Section id="getting-started" index="04" title="Getting started">
+      <Section id="in-development" index="03" title="Still in development">
         <p>
-          Build the compositor, create a configuration file, and start a Wayland session. From
-          there, the configuration guide covers the settings you are most likely to change.
+          Ferron is changing quickly and is not complete. Expect rough edges,
+          missing features, and setup details that may differ between revisions.
+          Read the installation guide before building, and check the repository
+          for the latest source and known requirements.
         </p>
-        <div className="grid gap-3 sm:grid-cols-2">
-          <Link
-            to="/docs/installation"
-            className="group border border-line px-5 py-4 transition-colors hover:border-emphasis/40 hover:bg-panel"
-          >
-            <span className="text-[10px] uppercase tracking-[0.18em] text-faint">Next step</span>
-            <p className="mt-1.5 text-sm text-muted group-hover:text-emphasis">Installation →</p>
-          </Link>
-          <Link
-            to="/docs/configuration"
-            className="group border border-line px-5 py-4 transition-colors hover:border-emphasis/40 hover:bg-panel"
-          >
-            <span className="text-[10px] uppercase tracking-[0.18em] text-faint">Reference</span>
-            <p className="mt-1.5 text-sm text-muted group-hover:text-emphasis">Configuration →</p>
-          </Link>
-        </div>
-      </Section> */}
+      </Section>
     </DocPage>
   );
 }

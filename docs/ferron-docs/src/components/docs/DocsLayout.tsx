@@ -63,7 +63,7 @@ export default function DocsLayout() {
           </button>
 
           <Link
-            to="/docs/introduction"
+            to="/"
             className="inline-flex items-center gap-2 font-display text-sm font-semibold lg:hidden"
           >
             <img src={ferronLogo} alt="" className="size-5 object-contain" />

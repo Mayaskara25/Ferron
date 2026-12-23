@@ -1,0 +1,11 @@
+[Unit]
+Description=Ferron graphical desktop
+DefaultDependencies=no
+BindsTo=graphical-session.target
+Wants=graphical-session-pre.target xdg-desktop-autostart.target
+After=graphical-session-pre.target
+Before=graphical-session.target xdg-desktop-autostart.target shutdown.target
+Conflicts=shutdown.target
+Wants=ferron-services.service ferron-shell.service ferron-stasis.service
+Wants=ferron-wallpaper.service ferron-notifications.service
+Wants=oo7-daemon.service ferron-auth-agent.service

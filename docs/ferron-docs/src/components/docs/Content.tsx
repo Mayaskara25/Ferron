@@ -67,3 +67,49 @@ export function FeatureGrid({ items }: FeatureGridProps) {
     </div>
   );
 }
+
+type MetricGridProps = {
+  items: { value: string; label: string; detail: string }[];
+};
+
+export function MetricGrid({ items }: MetricGridProps) {
+  return (
+    <div className="grid gap-3 sm:grid-cols-2">
+      {items.map((item) => (
+        <div
+          key={item.label}
+          className="rounded-lg border border-line bg-panel p-5 sm:p-6"
+        >
+          <p className="font-display text-3xl font-semibold tracking-tight text-ink">
+            {item.value}
+          </p>
+          <h3 className="mt-3 text-sm font-medium text-ink">{item.label}</h3>
+          <p className="mt-1 text-xs leading-6 text-muted">{item.detail}</p>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+type ScreenshotFigureProps = {
+  src: string;
+  alt: string;
+  caption: string;
+};
+
+export function ScreenshotFigure({ src, alt, caption }: ScreenshotFigureProps) {
+  return (
+    <figure className="overflow-hidden rounded-lg border border-line bg-panel">
+      <img
+        src={`${import.meta.env.BASE_URL}screenshots/${src}`}
+        alt={alt}
+        loading="lazy"
+        decoding="async"
+        className="block h-auto w-full"
+      />
+      <figcaption className="border-t border-line px-4 py-3 text-xs leading-5 text-muted">
+        {caption}
+      </figcaption>
+    </figure>
+  );
+}

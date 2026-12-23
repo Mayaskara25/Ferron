@@ -21,7 +21,7 @@ members = [
     "crates/*",
 ]
 
-exclude = ["crates/compositor", "crates/oo7","crates/ferron-settings-cpui", "crates/stasis"]
+exclude = ["crates/compositor", "crates/oo7","crates/ferron-settings", "crates/stasis"]
 
 [workspace.package]
 version = "0.1.0"

@@ -1,71 +1,31 @@
 #!/bin/sh
+export XDG_CURRENT_DESKTOP=ferron
+export XDG_SESSION_DESKTOP=ferron
 
-# Detect if being run as a user service, which implies external session management,
-# exec compositor directly
-if [ -n "${MANAGERPID:-}" ] && [ "${SYSTEMD_EXEC_PID:-}" = "$$" ]; then
-    case "$(ps -p "$MANAGERPID" -o cmd=)" in
-    *systemd*--user*)
-        exec ferron --session
-        ;;
-    esac
-fi
+# SDDM has already sourced the user's login environment. Keep the compositor
+# in its logind session so a dead session cannot leave a detached compositor
+# blocking the next sign-in. Do not run another interactive login shell here.
+if command -v systemctl >/dev/null 2>&1; then
+    export PATH="$HOME/.local/bin:/usr/local/bin:$PATH"
+    export XDG_SESSION_TYPE=wayland
+    unset WAYLAND_DISPLAY WAYLAND_SOCKET DISPLAY NIRI_SOCKET
+    systemctl --user import-environment PATH XDG_SESSION_ID XDG_SESSION_TYPE XDG_SESSION_DESKTOP XDG_CURRENT_DESKTOP XDG_SEAT XDG_VTNR
 
-if [ -n "$SHELL" ] &&
-   grep -q "$SHELL" /etc/shells &&
-   ! (echo "$SHELL" | grep -q "false") &&
-   ! (echo "$SHELL" | grep -q "nologin"); then
-  if [ "$1" != '-l' ]; then
-    exec "$SHELL" -l -c "exec $0 -l $*"
-  else
-    shift
-  fi
-fi
-
-# Try to detect the service manager that is being used
-if hash systemctl >/dev/null 2>&1; then
-    # Make sure there's no already running session.
-    if systemctl --user -q is-active ferron.service; then
-      echo 'A ferron session is already running.'
-      exit 1
+    # Ferron launches this command after binding its socket and publishing
+    # WAYLAND_DISPLAY and NIRI_SOCKET to the systemd user manager.
+    /usr/local/bin/ferron --session -- systemctl --user start ferron-desktop.target &
+    compositor=$!
+    trap 'kill -TERM "$compositor" 2>/dev/null || :' HUP INT TERM
+    wait "$compositor"
+    result=$?
+    if kill -0 "$compositor" 2>/dev/null; then
+        wait "$compositor"
+        result=$?
     fi
-
-    # Reset failed state of all user units.
-    systemctl --user reset-failed
-
-    # Import the login manager environment.
-    #
-    # We intentionally import *all* environment variables.
-    # It's unfortunately commonplace for distros to initialize
-    # things with shell scripts and set environment variables.
-    #
-    # For example, debuginfod is initialized this way, and sets the
-    # $DEBUGINFOD_URLS environment variable. If we don't export it,
-    # then programs started from a systemd service (e.g. from xdg-autostart)
-    # will be unable to use debuginfod.
-    #
-    # We cannot possibly know and list all variables like this, so
-    # we import all of them into the environment. This also covers
-    # any variables the user may have customized, such as $PATH.
-    if hash dbus-update-activation-environment 2>/dev/null; then
-        # The `--systemd` flag also sets the variables for systemd user services,
-        # so we don't need a separate `systemctl --user import-environment` call.
-        #
-        # (This also avoids the deprecation warning printed by
-        # a blanket `systemctl --user import-environment` that
-        # some people find very annoying.)
-        dbus-update-activation-environment --systemd --all
-    else
-        systemctl --user import-environment
-    fi
-
-    # Start ferron and wait for it to terminate.
-    systemctl --user --wait start ferron.service
-
-    # Force stop of graphical-session.target.
-    systemctl --user start --job-mode=replace-irreversibly ferron-shutdown.target
-
-    # Unset environment that we've set.
-    systemctl --user unset-environment WAYLAND_DISPLAY DISPLAY XDG_SESSION_TYPE XDG_CURRENT_DESKTOP NIRI_SOCKET
+    trap - HUP INT TERM
+    systemctl --user stop ferron-desktop.target
+    systemctl --user unset-environment WAYLAND_DISPLAY DISPLAY XDG_SESSION_TYPE XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP NIRI_SOCKET
+    exit "$result"
 elif hash dinitctl >/dev/null 2>&1; then
     # Check that the user dinit daemon is running
     if ! pgrep -u "$(id -u)" dinit >/dev/null 2>&1; then

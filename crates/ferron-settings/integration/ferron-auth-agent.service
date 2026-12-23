@@ -1,0 +1,13 @@
+[Unit]
+Description=PolicyKit agent for Ferron
+PartOf=graphical-session.target
+After=graphical-session-pre.target
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=/usr/libexec/polkit-mate-authentication-agent-1
+Restart=on-failure
+RestartSec=4
+
+[Install]
+WantedBy=graphical-session.target

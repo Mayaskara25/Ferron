@@ -1,0 +1,15 @@
+# Ferron Settings · Stasis
+default:
+  enable_loginctl_integration false
+  enable_dbus_inhibit true
+  monitor_media true
+  lock_screen:
+    timeout 300
+    command "ferron-shell --lock"
+  end
+  dpms:
+    timeout 600
+    command "ferron msg action power-off-monitors"
+    resume_command "ferron msg action power-on-monitors"
+  end
+end

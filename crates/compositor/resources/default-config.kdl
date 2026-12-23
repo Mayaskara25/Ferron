@@ -264,8 +264,7 @@ layout {
 // which may be more convenient to use.
 // See the binds section below for more spawn examples.
 
-// This line starts waybar, a commonly used bar for Wayland compositors.
-spawn-at-startup "waybar"
+// The Ferron session starts the shell bar after Wayland is ready.
 
 // To run a shell command (with variables, pipes, etc.), use spawn-sh-at-startup:
 // spawn-sh-at-startup "qs -c ~/source/qs/MyAwesomeShell"
@@ -322,9 +321,9 @@ window-rule {
     }
 }
 
-// Keep the Ferron/Aether Shell bar, menu popup, and launcher translucent so their background can show blur.
+// Keep the Ferron Shell bar, menu popup, and launcher translucent so their background can show blur.
 layer-rule {
-    match namespace="^(aether|ferron)-(shell(-menu)?|launcher)$"
+    match namespace="^ferron-(shell(-menu)?|launcher)$"
     background-effect {
         blur true
         xray false
@@ -693,11 +692,9 @@ layer-rule {
     }
 }
 
-// Use the system authentication agent for PolicyKit requests.
-spawn-at-startup "systemctl" "--user" "start" "plasma-polkit-agent.service"
-
+// Keep system authentication dialogs above tiled windows.
 window-rule {
-    match app-id=r#"^org\.kde\.polkit-kde-authentication-agent-1$"#
+    match app-id=r#"(?i)^(gcr-prompter|polkit-mate-authentication-agent-1)$"#
     open-floating true
     background-effect {
         blur true

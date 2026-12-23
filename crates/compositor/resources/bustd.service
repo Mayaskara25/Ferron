@@ -1,0 +1,13 @@
+[Unit]
+Description=Bustd memory pressure monitor
+After=local-fs.target
+
+[Service]
+ExecStart=/usr/local/bin/bustd -n
+Restart=on-failure
+RestartSec=3
+OOMScoreAdjust=-1000
+LimitMEMLOCK=infinity
+
+[Install]
+WantedBy=multi-user.target

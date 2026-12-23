@@ -11,4 +11,4 @@ Before=xdg-desktop-autostart.target
 [Service]
 Slice=session.slice
 Type=notify
-ExecStart=ferron --session
+ExecStart=/usr/local/bin/ferron --session

@@ -72,7 +72,7 @@ impl Display {
             config.push_str(&format!("  lock_screen:\n    timeout {}\n    command \"{} --lock\"\n    notification \"Locking in 10 seconds\"\n    notify_seconds_before 10\n  end\n",self.lock*60,binary("ferron-shell").display()));
         }
         if self.screen > 0 {
-            config.push_str(&format!("  dpms:\n    timeout {}\n    command \"aether msg action power-off-monitors\"\n    resume_command \"aether msg action power-on-monitors\"\n  end\n",self.screen*60));
+            config.push_str(&format!("  dpms:\n    timeout {}\n    command \"ferron msg action power-off-monitors\"\n    resume_command \"ferron msg action power-on-monitors\"\n  end\n",self.screen*60));
         }
         config.push_str("end\n");
         config

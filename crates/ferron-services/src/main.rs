@@ -1,6 +1,7 @@
+mod alerts;
 mod daemon;
 
-#[tokio::main]
+#[tokio::main(worker_threads = 2)]
 async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     daemon::start().await
 }

@@ -17,8 +17,8 @@ pub struct Glyph {
 }
 
 pub struct Fonts {
-    regular_data: Option<&'static [u8]>,
-    bold_data: Option<&'static [u8]>,
+    regular_data: Option<FontRef<'static>>,
+    bold_data: Option<FontRef<'static>>,
     scale_ctx: ScaleContext,
     cache: HashMap<(bool, u16, char), Option<Glyph>>,
 }
@@ -30,16 +30,21 @@ impl Default for Fonts {
 }
 
 impl Fonts {
-    /// Loads clean regular/medium and bold system sans-serif fonts via `fc-match`
-    /// and leaks their bytes once for zero-copy `swash::FontRef` rasterization.
     pub fn new() -> Self {
-        let regular_data = ["sans-serif:weight=medium", "sans-serif", "DejaVu Sans"]
-            .into_iter()
-            .find_map(load_valid_font);
-        let bold_data = ["sans-serif:weight=bold", "DejaVu Sans:bold"]
-            .into_iter()
-            .find_map(load_valid_font)
-            .or(regular_data);
+        // Share font bytes and stable Swash cache keys across all canvases.
+        static REGULAR: std::sync::OnceLock<Option<FontRef<'static>>> = std::sync::OnceLock::new();
+        static BOLD: std::sync::OnceLock<Option<FontRef<'static>>> = std::sync::OnceLock::new();
+        let regular_data = *REGULAR.get_or_init(|| {
+            ["sans-serif:weight=medium", "sans-serif", "DejaVu Sans"]
+                .into_iter()
+                .find_map(load_valid_font)
+        });
+        let bold_data = *BOLD.get_or_init(|| {
+            ["sans-serif:weight=bold", "DejaVu Sans:bold"]
+                .into_iter()
+                .find_map(load_valid_font)
+                .or(regular_data)
+        });
 
         Self {
             regular_data,
@@ -50,12 +55,11 @@ impl Fonts {
     }
 
     fn face(&self, bold: bool) -> Option<FontRef<'static>> {
-        let bytes = if bold {
+        if bold {
             self.bold_data.or(self.regular_data)
         } else {
             self.regular_data
-        }?;
-        FontRef::from_index(bytes, 0)
+        }
     }
 
     pub fn has_font(&self) -> bool {
@@ -66,6 +70,10 @@ impl Fonts {
         let key = (bold, px, ch);
         if !self.cache.contains_key(&key) {
             let g = self.rasterize(bold, px, ch);
+            // Titles and search queries can introduce new characters indefinitely.
+            if self.cache.len() >= 2048 {
+                self.cache.clear();
+            }
             self.cache.insert(key, g);
         }
         self.cache.get(&key).and_then(|g| g.as_ref())
@@ -212,14 +220,10 @@ impl Fonts {
     }
 }
 
-fn load_valid_font(pattern: &str) -> Option<&'static [u8]> {
+fn load_valid_font(pattern: &str) -> Option<FontRef<'static>> {
     let bytes = load_fc_font(pattern)?;
-    let leaked: &'static [u8] = Box::leak(bytes.into_boxed_slice());
-    if FontRef::from_index(leaked, 0).is_some() {
-        Some(leaked)
-    } else {
-        None
-    }
+    FontRef::from_index(&bytes, 0)?;
+    FontRef::from_index(Box::leak(bytes.into_boxed_slice()), 0)
 }
 
 fn load_fc_font(pattern: &str) -> Option<Vec<u8>> {
@@ -235,4 +239,21 @@ fn load_fc_font(pattern: &str) -> Option<Vec<u8>> {
         return None;
     }
     std::fs::read(path).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn glyph_cache_stays_bounded_across_changing_titles() {
+        let mut fonts = Fonts::new();
+        // Missing characters are cached too, even without installed fonts.
+        fonts.regular_data = None;
+        for ch in ('a'..).take(5000) {
+            fonts.glyph(false, 14, ch);
+            assert!(fonts.cache.len() <= 2048);
+        }
+        assert!(!fonts.cache.is_empty());
+    }
 }

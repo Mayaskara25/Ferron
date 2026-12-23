@@ -6,4 +6,4 @@ mod wallpaper;
 
 pub use palette::{ThemeKind, ThemePalette, ThemeService};
 pub use registry::init;
-pub use wallpaper::WallpaperConfig;
+pub use wallpaper::{WallpaperConfig, settings_path};

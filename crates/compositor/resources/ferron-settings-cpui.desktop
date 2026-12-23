@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Ferron Settings
+Exec=ferron-settings
+Icon=preferences-system
+Categories=Settings;

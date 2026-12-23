@@ -1,11 +1,13 @@
 [Unit]
-Description=Ferron fingerprint reminders and low memory alerts
+Description=Ferron desktop wallpaper
 PartOf=graphical-session.target
 After=graphical-session-pre.target
 StartLimitIntervalSec=0
 
 [Service]
-ExecStart=%h/.local/bin/ferron-settings-cpui --watch-alerts
+# Keep large decoder allocations independently releasable after repeated redraws.
+Environment=MALLOC_MMAP_THRESHOLD_=131072
+ExecStart=%h/.local/bin/ferron-wallpaper
 Restart=on-failure
 RestartSec=3
 NoNewPrivileges=yes

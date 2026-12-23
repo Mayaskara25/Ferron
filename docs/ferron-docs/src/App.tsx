@@ -3,9 +3,9 @@ import { BrowserRouter, Navigate, Route, Routes, useLocation } from "react-route
 
 import DocsLayout from "./components/docs/DocsLayout";
 import Architecture from "./pages/docs/Architecture";
-// import Configuration from "./pages/docs/Configuration";
 import Introduction from "./pages/docs/Introduction";
-// import Workspaces from "./pages/docs/Workspaces";
+import Installation from "./pages/docs/Installation";
+import Home from "./pages/Home";
 
 function ScrollToTop() {
   const { pathname, hash } = useLocation();
@@ -24,13 +24,12 @@ export default function App() {
     <BrowserRouter basename={basename}>
       <ScrollToTop />
       <Routes>
-        <Route path="/" element={<Navigate to="/docs/introduction" replace />} />
+        <Route path="/" element={<Home />} />
 
         <Route path="/docs" element={<DocsLayout />}>
           <Route index element={<Navigate to="introduction" replace />} />
           <Route path="introduction" element={<Introduction />} />
-          {/* <Route path="configuration" element={<Configuration />} /> */}
-          {/* <Route path="workspaces" element={<Workspaces />} /> */}
+          <Route path="installation" element={<Installation />} />
           <Route path="architecture" element={<Architecture />} />
           <Route path="*" element={<Navigate to="/docs/introduction" replace />} />
         </Route>

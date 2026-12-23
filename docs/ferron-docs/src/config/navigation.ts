@@ -13,15 +13,9 @@ export const navigation: NavGroup[] = [
     title: "Getting started",
     items: [
       { title: "Introduction", href: "/docs/introduction" },
+      { title: "Build and install", href: "/docs/installation" },
     ],
   },
-  // {
-  //   title: "Guides",
-  //   items: [
-  //     { title: "Configuration", href: "/docs/configuration" },
-  //     { title: "Workspaces", href: "/docs/workspaces" },
-  //   ],
-  // },
   {
     title: "Reference",
     items: [{ title: "Architecture", href: "/docs/architecture" }],

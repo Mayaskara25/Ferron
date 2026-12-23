@@ -1,10 +1,17 @@
 import DocPage from "../../components/docs/DocPage";
-import { FeatureGrid, Note, Section } from "../../components/docs/Content";
+import {
+  FeatureGrid,
+  MetricGrid,
+  Note,
+  ScreenshotFigure,
+  Section,
+} from "../../components/docs/Content";
 
 const sections = [
-  { id: "overview", title: "Overview" },
-  { id: "components", title: "Components" },
-  { id: "config-and-ipc", title: "Config and IPC" },
+  { id: "components", title: "Desktop components" },
+  { id: "rendering", title: "Rendering model" },
+  { id: "memory", title: "Reported memory use" },
+  { id: "authentication", title: "Authentication and notifications" },
 ];
 
 const components = [
@@ -12,25 +19,48 @@ const components = [
     number: "01",
     title: "Compositor",
     description:
-      "The Rust-based Wayland compositor built with Smithay, responsible for window management, input handling, display outputs, and the rendering foundation.",
+      "A Smithay-based Wayland compositor responsible for window management, input, displays, and final surface composition.",
   },
   {
     number: "02",
-    title: "Shell",
+    title: "Shell and launcher",
     description:
-      "A Rust Wayland client that draws the panel and quick-settings surfaces into shared-memory buffers, then asks the compositor to blur selected background regions.",
+      "The shell bar draws Wayland surfaces; the launcher runs as a separate process only while it is open.",
   },
   {
     number: "03",
-    title: "Settings",
+    title: "CPUI Settings",
     description:
-      "A native GPUI application for configuring the system, managing Wi-Fi, appearance, and other desktop and operating system preferences.",
+      "A native CPUI application for appearance, wallpaper, Wi-Fi, display, credentials, notifications, and sound.",
   },
   {
     number: "04",
-    title: "Services",
+    title: "Desktop services",
     description:
-      "Rust-based background services that handle system functionality and communicate with applications through D-Bus, with shared infrastructure and theming.",
+      "Separate services support wallpaper updates, notifications, application discovery, and session integration.",
+  },
+];
+
+const memory = [
+  {
+    value: "4.9 MB",
+    label: "Wallpaper",
+    detail: "Reported process footprint for the wallpaper component.",
+  },
+  {
+    value: "16 MB",
+    label: "Launcher",
+    detail: "The launcher is started on demand and runs only while its window is open.",
+  },
+  {
+    value: "9.8 MB",
+    label: "Notifications",
+    detail: "Reported footprint for the desktop notification component.",
+  },
+  {
+    value: "16 MB",
+    label: "Shell bar",
+    detail: "Reported footprint for the persistent shell bar.",
   },
 ];
 
@@ -38,42 +68,81 @@ export default function Architecture() {
   return (
     <DocPage
       eyebrow="Reference"
-      title="Architecture"
-      description="A map of the pieces that make up Ferron and how they fit together."
+      title="How Ferron fits together"
+      description="Ferron separates window management, desktop surfaces, settings, and supporting services into cooperating processes."
       sections={sections}
     >
-      <Section id="overview" index="01" title="Overview">
+      <Section id="components" index="01" title="Desktop components">
         <p>
-          Ferron is designed as a collection of closely integrated components, each
-          responsible for a different part of the operating system experience. At its
-          foundation is a Rust-based Wayland compositor built with Smithay, managing
-          windows, input, and displays while providing the foundation for the shell,
-          settings application, and system services.
+          Ferron is a collection of Linux desktop components, not a Linux
+          distribution. The compositor owns the Wayland session. The shell,
+          launcher, settings application, and services connect to it as clients.
         </p>
-
-        <Note>
-          Ferron follows a modular architecture. The compositor, shell, settings, and
-          system services have distinct responsibilities, but are designed to work
-          together as part of a unified Linux distribution.
-        </Note>
-      </Section>
-
-      <Section id="components" index="02" title="Components">
         <FeatureGrid items={components} />
       </Section>
 
-      <Section id="config-and-ipc" index="03" title="Shell rendering and project status">
+      <Section id="rendering" index="02" title="CPU drawing, compositor effects">
         <p>
-          The shell uses a hybrid rendering model: its UI is drawn on the CPU into
-          Wayland shared-memory buffers, while translucent surfaces request blur from
-          the compositor for specific background regions. The shell supplies the
-          interface pixels; the compositor provides the background blur.
+          The shell bar rasterizes its UI on the CPU into compact Wayland
+          shared-memory buffers. The compositor handles surface composition and
+          can apply background blur to requested regions. Ferron Settings is a
+          separate native application built with CPUI; it does not render the
+          shell bar.
         </p>
+        <div className="grid gap-3 sm:grid-cols-3">
+          {[
+            ["Shell", "Draws bar controls and surface pixels"],
+            ["Wayland", "Shares buffers and effect regions"],
+            ["Compositor", "Composes surfaces and background effects"],
+          ].map(([title, detail], index) => (
+            <div key={title} className="rounded-lg border border-line bg-panel p-5">
+              <span className="font-mono text-xs text-faint">0{index + 1}</span>
+              <h3 className="mt-3 text-sm font-medium text-ink">{title}</h3>
+              <p className="mt-1 text-xs leading-6 text-muted">{detail}</p>
+            </div>
+          ))}
+        </div>
+      </Section>
+
+      <Section id="memory" index="03" title="Reported process memory">
         <p>
-          Ferron is still under active development, so behavior and interfaces may
-          change between builds. The current release build is approximately 12 MB,
-          depending on the target and build configuration.
+          These approximate process-memory figures were supplied by the
+          project maintainer. They are useful as a rough snapshot, not as
+          benchmark results or guaranteed limits; actual usage varies with
+          builds, runtime state, display size, and workload.
         </p>
+        <MetricGrid items={memory} />
+        <ScreenshotFigure
+          src="launcher.gif"
+          alt="Animated preview of the Ferron launcher opening"
+          caption="The launcher is created when opened rather than kept running in the background."
+        />
+      </Section>
+
+      <Section id="authentication" index="04" title="Authentication and notifications">
+        <p>
+          Ferron can display desktop notifications and a graphical fingerprint
+          prompt during a sudo authentication flow. The prompt accompanies the
+          command waiting in the terminal; it does not replace the original
+          command or ask the graphical UI to run it.
+        </p>
+        <Note>
+          Fingerprint prompts depend on the machine's configured PAM and
+          fingerprint services. The terminal remains the place to inspect the
+          command and use password authentication when needed.
+        </Note>
+        <div className="grid gap-4 md:grid-cols-2">
+          <ScreenshotFigure
+            src="notification.png"
+            alt="Ferron desktop notification banner"
+            caption="A desktop notification rendered by the Ferron notification component."
+          />
+          <ScreenshotFigure
+            src="sudopopup.png"
+            alt="Ferron fingerprint prompt displayed while sudo waits in a terminal"
+            caption="A fingerprint verification prompt shown alongside the terminal's sudo request."
+          />
+        </div>
       </Section>
     </DocPage>
   );

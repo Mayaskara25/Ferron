@@ -1,0 +1,112 @@
+#!/usr/bin/env bash
+# Run as your desktop user. DESTDIR=/tmp/... stages files without changing the host.
+set -euo pipefail
+cd "$(dirname "$(realpath "$0")")/../.."
+case ${1:-} in
+    ""|--build-only) ;;
+    *) echo "Usage: $0 [--build-only]" >&2; exit 2 ;;
+esac
+export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-2}"
+cargo_cmd=(cargo)
+if command -v rtk >/dev/null; then cargo_cmd=(rtk cargo); fi
+release() {
+    local dir=$1 out=$2
+    shift 2
+    printf '\nBuilding %s\n' "$*"
+    CARGO_TARGET_DIR="$PWD/$out" "${cargo_cmd[@]}" build --locked --release --manifest-path "$dir/Cargo.toml" "$@"
+}
+# The root GPUI demo is also named ferron. Only the compositor supplies the session binary.
+release . target -p ferron-shell -p ferron-services --bins
+release . target -p bustd --features glob-ignore
+release crates/stasis crates/stasis/target --bin stasis
+release crates/ferron-settings crates/ferron-settings/target --bins
+release crates/oo7 target/oo7 -p oo7-daemon --bin oo7-daemon
+(
+    if [[ $(uname -m) == x86_64 ]]; then
+        export BINDGEN_EXTRA_CLANG_ARGS="${BINDGEN_EXTRA_CLANG_ARGS:---target=x86_64-unknown-linux-gnu}"
+    fi
+    release crates/compositor crates/compositor/target -p ferron --bin ferron
+)
+
+res=crates/compositor/resources
+bin=crates/compositor/target/release/ferron
+settings=crates/ferron-settings
+config=${XDG_CONFIG_HOME:-$HOME/.config}
+data=${XDG_DATA_HOME:-$HOME/.local/share}
+user_config=$config/ferron/config.kdl
+"$bin" validate -c "$res/default-config.kdl"
+if [[ -f $user_config ]]; then "$bin" validate -c "$user_config"; fi
+sh -n "$res/ferron-session"
+if command -v desktop-file-validate >/dev/null; then desktop-file-validate "$res/ferron.desktop"; fi
+if [[ ${1:-} == --build-only ]]; then exit 0; fi
+
+prefix=${DESTDIR:-}
+if [[ -n $prefix && ( $prefix != /* || $prefix == / ) ]]; then
+    echo "DESTDIR must be an absolute staging directory other than /" >&2
+    exit 2
+fi
+admin=()
+if [[ -z $prefix && $EUID != 0 ]]; then admin=(sudo); sudo -v; fi
+put() {
+    "${admin[@]}" install -Dm"$1" "$2" "$prefix$3"
+}
+user_file() {
+    install -Dm"$1" "$2" "$prefix$3"
+}
+units=$config/systemd/user
+for binary in ferron-shell ferron-services ferron-wallpaper; do
+    user_file 755 "target/release/$binary" "$HOME/.local/bin/$binary"
+done
+user_file 755 crates/stasis/target/release/stasis "$HOME/.local/bin/stasis"
+for binary in ferron-settings ferron-auth; do
+    user_file 755 "$settings/target/release/$binary" "$HOME/.local/bin/$binary"
+done
+# Retain existing desktop actions and shortcuts after the Settings rename.
+ln -sfn ferron-settings "$prefix$HOME/.local/bin/ferron-settings-cpui"
+user_file 755 target/oo7/release/oo7-daemon "$HOME/.local/bin/oo7-daemon"
+for unit in "$res"/ferron-{desktop.target,services.service,shell.service} \
+    crates/ferron-services/data/ferron-wallpaper.service \
+    "$settings"/integration/ferron-auth-agent.service \
+    crates/ferron-shell/notifications/data/ferron-notifications.service; do
+    user_file 644 "$unit" "$units/${unit##*/}"
+done
+user_file 644 crates/ferron-shell/notifications/data/org.freedesktop.Notifications.service "$data/dbus-1/services/org.freedesktop.Notifications.service"
+sed 's|/usr/bin/stasis|%h/.local/bin/stasis|g' crates/stasis/packaging/systemd/user/stasis.service > "$prefix$units/ferron-stasis.service"
+if [[ ! -f $prefix$units/oo7-daemon.service ]]; then
+    sed 's|@dbus_known_name@|org.freedesktop.secrets|;s|@libexecdir@/@binary@|%h/.local/bin/oo7-daemon|;s/WantedBy=default.target/WantedBy=graphical-session.target/; /^\[Service\]/a Environment=RUST_LOG=warn' \
+        crates/oo7/server/data/oo7-daemon.service.in > "$prefix$units/oo7-daemon.service"
+fi
+if [[ ! -f $prefix$config/stasis/stasis.rune ]]; then
+    user_file 644 "$res/stasis.rune" "$config/stasis/stasis.rune"
+fi
+if [[ ! -f $prefix$data/applications/ferron-settings-cpui.desktop ]]; then
+    user_file 644 "$res/ferron-settings-cpui.desktop" "$data/applications/ferron-settings-cpui.desktop"
+fi
+if [[ ! -f $prefix$user_config ]]; then
+    user_file 644 "$res/default-config.kdl" "$user_config"
+elif grep -qx 'spawn-at-startup "waybar"' "$prefix$user_config"; then
+    cp -n "$prefix$user_config" "$prefix$user_config.before-shell"
+    sed -i 's/^spawn-at-startup "waybar"$/\/\/ The Ferron session starts the shell bar./' "$prefix$user_config"
+fi
+
+put 755 "$bin" /usr/local/bin/ferron
+put 755 "$res/ferron-session" /usr/local/bin/ferron-session
+put 644 "$res/ferron-portals.conf" /usr/share/xdg-desktop-portal/ferron-portals.conf
+put 755 target/release/bustd /usr/local/bin/bustd
+put 644 "$res/bustd.service" /etc/systemd/system/bustd.service
+put 644 "$res/ferron.desktop" /usr/share/wayland-sessions/ferron.desktop
+if [[ -z $prefix ]]; then
+    "${admin[@]}" systemctl daemon-reload
+    "${admin[@]}" systemctl enable bustd.service
+    "${admin[@]}" systemctl restart bustd.service
+    # Migrate only the old Ferron watcher. Its replacement is part of the D-Bus service.
+    if grep -qsF 'ferron-settings-cpui --watch-alerts' "$units/ferron-alerts.service"; then
+        systemctl --user disable --now ferron-alerts.service
+        rm "$units/ferron-alerts.service"
+    fi
+    systemctl --user daemon-reload
+    systemctl --user try-restart ferron-services.service ferron-wallpaper.service
+    printf '%s\n' 'Installed Ferron. Save your work and reboot before choosing Ferron in SDDM.'
+else
+    printf 'Staged Ferron in %s\n' "$prefix"
+fi

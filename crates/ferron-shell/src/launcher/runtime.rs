@@ -967,10 +967,20 @@ pub fn run() {
         .insert(event_loop.handle())
         .expect("failed to insert Wayland source");
 
+    let mut release_at = None;
     while !app.closed {
         app.poll_search_updates();
         app.advance_actions_animation();
+        if app.dirty {
+            release_at = Some(Instant::now() + Duration::from_millis(250));
+        }
         app.draw();
+        // Reuse buffers during typing and animation. Wayland keeps the committed
+        // buffer alive independently of our local mapping while the panel is idle.
+        if release_at.is_some_and(|deadline| Instant::now() >= deadline) {
+            app.pool = None;
+            release_at = None;
+        }
         let timeout = if app.dirty
             || app.actions_animation.is_some()
             || app.search_pending
@@ -978,7 +988,7 @@ pub fn run() {
         {
             Some(Duration::from_millis(16))
         } else {
-            None
+            release_at.map(|deadline| deadline.saturating_duration_since(Instant::now()))
         };
         event_loop
             .dispatch(timeout, &mut app)

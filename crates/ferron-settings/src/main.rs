@@ -1,4 +1,3 @@
-mod alerts;
 mod appearance;
 mod blur;
 mod credentials;
@@ -128,8 +127,6 @@ fn main() -> Result<(), cpui::Error> {
         .themes(tune(Theme::light()), tune(Theme::dark()))
         .appearance(Appearance::System);
     let page = match std::env::args().nth(1).as_deref() {
-        Some("--watch-alerts") => alerts::watch(),
-        Some("--fingerprint") => return alerts::popup(),
         Some("--notifications") => Page::Notifications,
         Some("--credentials") => Page::Credentials,
         Some("--wallpaper") => Page::Wallpaper,

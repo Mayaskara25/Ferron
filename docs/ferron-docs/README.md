@@ -2,7 +2,9 @@
 
 This directory contains Ferron's documentation website, built with React,
 TypeScript, and Vite. Its pages and navigation are under `src/`; the site
-currently includes an introduction and an architecture reference.
+includes an introduction, installation guide, and architecture reference.
+The guides use the current desktop screenshots from `public/screenshots/` and
+describe Ferron as an unfinished project in active development.
 
 ## Develop
 
@@ -33,5 +35,9 @@ site in `dist/`. `npm run preview` serves that built site locally.
 - Describe unfinished work as in development rather than as a stable feature.
 - Update navigation in `src/config/navigation.ts` when adding a page.
 - Use the shared page components in `src/components/docs/` for consistent
-  headings, sections, notes, and feature grids.
+  headings, sections, notes, feature grids, memory cards, and screenshots.
+- Keep screenshot alt text descriptive and use `ScreenshotFigure` so public
+  image URLs work with the GitHub Pages base path.
+- Label process-memory figures as approximate unless a repeatable measurement
+  method and runtime conditions are documented.
 - Remove obsolete template instructions rather than carrying them into new docs.

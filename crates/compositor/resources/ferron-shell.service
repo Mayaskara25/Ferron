@@ -1,0 +1,11 @@
+[Unit]
+Description=Ferron desktop shell
+PartOf=ferron-desktop.target
+After=graphical-session.target ferron-services.service
+
+[Service]
+# Return large temporary artwork allocations directly to the OS.
+Environment=MALLOC_MMAP_THRESHOLD_=131072 MALLOC_TRIM_THRESHOLD_=131072
+ExecStart=%h/.local/bin/ferron-shell
+Restart=on-failure
+RestartSec=3

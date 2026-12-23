@@ -1,12 +1,13 @@
 use std::collections::HashMap;
+use std::os::fd::AsFd;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
-use ferron_themes::{ThemeKind, WallpaperConfig};
 use calloop::EventLoop;
-use calloop::timer::{TimeoutAction, Timer};
+use calloop::{Interest, Mode, PostAction, generic::Generic};
 use calloop_wayland_source::WaylandSource;
+use ferron_themes::{ThemeKind, WallpaperConfig};
 use image::{DynamicImage, GenericImageView};
+use inotify::{Inotify, WatchMask};
 use smithay_client_toolkit::compositor::{CompositorHandler, CompositorState};
 use smithay_client_toolkit::output::{OutputHandler, OutputState};
 use smithay_client_toolkit::registry::{ProvidesRegistryState, RegistryState};
@@ -31,14 +32,11 @@ use wayland_protocols::wp::fractional_scale::v1::client::wp_fractional_scale_v1:
 use wayland_protocols::wp::viewporter::client::wp_viewport::WpViewport;
 use wayland_protocols::wp::viewporter::client::wp_viewporter::WpViewporter;
 
-const POLL_INTERVAL: Duration = Duration::from_millis(250);
-
 struct WallpaperSurface {
     output: wl_output::WlOutput,
     layer: LayerSurface,
     viewport: Option<WpViewport>,
     frac_scale: Option<WpFractionalScaleV1>,
-    pool: Option<SlotPool>,
     w: i32,
     h: i32,
     scale: f64,
@@ -121,7 +119,6 @@ impl WallpaperApp {
                     layer,
                     viewport,
                     frac_scale,
-                    pool: None,
                     w: 0,
                     h: 0,
                     scale: 1.0,
@@ -173,10 +170,9 @@ impl WallpaperApp {
         let ph = ((surface.h as f64) * scale).round().max(1.0) as i32;
         let need = (pw as usize) * (ph as usize) * 4;
 
-        if surface.pool.as_ref().is_none_or(|p| p.len() < need) {
-            surface.pool = SlotPool::new(need, &self.shm).ok();
-        }
-        let Some(pool) = surface.pool.as_mut() else {
+        // wl_buffer keeps the compositor side alive after commit. A static
+        // wallpaper needs no persistent client mapping or reusable back buffer.
+        let Ok(mut pool) = SlotPool::new(need, &self.shm) else {
             self.surfaces.insert(id, surface);
             return;
         };
@@ -206,25 +202,6 @@ impl WallpaperApp {
     }
 }
 
-/// Spawns the lightweight native Wayland wallpaper daemon thread when `WAYLAND_DISPLAY` is set.
-pub fn spawn_daemon() {
-    if std::env::var_os("WAYLAND_DISPLAY").is_none() {
-        eprintln!("Ferron wallpaper: WAYLAND_DISPLAY not set, skipping wallpaper daemon");
-        return;
-    }
-
-    if let Err(err) = std::thread::Builder::new()
-        .name("ferron-wallpaper".into())
-        .spawn(|| {
-            if let Err(error) = run() {
-                eprintln!("Ferron wallpaper daemon exited: {error}");
-            }
-        })
-    {
-        eprintln!("Ferron wallpaper: failed to spawn daemon thread: {err}");
-    }
-}
-
 /// Runs the native Wayland `Layer::Background` wallpaper event loop.
 pub fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let conn = Connection::connect_to_env()?;
@@ -241,6 +218,17 @@ pub fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         .bind::<WpFractionalScaleManagerV1, _, _>(&qh, 1..=1, ())
         .ok();
 
+    // Watch the parent before the initial read. Atomic settings saves replace
+    // the file inode, so a watch on settings.toml itself would be lost.
+    let path = ferron_themes::settings_path()?;
+    let parent = path.parent().ok_or("Missing settings directory")?;
+    std::fs::create_dir_all(parent)?;
+    let mut changes = Inotify::init()?;
+    changes.watches().add(
+        parent,
+        WatchMask::MOVED_TO | WatchMask::CLOSE_WRITE | WatchMask::DELETE | WatchMask::MOVED_FROM,
+    )?;
+    let fd = changes.as_fd().try_clone_to_owned()?;
     let wallpaper_path = WallpaperConfig::load_saved().ok().and_then(|c| c.current);
     let theme = ThemeKind::load_saved().unwrap_or_default();
 
@@ -267,24 +255,35 @@ pub fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
     WaylandSource::new(conn, event_queue).insert(loop_handle.clone())?;
 
-    loop_handle.insert_source(Timer::from_duration(POLL_INTERVAL), |_, _, app| {
-        if let Ok(config) = WallpaperConfig::load_saved() {
-            if config.current != app.wallpaper_path {
-                app.wallpaper_path = config.current;
-                app.mark_all_dirty();
-            }
-        }
-        if let Ok(theme) = ThemeKind::load_saved() {
-            if theme != app.theme {
-                app.theme = theme;
-                if app.wallpaper_path.is_none() {
-                    app.mark_all_dirty();
+    loop_handle
+        .insert_source(
+            Generic::new(fd, Interest::READ, Mode::Level),
+            move |_, _, app| {
+                let mut bytes = [0u8; 4096];
+                let changed = changes.read_events(&mut bytes)?.any(|e| {
+                    e.name == path.file_name() || e.mask.contains(inotify::EventMask::Q_OVERFLOW)
+                });
+                if !changed {
+                    return Ok(PostAction::Continue);
                 }
-            }
-        }
-        TimeoutAction::ToDuration(POLL_INTERVAL)
-    })
-    .map_err(|err| err.error)?;
+                if let Ok(config) = WallpaperConfig::load_saved() {
+                    if config.current != app.wallpaper_path {
+                        app.wallpaper_path = config.current;
+                        app.mark_all_dirty();
+                    }
+                }
+                if let Ok(theme) = ThemeKind::load_saved() {
+                    if theme != app.theme {
+                        app.theme = theme;
+                        if app.wallpaper_path.is_none() {
+                            app.mark_all_dirty();
+                        }
+                    }
+                }
+                Ok(PostAction::Continue)
+            },
+        )
+        .map_err(|err| err.error)?;
 
     loop {
         app.flush_all();

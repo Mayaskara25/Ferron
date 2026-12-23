@@ -4,7 +4,7 @@ This is a Ferron adaptation of [Plush 0.1.0](https://github.com/codethare/plush)
 
 ## Installation
 
-Run from the repository root. The shell runs the notification UI in a dedicated process with its own Wayland event loop. Disable any other notification daemon in compositor startup and stop its running instance before starting this unit. Aether's default configuration includes the blur rule for the ferron-notifications layer.
+Run from the repository root. The shell runs the notification UI in a dedicated process with its own Wayland event loop. Disable any other notification daemon in compositor startup and stop its running instance before starting this unit. Ferron's default configuration includes the blur rule for the ferron-notifications layer.
 
 ```sh
 rtk cargo test --release --locked -p ferron-notifications
@@ -16,4 +16,4 @@ systemctl --user daemon-reload
 systemctl --user enable --now ferron-notifications.service
 ```
 
-The systemd user manager needs the compositor's WAYLAND_DISPLAY environment variable. The unit retries during startup. Sound uses paplay to play an original synthesized tone. Open `ferron-settings-cpui --notifications` for a preview, sound and Do Not Disturb. Use `ferron-shell --notifications dismiss all` to clear the visible stack.
+The systemd user manager needs the compositor's WAYLAND_DISPLAY environment variable. The unit retries during startup. Sound uses paplay to play an original synthesized tone. Open `ferron-settings --notifications` for a preview, sound and Do Not Disturb. Use `ferron-shell --notifications dismiss all` to clear the visible stack.

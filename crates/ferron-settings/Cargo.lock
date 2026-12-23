@@ -855,7 +855,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "ferron-settings-cpui"
+name = "ferron-settings"
 version = "0.1.0"
 dependencies = [
  "cpui",

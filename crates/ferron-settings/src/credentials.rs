@@ -3,7 +3,7 @@ use std::{
     sync::mpsc::{self, Receiver},
     time::{Duration, Instant},
 };
-use zbus::{Proxy, OwnedObjectPath};
+use zbus::{OwnedObjectPath, Proxy};
 const NAME: &str = "org.freedesktop.secrets";
 struct Ring {
     path: OwnedObjectPath,
@@ -106,6 +106,8 @@ impl Credentials {
         });
         ui.heading("Ferron Passwords");
         ui.text("Encrypted keyrings · oo7").muted();
+        ui.text("Password sign-in unlocks keyrings that use your login password.")
+            .muted();
         let mut selected = None;
         for ring in &self.rings {
             ui.separator();
@@ -120,7 +122,10 @@ impl Credentials {
                 ring.count,
                 if ring.locked { "Locked" } else { "Unlocked" }
             ));
-            if ring.locked && self.pending.is_none() && ui.button("Unlock").clicked() {
+            if ring.locked
+                && self.pending.is_none()
+                && ui.key(ring.path.as_str(), |ui| ui.button("Unlock").clicked())
+            {
                 selected = Some(ring.path.clone())
             }
         }

@@ -18,7 +18,7 @@ export default function Sidebar({ open, onClose }: SidebarProps) {
       }`}
     >
       <div className="flex h-16 shrink-0 items-center border-b border-line px-5">
-        <Link to="/docs/introduction" onClick={onClose} className="group flex items-center gap-3">
+        <Link to="/" onClick={onClose} className="group flex items-center gap-3">
           <img
             src={ferronLogo}
             alt=""

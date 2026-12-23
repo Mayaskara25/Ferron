@@ -6,7 +6,6 @@ use ferron_services::services::{
     appearance::{dbus::AppearanceService, manager::ThemeManager},
     applications::{ApplicationManager, ApplicationsService},
     battery::{dbus::BatteryService, manager::BatteryManager},
-    display::wallpaper,
     media::{dbus::MediaService, manager::MediaManager},
     network::wifi::{dbus::WifiService, manager::WifiManager},
 };
@@ -68,9 +67,7 @@ pub async fn start() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         .at("/org/ferron/Network/Wifi", wifi_service)
         .await?;
 
-    // Start the native low-RAM Wayland wallpaper daemon.
-    wallpaper::spawn_daemon();
-
+    crate::alerts::start();
     println!("Ferron services daemon started");
 
     tokio::signal::ctrl_c().await?;

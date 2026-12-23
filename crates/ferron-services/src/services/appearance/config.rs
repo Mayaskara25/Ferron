@@ -51,7 +51,19 @@ impl SettingsConfig {
         let parent = path.parent().ok_or("Invalid config path")?;
         fs::create_dir_all(parent)?;
 
-        let contents = toml::to_string_pretty(self)?;
+        // Settings also owns the wallpaper and other preferences in this file.
+        let mut settings = if path.exists() {
+            fs::read_to_string(path)?.parse::<toml::Table>()?
+        } else {
+            toml::Table::new()
+        };
+        let appearance = settings
+            .entry("appearance")
+            .or_insert_with(|| toml::Value::Table(toml::Table::new()))
+            .as_table_mut()
+            .ok_or("Invalid appearance settings")?;
+        appearance.insert("theme".into(), self.appearance.theme.clone().into());
+        let contents = toml::to_string_pretty(&settings)?;
 
         // Write to a temporary file first, then replace the old config.
         let temporary_path = path.with_extension("toml.tmp");
@@ -61,4 +73,21 @@ impl SettingsConfig {
 
         Ok(())
     }
+}
+
+#[test]
+fn appearance_save_keeps_wallpaper() {
+    let path = std::env::temp_dir().join(format!("ferron-appearance-{}", std::process::id()));
+    fs::create_dir(&path).unwrap();
+    let file = path.join("settings.toml");
+    fs::write(&file, "[wallpaper]\ncurrent = 'mountain.jpg'\n").unwrap();
+    SettingsConfig::default().save(&file).unwrap();
+    let saved = fs::read_to_string(&file)
+        .unwrap()
+        .parse::<toml::Table>()
+        .unwrap();
+    assert_eq!(saved["wallpaper"]["current"].as_str(), Some("mountain.jpg"));
+    assert_eq!(saved["appearance"]["theme"].as_str(), Some("black"));
+    fs::remove_file(file).unwrap();
+    fs::remove_dir(path).unwrap();
 }
