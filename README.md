@@ -65,13 +65,125 @@ workload.
 | Notifications | 9.8 MB | Notification component process |
 | Shell bar | 16 MB | Persistent desktop bar |
 
-## How it works
+## How rendering works
+
+Ferron's shell uses a CPU canvas shared from `ferron-ui` to draw the bar,
+launcher, menus, and control panels. It sends those pixels to the Wayland
+compositor in shared-memory buffers. The compositor owns the surfaces and
+combines them with application windows and the desktop background. On a
+GPU-backed renderer, final composition and compositor effects can use the GPU;
+the exact rendering backend depends on the system.
+
+```text
+input and desktop state
+          │
+          ▼
+Ferron shell ── CPU draws text, icons, shapes, borders, and translucent tint
+          │
+          ▼
+Wayland ARGB8888 shared-memory surface + background-effect region
+          │
+          ▼
+Ferron compositor ── composes surfaces and blurs the requested backdrop
+          │
+          ▼
+       display
+```
+
+### Why the compositor does the blur
+
+The shell draws a translucent tint and registers the panel's bounds as a
+background-effect region through Wayland's background-effect protocol. Ferron
+converts the region from physical canvas pixels to Wayland logical coordinates.
+The compositor then applies the blur to the scene behind that surface as part
+of its own composition.
+
+Keeping blur in the compositor avoids copying desktop pixels into each shell
+process and avoids maintaining a separate blur pipeline for every panel or
+popup. Rounded panels are approximated with narrow rectangular bands because
+Wayland regions are rectangular; this keeps blur from spilling outside rounded
+corners. If the compositor or protocol is unavailable, the shell still draws
+its tint and border, but the backdrop blur is omitted.
+
+### From geometry to pixels
+
+For logical output dimensions \(L_w \times L_h\) and display scale \(s\), the
+canvas uses physical pixel dimensions:
+
+$$
+P_w = \operatorname{round}(L_w s), \qquad
+P_h = \operatorname{round}(L_h s)
+$$
+
+The shell rasterizes into 32-bit premultiplied ARGB pixels. Rounded rectangles
+use a signed-distance function. At each pixel center
+\(p=(x+0.5,y+0.5)\), let \(c\) be the rectangle center, \(b\) its half-size,
+and \(r\) its corner radius:
+
+$$
+q = |p-c|-(b-r)
+$$
+
+$$
+d = \|\max(q,0)\|_2 + \min(\max(q_x,q_y),0)-r
+$$
+
+The distance gives a one-pixel antialiased edge coverage:
+
+$$
+\alpha_{\text{coverage}} = \operatorname{clamp}(0.5-d,\;0,\;1)
+$$
+
+Coverage scales the shape's alpha, avoiding a separate multisample buffer.
+Premultiplied source-over blending combines each new pixel with the existing
+canvas:
+
+$$
+A_o = A_s + A_d(1-A_s), \qquad
+C_o = C_s + C_d(1-A_s)
+$$
+
+Here \(C_s\) and \(C_d\) already include their alpha. This keeps transparent
+icons, antialiased edges, glass tints, and text consistent where layers overlap.
+
+### CPU and GPU responsibilities
+
+The current `ferron-shell` surfaces are rasterized on the CPU; they are not
+rendered by GPUI. The compositor receives the finished surface buffers and
+handles desktop composition and any supported background effects. GPUI is
+present in a separate GPU-oriented layer-shell path in the repository, not as
+the renderer for these current shell surfaces. Keeping these paths distinct
+avoids attributing compositor blur to the shell canvas or GPUI.
+
+### Keeping memory and work bounded
+
+- **Compact pixel buffers:** one ARGB8888 surface needs \(4P_wP_h\) bytes.
+  At 1920 × 1200, that is 9,216,000 bytes (about 8.79 MiB); at 3840 × 2160,
+  about 31.64 MiB. These are single-buffer costs, not total process or desktop
+  memory usage.
+- **Reusable Wayland pools:** shell surfaces keep their shared-memory
+  `SlotPool` and grow it when a larger buffer is needed instead of rebuilding
+  it for every draw.
+- **Event-driven redraws:** surface state is marked dirty by changes. When the
+  rendered pixels, dimensions, and blur regions are unchanged, Ferron skips
+  the Wayland buffer attach and commit. It still draws and hashes the buffer,
+  so this avoids redundant surface updates rather than the CPU raster work.
+- **Cached raster assets:** SVG assets are rendered on demand and cached by
+  asset and output size.
+- **Bounded media artwork:** artwork is limited to 8 MiB and 4096 × 4096
+  source dimensions, then resized to the small buffer used by the shell.
+- **Background launcher search:** applications are indexed for the launcher
+  session and matched by Nucleo on a worker pool capped at four threads, so
+  matching does not block the Wayland event loop.
+
+These are implementation choices, not a claim that the entire desktop uses a
+fixed amount of RAM. Total memory also depends on display size, open
+applications, compositor backend, and enabled services.
+
+## Other desktop components
 
 - **Compositor:** Rust and Smithay manage windows, inputs, outputs, and Wayland
   surface composition.
-- **Shell bar:** Ferron's Rust canvas draws controls into Wayland
-  shared-memory buffers. The compositor performs final composition and
-  background blur when the relevant protocol is available.
 - **Settings:** a separate native application built with CPUI, including
   appearance, wallpaper, Wi-Fi, display, notification, and credential pages.
 - **Launcher:** a separate process that starts on demand; close it to end the
