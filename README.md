@@ -111,8 +111,8 @@ For logical output dimensions \(L_w \times L_h\) and display scale \(s\), the
 canvas uses physical pixel dimensions:
 
 $$
-P_w = \operatorname{round}(L_w s), \qquad
-P_h = \operatorname{round}(L_h s)
+P_w = \lfloor L_w s + 0.5 \rfloor, \qquad
+P_h = \lfloor L_h s + 0.5 \rfloor
 $$
 
 The shell rasterizes into 32-bit premultiplied ARGB pixels. Rounded rectangles
@@ -131,7 +131,7 @@ $$
 The distance gives a one-pixel antialiased edge coverage:
 
 $$
-\alpha_{\text{coverage}} = \operatorname{clamp}(0.5-d,\;0,\;1)
+\alpha_{\text{coverage}} = \min(1,\max(0,0.5-d))
 $$
 
 Coverage scales the shape's alpha, avoiding a separate multisample buffer.
