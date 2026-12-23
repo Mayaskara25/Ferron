@@ -58,6 +58,7 @@ pub struct TopMenu {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GlobalMenuSnapshot {
     pub app_name: String,
+    pub is_floating: bool,
     pub focused_window_id: Option<u64>,
     pub menus: Vec<TopMenu>,
 }
@@ -67,6 +68,7 @@ impl Default for GlobalMenuSnapshot {
         Self {
             app_name: "Ferron".to_string(),
             focused_window_id: None,
+            is_floating: false,
             menus: desktop_fallback_menus(),
         }
     }
@@ -83,6 +85,8 @@ struct IpcWindow {
     pid: Option<i32>,
     #[serde(default)]
     is_focused: bool,
+    #[serde(default)]
+    is_floating: bool,
     #[serde(default)]
     app_menu: Option<(String, String)>,
 }
@@ -366,6 +370,7 @@ fn build_snapshot_without_dbus(
                 menus: window_fallback_menus(&app_name, w.id),
                 app_name,
                 focused_window_id: Some(w.id),
+                is_floating: w.is_floating,
             }
         }
         None => GlobalMenuSnapshot::default(),
@@ -390,6 +395,7 @@ async fn build_snapshot(
             menus: window_fallback_menus(&app_name, w.id),
             app_name,
             focused_window_id: Some(w.id),
+            is_floating: w.is_floating,
         };
     }
 
@@ -416,6 +422,7 @@ async fn build_snapshot(
                 return GlobalMenuSnapshot {
                     app_name,
                     focused_window_id: Some(w.id),
+                    is_floating: w.is_floating,
                     menus,
                 };
             }
@@ -426,6 +433,7 @@ async fn build_snapshot(
         menus: window_fallback_menus(&app_name, w.id),
         app_name,
         focused_window_id: Some(w.id),
+        is_floating: w.is_floating,
     }
 }
 

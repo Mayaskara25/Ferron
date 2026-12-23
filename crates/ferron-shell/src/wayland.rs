@@ -46,7 +46,7 @@ use wayland_protocols::wp::viewporter::client::{
 
 use crate::bar::components::battery;
 use crate::bar::components::media::{MediaArtwork, MediaRequest, MediaUpdate};
-use crate::bar::components::settings;
+use crate::bar::components::{quick, settings};
 use crate::bar::components::settings_control::{
     ControlChange, ControlRequest, ControlResult, ControlValue,
 };
@@ -132,7 +132,7 @@ pub struct ShellApp {
     wifi_toggle_tx: tokio::sync::mpsc::UnboundedSender<WifiToggleRequest>,
     wifi_toggle_generation: u64,
     wifi_enabled_override: Option<bool>,
-    do_not_disturb_enabled: bool,
+    quick: quick::Controls,
     pub menu: GlobalMenuSnapshot,
     pub theme: ThemeKind,
     pub bar_hovered: HoverTarget,
@@ -341,6 +341,7 @@ impl ShellApp {
     }
 
     fn open_settings_popup(&mut self, bar_id: u32) {
+        self.quick.refresh();
         let media_available = self
             .media_info
             .as_ref()
@@ -512,6 +513,9 @@ impl ShellApp {
 
     fn close_popup(&mut self) {
         if let Some(p) = self.popup.take() {
+            if p.kind == PopupKind::Settings {
+                self.quick.state.record_options = false;
+            }
             if let Some(fx) = p.fx {
                 fx.destroy();
             }
@@ -608,6 +612,7 @@ impl ShellApp {
                 open_menu,
                 scale as f32,
                 self.bar_hovered,
+                self.quick.state.recording,
             );
             std::mem::take(&mut cv.blur_rects)
         };
@@ -699,7 +704,7 @@ impl ShellApp {
                         self.audio_state.as_ref(),
                         self.media_info.as_ref(),
                         self.media_artwork.as_ref(),
-                        self.do_not_disturb_enabled,
+                        self.quick.state,
                         scale as f32,
                     );
                 }
@@ -846,7 +851,7 @@ pub fn run(
         .ok();
     let seats = SeatState::new(&globals, &qh);
     let brightness_percent = BrightnessBackend::get().ok().map(|state| state.percent);
-    let do_not_disturb_enabled = false;
+    let (quick_tx, quick_rx) = channel::channel();
     let audio_state = AudioBackend::get().ok();
     let mut app = ShellApp {
         conn: conn.clone(),
@@ -870,7 +875,7 @@ pub fn run(
         wifi_toggle_tx,
         wifi_toggle_generation: 0,
         wifi_enabled_override: None,
-        do_not_disturb_enabled,
+        quick: quick::Controls::new(quick_tx),
         menu: GlobalMenuSnapshot::default(),
         theme: ThemeKind::load_saved().expect("failed to load saved Ferron theme"),
         bar_hovered: HoverTarget::None,
@@ -891,6 +896,14 @@ pub fn run(
     let mut event_loop: EventLoop<ShellApp> =
         EventLoop::try_new().expect("failed to create calloop event loop");
     let loop_handle = event_loop.handle();
+    loop_handle
+        .insert_source(quick_rx, |event, _, app| {
+            if let ChannelEvent::Msg(update) = event {
+                app.quick.update(update, &mut app.theme);
+                app.mark_all_dirty();
+            }
+        })
+        .expect("failed to insert quick controls channel");
 
     WaylandSource::new(conn, event_queue)
         .insert(loop_handle.clone())
@@ -1010,6 +1023,7 @@ pub fn run(
                     return;
                 }
                 let focus_changed = app.menu.focused_window_id != snapshot.focused_window_id;
+                app.quick.state.floating = snapshot.focused_window_id.map(|_| snapshot.is_floating);
                 app.menu = snapshot;
                 if focus_changed {
                     app.close_popup();
@@ -1405,7 +1419,48 @@ impl PointerHandler for ShellApp {
                         PointerEventKind::Press {
                             button: BTN_LEFT, ..
                         } => {
-                            if settings::wifi_toggle_at(event.position.0, event.position.1) {
+                            let (x, y) = event.position;
+                            if settings::screen_record_toggle_at(x, y) {
+                                if self.quick.state.recording {
+                                    self.quick.record(quick::RecordTarget::FullScreen(None));
+                                    self.close_popup();
+                                } else {
+                                    self.quick.toggle_record_options();
+                                }
+                                self.mark_all_dirty();
+                            } else if self.quick.state.record_options
+                                && settings::full_screen_record_at(x, y)
+                            {
+                                let output = self
+                                    .popup
+                                    .as_ref()
+                                    .and_then(|p| self.bars.get(&p.bar_id))
+                                    .and_then(|bar| self.outputs.info(&bar.output))
+                                    .and_then(|info| info.name);
+                                self.quick.record(quick::RecordTarget::FullScreen(output));
+                                self.close_popup();
+                                self.mark_all_dirty();
+                            } else if self.quick.state.record_options
+                                && settings::region_record_at(x, y)
+                            {
+                                self.quick.record(quick::RecordTarget::Region);
+                                self.close_popup();
+                                self.mark_all_dirty();
+                            } else if settings::theme_toggle_at(x, y) {
+                                let next = match self.theme {
+                                    ThemeKind::Black => ThemeKind::White,
+                                    ThemeKind::White => ThemeKind::Black,
+                                };
+                                self.quick.action(quick::Action::Theme(next));
+                            } else if settings::tiling_toggle_at(x, y) {
+                                if let Some(id) = self.menu.focused_window_id {
+                                    self.quick.action(quick::Action::Layout(id));
+                                }
+                            } else if settings::bluetooth_toggle_at(x, y) {
+                                self.quick.action(quick::Action::Bluetooth(Some(!self.quick.state.bluetooth.unwrap_or(false))));
+                            } else if settings::do_not_disturb_toggle_at(x, y) {
+                                self.quick.action(quick::Action::Quiet(!self.quick.state.quiet));
+                            } else if settings::wifi_toggle_at(x, y) {
                                 let currently_enabled = self
                                     .wifi_enabled_override
                                     .or_else(|| self.wifi.as_ref().map(|info| info.enabled))

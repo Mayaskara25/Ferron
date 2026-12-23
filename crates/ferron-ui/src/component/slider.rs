@@ -87,13 +87,18 @@ pub fn draw(
         icon_size as u32,
         icon_size as u32,
     ) {
-        cv.blit_premul(
-            track.x + icon_padding,
-            track.y + (track.h - icon_size) / 2,
-            icon_size,
-            icon_size,
-            pixels,
-        );
+        // The icon always sits over the filled portion of the track.
+        let channel = if theme == ThemeKind::White { 255 } else { 20 };
+        for (i, pixel) in pixels.iter().enumerate() {
+            let alpha = (pixel >> 24) as u8;
+            if alpha > 0 {
+                cv.blend_premul(
+                    track.x + icon_padding + i as i32 % icon_size,
+                    track.y + (track.h - icon_size) / 2 + i as i32 / icon_size,
+                    Color::rgba(channel, channel, channel, alpha).premul(),
+                );
+            }
+        }
     }
 
     // Knob: always fully inside the track.

@@ -6,3 +6,4 @@ pub mod settings;
 pub mod settings_control;
 pub mod utils;
 pub mod wifi;
+pub mod quick;

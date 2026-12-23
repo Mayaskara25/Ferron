@@ -186,6 +186,7 @@ pub fn draw(
     open_menu: Option<usize>,
     scale: f32,
     hovered: HoverTarget,
+    recording: bool,
 ) {
     cv.transparent_blur(Rect::new(0, 0, cv.w, cv.h), 0.0, Color::rgba(0, 0, 0, 18));
 
@@ -283,6 +284,14 @@ pub fn draw(
 
     // Settings
     settings::draw(cv, svgs, settings_right, cv.h, scale);
+    if recording {
+        let size = (8.0 * scale).round() as i32;
+        cv.fill_rounded_rect(
+            Rect::new(settings_right - size / 2, cv.h / 2 - settings_size / 2, size, size),
+            size as f32 / 2.0,
+            Color::rgb(255, 65, 75),
+        );
+    }
 }
 
 #[cfg(test)]
