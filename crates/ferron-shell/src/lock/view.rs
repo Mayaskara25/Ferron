@@ -6,6 +6,7 @@ use ferron_ui::{
 use image::{DynamicImage, imageops::FilterType};
 
 pub struct View {
+    pub(super) music: super::music::NowPlaying,
     pub fonts: Fonts,
     pub user: String,
     pub(super) wallpaper: Option<DynamicImage>,
@@ -29,6 +30,7 @@ impl View {
         Self {
             user,
             fonts: Fonts::new(),
+            music: Default::default(),
             wallpaper: None,
             avatar,
         }
@@ -79,6 +81,7 @@ impl View {
             198,
             &now.format("%-I:%M").to_string(),
         );
+        self.music.draw(cv, &mut self.fonts, scale, top + px(158.));
         let y = h - px(98.);
         let size = px(52.);
         let avatar = Rect::new(cx - size / 2, y - px(72.), size, size);

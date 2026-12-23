@@ -731,7 +731,7 @@ fn draw_tinted_svg(
     }
 }
 
-fn draw_media_artwork(
+pub fn draw_media_artwork(
     cv: &mut Canvas<'_>,
     artwork: &super::media::MediaArtwork,
     x: i32,

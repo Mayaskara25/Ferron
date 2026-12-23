@@ -1,4 +1,5 @@
 mod auth;
+mod music;
 mod view;
 use chrono::Timelike;
 use ferron_ui::gfx::Canvas;
@@ -103,6 +104,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         app.add(&qh, output);
     }
     conn.flush()?;
+    let _media = music::listen(events.handle());
     // Give the first frame a short, bounded window to use the wallpaper.
     // Slow or missing files must never block locking.
     let deadline = Instant::now() + Duration::from_millis(150);
