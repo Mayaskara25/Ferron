@@ -716,6 +716,7 @@ impl ShellApp {
                         active_popup_items(&self.menu, popup.menu_index, &popup.submenu_path);
                     menu_popup::draw(
                         &mut cv,
+                        &mut self.svgs,
                         &mut self.fonts,
                         items,
                         has_back,
@@ -903,7 +904,7 @@ pub fn run(
     loop_handle
         .insert_source(quick_rx, |event, _, app| {
             if let ChannelEvent::Msg(update) = event {
-                app.quick.update(update, &mut app.theme);
+                app.quick.update(update, &mut app.theme, app.menu.focused_window_id);
                 app.mark_all_dirty();
             }
         })
@@ -1485,7 +1486,8 @@ impl PointerHandler for ShellApp {
                                 self.quick.action(quick::Action::Theme(next));
                             } else if settings::tiling_toggle_at(x, y) {
                                 if let Some(id) = self.menu.focused_window_id {
-                                    self.quick.action(quick::Action::Layout(id));
+                                    self.quick.toggle_layout(id);
+                                    self.mark_all_dirty();
                                 }
                             } else if settings::bluetooth_toggle_at(x, y) {
                                 self.quick.action(quick::Action::Bluetooth(Some(!self.quick.state.bluetooth.unwrap_or(false))));

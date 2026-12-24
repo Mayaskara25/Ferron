@@ -1,10 +1,14 @@
 use ferron_themes::ThemeKind;
 use ferron_ui::font::Fonts;
-use ferron_ui::gfx::{Canvas, Color, Rect};
+use ferron_ui::gfx::{Canvas, Color, Rect, SvgCache};
 use ferron_ui::glass::{GlassStyle, draw_glass};
 
+use super::components::settings::draw_tinted_svg;
 use super::global_menu::MenuItem;
 
+const CHECK: &str = r#"<svg viewBox="0 0 12 12" xmlns="http://www.w3.org/2000/svg"><path d="M2 6.5 4.6 9 10 3" fill="none" stroke="black" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>"#;
+const BACK: &str = r#"<svg viewBox="0 0 12 12" xmlns="http://www.w3.org/2000/svg"><path d="M8 2 4 6 8 10" fill="none" stroke="black" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>"#;
+const NEXT: &str = r#"<svg viewBox="0 0 12 12" xmlns="http://www.w3.org/2000/svg"><path d="M4 2 8 6 4 10" fill="none" stroke="black" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>"#;
 const INNER_PAD_Y: f32 = 6.0;
 const INNER_PAD_X: f32 = 10.0;
 const ROW_H: f32 = 26.0;
@@ -47,8 +51,8 @@ pub fn logical_size(
     let mut max_row_w = 0i32;
 
     if has_back {
-        let (bw, _) = fonts.measure_styled(true, font_px, "‹ Back");
-        max_row_w = max_row_w.max(bw + 24);
+        let (bw, _) = fonts.measure_styled(true, font_px, "Back");
+        max_row_w = max_row_w.max(bw + 16 + 24);
     }
 
     for item in items {
@@ -138,6 +142,7 @@ pub fn hit_test(
 
 pub fn draw(
     cv: &mut Canvas<'_>,
+    svgs: &mut SvgCache,
     fonts: &mut Fonts,
     items: &[MenuItem],
     has_back: bool,
@@ -174,6 +179,8 @@ pub fn draw(
     let font_px = (13.0 * scale).round().clamp(8.0, 256.0) as u16;
     let small_px = (12.0 * scale).round().clamp(8.0, 256.0) as u16;
     let cap_h = fonts.cap_height(font_px);
+    let icon_size = (12.0 * scale).round() as i32;
+    let icon_offset = (row_h - icon_size) / 2;
     let check_col = (16.0 * scale).round() as i32;
     let inset_x = (6.0 * scale).round() as i32;
 
@@ -189,14 +196,23 @@ pub fn draw(
             );
         }
         let baseline = cur_y + ((row_h as f32 + cap_h) * 0.5).round() as i32;
+        draw_tinted_svg(
+            cv,
+            svgs,
+            BACK,
+            card.x + pad_x,
+            cur_y + icon_offset,
+            icon_size,
+            text_color,
+        );
         fonts.draw_styled(
             cv,
-            card.x + pad_x,
+            card.x + pad_x + check_col,
             baseline,
             true,
             font_px,
             text_color,
-            "‹ Back",
+            "Back",
         );
         cur_y += row_h;
 
@@ -250,20 +266,28 @@ pub fn draw(
         let text_x = card.x + pad_x + check_col;
 
         if item.checked == Some(true) {
-            fonts.draw(cv, card.x + pad_x, baseline, font_px, text_color, "✓");
+            draw_tinted_svg(
+                cv,
+                svgs,
+                CHECK,
+                card.x + pad_x,
+                cur_y + icon_offset,
+                icon_size,
+                text_color,
+            );
         }
 
         fonts.draw(cv, text_x, baseline, font_px, text_color, &item.label);
 
         if !item.children.is_empty() {
-            let (aw, _) = fonts.measure(font_px, "›");
-            fonts.draw(
+            draw_tinted_svg(
                 cv,
-                card.x + card.w - pad_x - aw,
-                baseline,
-                font_px,
+                svgs,
+                NEXT,
+                card.x + card.w - pad_x - icon_size,
+                cur_y + icon_offset,
+                icon_size,
                 text_color,
-                "›",
             );
         } else if !item.shortcut.is_empty() {
             let (sw, _) = fonts.measure(small_px, &item.shortcut);
@@ -291,6 +315,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn menu_symbols_render_distinct_shapes_without_fonts() {
+        let mut cache = SvgCache::default();
+        for size in [6, 12, 24] {
+            let shapes = [CHECK, BACK, NEXT].map(|icon| {
+                let mut pixels = vec![0; (size * size) as usize];
+                let mut canvas = Canvas::new(&mut pixels, size, size);
+                draw_tinted_svg(&mut canvas, &mut cache, icon, 0, 0, size, Color::WHITE);
+                assert!(pixels.iter().any(|&p| p != 0));
+                pixels
+            });
+            assert_ne!(shapes[0], shapes[1]);
+            assert_ne!(shapes[0], shapes[2]);
+            assert_ne!(shapes[1], shapes[2]);
+        }
+    }
+
+    #[test]
     fn popup_uses_zero_top_margin() {
         assert_eq!(top_margin_for_bar(), 0);
     }
@@ -310,6 +351,7 @@ mod tests {
             canvas.clear(Color::TRANSPARENT);
             draw(
                 &mut canvas,
+                &mut SvgCache::default(),
                 &mut Fonts::new(),
                 &[],
                 false,

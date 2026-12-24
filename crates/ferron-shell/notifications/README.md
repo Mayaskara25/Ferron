@@ -16,4 +16,4 @@ systemctl --user daemon-reload
 systemctl --user enable --now ferron-notifications.service
 ```
 
-The systemd user manager needs the compositor's WAYLAND_DISPLAY environment variable. The unit retries during startup. Sound uses paplay to play an original synthesized tone. Open `ferron-settings --notifications` for a preview, sound and Do Not Disturb. Use `ferron-shell --notifications dismiss all` to clear the visible stack.
+The systemd user manager needs the compositor's WAYLAND_DISPLAY environment variable. The unit retries during startup. Sound uses paplay to play an embedded glass ping. Open `ferron-settings --notifications` for a preview, sound and Do Not Disturb. Use `ferron-shell --notifications dismiss all` to clear the visible stack.

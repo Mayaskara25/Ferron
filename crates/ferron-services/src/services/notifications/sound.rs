@@ -20,17 +20,7 @@ pub fn preference(key: &str) -> bool {
     dir.join("ferron/notifications").join(key).exists()
 }
 
-fn chime() -> Vec<u8> {
-    let mut pcm = Vec::with_capacity(38400);
-    for n in 0..19200 {
-        let t = n as f32 / 48000.;
-        let phase = t * std::f32::consts::TAU;
-        let env = (t / 0.012).min(1.) * (-12. * t).exp() * (1. - t / 0.4);
-        let sample = env * (0.72 * (784. * phase).sin() + 0.28 * (1174.66 * phase).sin());
-        pcm.extend_from_slice(&((sample * 3100.) as i16).to_le_bytes());
-    }
-    pcm
-}
+const PING: &[u8] = include_bytes!("ping.wav");
 
 pub fn play() {
     static LAST: Mutex<Option<Instant>> = Mutex::new(None);
@@ -45,10 +35,7 @@ pub fn play() {
     std::thread::spawn(|| {
         if let Ok(mut child) = Command::new("paplay")
             .args([
-                "--raw",
-                "--format=s16le",
-                "--rate=48000",
-                "--channels=1",
+                "--file-format=wav",
                 "--client-name=ferron-notifications",
             ])
             .stdin(Stdio::piped())
@@ -57,7 +44,7 @@ pub fn play() {
             .spawn()
         {
             if let Some(mut s) = child.stdin.take() {
-                let _ = s.write_all(&chime());
+                let _ = s.write_all(PING);
             }
             let _ = child.wait();
         }

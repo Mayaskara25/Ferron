@@ -4,6 +4,7 @@ pub const WIDTH: i32 = 212;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Page {
+    Users,
     Credentials,
     Appearance,
     Wallpaper,
@@ -23,8 +24,9 @@ const PAGES: &[(Page, &str, IconName, u32)] = &[
     (Page::Bluetooth, "Bluetooth", IconName::Bluetooth, 0x368bee),
     (Page::Ethernet, "Network", IconName::Globe, 0x3478f6),
     (Page::Power, "Battery", IconName::Battery, 0x48c45c),
-    (Page::Credentials, "Passwords", IconName::Lock, 0x3478f6),
     (Page::About, "General", IconName::Settings, 0x858991),
+    (Page::Users, "Users & Accounts", IconName::User, 0x858991),
+    (Page::Credentials, "Passwords", IconName::Lock, 0x3478f6),
     (Page::Appearance, "Appearance", IconName::Palette, 0x555abb),
     (Page::Display, "Displays", IconName::Monitor, 0x3a9bdd),
     (Page::Wallpaper, "Wallpaper", IconName::Image, 0x4285ee),

@@ -335,6 +335,11 @@ pub fn draw_popup(
     ] {
         let bounds = card(x, 94, 74, 74);
         draw_control_card(cv, theme, bounds, scale);
+        let floating = x == 258 && state.floating == Some(true);
+        if floating {
+            cv.fill_rounded_rect(bounds, 12. * scale, Color::rgba(24, 130, 255, 58));
+            cv.stroke_rounded_rect(bounds, 12. * scale, scale, blue);
+        }
         draw_tinted_svg(cv, svgs, icon, px(x + 25), px(102), px(24), text);
         for (s, bold, baseline, color) in [(title, true, 144, text), (label, false, 159, muted)] {
             let font = px(12) as u16;
@@ -497,8 +502,8 @@ pub(crate) fn glass_mode(theme: ThemeKind) -> GlassMode {
 
 fn window_control(floating: Option<bool>) -> (&'static str, &'static str, &'static str) {
     match floating {
-        Some(true) => ("Floating", "Click to tile", TILE),
-        Some(false) => ("Tiled", "Click to float", FLOAT),
+        Some(true) => ("Floating", "Click to tile", FLOAT),
+        Some(false) => ("Tiled", "Click to float", TILE),
         None => ("Window", "No focused window", TILE),
     }
 }
@@ -789,11 +794,11 @@ mod tests {
     fn window_tile_text_reflects_the_current_layout_and_action() {
         assert_eq!(
             window_control(Some(false)),
-            ("Tiled", "Click to float", FLOAT)
+            ("Tiled", "Click to float", TILE)
         );
         assert_eq!(
             window_control(Some(true)),
-            ("Floating", "Click to tile", TILE)
+            ("Floating", "Click to tile", FLOAT)
         );
         assert_eq!(window_control(None), ("Window", "No focused window", TILE));
     }

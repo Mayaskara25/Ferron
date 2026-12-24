@@ -20,6 +20,7 @@ pub struct State {
 }
 pub enum Update {
     Bluetooth(Option<bool>),
+    Layout(u64, bool),
     Finished,
     Quiet(bool),
     Theme(ThemeKind),
@@ -27,7 +28,7 @@ pub enum Update {
 pub enum Action {
     Bluetooth(Option<bool>),
     Theme(ThemeKind),
-    Layout(u64),
+    Layout(u64, bool),
     Quiet(bool),
 }
 
@@ -76,6 +77,15 @@ fn bluetooth() -> Option<bool> {
                 .map(|state| state == "yes")
         })
 }
+fn window_mode(json: &str, id: u64) -> Option<bool> {
+    let windows: serde_json::Value = serde_json::from_str(json).ok()?;
+    windows
+        .as_array()?
+        .iter()
+        .find(|w| w["id"].as_u64() == Some(id))?["is_floating"]
+        .as_bool()
+}
+
 fn apply(action: Action, tx: &Sender<Update>) -> io::Result<()> {
     match action {
         Action::Bluetooth(value) => {
@@ -94,8 +104,8 @@ fn apply(action: Action, tx: &Sender<Update>) -> io::Result<()> {
             }
             let _ = tx.send(Update::Quiet(on));
         }
-        Action::Layout(id) => {
-            run(
+        Action::Layout(id, previous) => {
+            let result = run(
                 "ferron",
                 &[
                     "msg",
@@ -104,7 +114,14 @@ fn apply(action: Action, tx: &Sender<Update>) -> io::Result<()> {
                     "--id",
                     &id.to_string(),
                 ],
-            )?;
+            );
+            // Layer-shell focus can suppress menu snapshots while the popup is open.
+            let actual = run("ferron", &["msg", "-j", "windows"])
+                .ok()
+                .and_then(|json| window_mode(&json, id))
+                .unwrap_or(if result.is_ok() { !previous } else { previous });
+            let _ = tx.send(Update::Layout(id, actual));
+            result?;
         }
         Action::Theme(theme) => {
             run(
@@ -153,6 +170,7 @@ fn apply(action: Action, tx: &Sender<Update>) -> io::Result<()> {
 
 pub struct Controls {
     pub state: State,
+    pending_layout: Option<u64>,
     tx: Sender<Update>,
     stop: Option<mpsc::Sender<()>>,
 }
@@ -160,6 +178,7 @@ impl Controls {
     pub fn new(tx: Sender<Update>) -> Self {
         Self {
             state: State::default(),
+            pending_layout: None,
             tx,
             stop: None,
         }
@@ -168,11 +187,27 @@ impl Controls {
         self.state.quiet = quiet_file().exists();
         self.action(Action::Bluetooth(None));
     }
-    pub fn update(&mut self, msg: Update, theme: &mut ThemeKind) {
+    pub fn toggle_layout(&mut self, id: u64) {
+        if let Some(previous) = self.state.floating {
+            if self.pending_layout.is_some() {
+                return;
+            }
+            self.pending_layout = Some(id);
+            self.state.floating = Some(!previous);
+            self.action(Action::Layout(id, previous));
+        }
+    }
+    pub fn update(&mut self, msg: Update, theme: &mut ThemeKind, focused: Option<u64>) {
         match msg {
             Update::Bluetooth(value) => self.state.bluetooth = value,
             Update::Quiet(on) => self.state.quiet = on,
             Update::Theme(value) => *theme = value,
+            Update::Layout(id, floating) => {
+                self.pending_layout = None;
+                if focused == Some(id) {
+                    self.state.floating = Some(floating);
+                }
+            }
             Update::Finished => {
                 self.stop = None;
                 self.state.recording = false;
@@ -354,7 +389,27 @@ fn parse_geometry(value: &str) -> io::Result<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Controls, State, parse_geometry};
+    use super::{Controls, State, ThemeKind, Update, parse_geometry, window_mode};
+
+    #[test]
+    fn reads_target_even_when_popup_has_focus() {
+        let windows = r#"[{"id":2,"is_floating":false},{"id":5,"is_floating":true}]"#;
+        assert_eq!(window_mode(windows, 5), Some(true));
+        assert_eq!(window_mode(windows, 2), Some(false));
+        assert_eq!(window_mode(windows, 8), None);
+    }
+
+    #[test]
+    fn layout_result_only_updates_its_own_window() {
+        let (tx, _rx) = calloop::channel::channel();
+        let mut controls = Controls::new(tx);
+        let mut theme = ThemeKind::Black;
+        controls.state.floating = Some(false);
+        controls.update(Update::Layout(42, true), &mut theme, Some(3));
+        assert_eq!(controls.state.floating, Some(false));
+        controls.update(Update::Layout(42, true), &mut theme, Some(42));
+        assert_eq!(controls.state.floating, Some(true));
+    }
 
     #[test]
     fn parses_slurp_geometry_including_negative_monitor_origins() {
