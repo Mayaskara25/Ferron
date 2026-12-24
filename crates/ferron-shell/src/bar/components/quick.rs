@@ -343,6 +343,9 @@ fn parse_geometry(value: &str) -> io::Result<String> {
     let y = y.parse::<i32>().map_err(|_| invalid())?;
     let width = width.parse::<u32>().map_err(|_| invalid())?;
     let height = height.parse::<u32>().map_err(|_| invalid())?;
+    // H.264 with 4:2:0 chroma needs even dimensions. Round inward so we
+    // never capture a pixel outside the selected area.
+    let (width, height) = (width & !1, height & !1);
     if width == 0 || height == 0 {
         return Err(invalid());
     }
@@ -363,6 +366,8 @@ mod tests {
 
     #[test]
     fn rejects_empty_or_zero_sized_regions() {
+        assert_eq!(parse_geometry("-10,4 301x199").unwrap(), "-10,4 300x198");
+        assert!(parse_geometry("1,2 1x50").is_err());
         assert!(parse_geometry("").is_err());
         assert!(parse_geometry("10,20 0x300").is_err());
         assert!(parse_geometry("10,20 300x0").is_err());

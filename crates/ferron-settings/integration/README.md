@@ -31,6 +31,10 @@ python3 crates/ferron-settings/integration/browser-storage.py
 
 On Fedora the SDDM password stack must already include both the optional pam_oo7 auth and session entries. The helper starts during password login. oo7 starts with the graphical session, before desktop autostart clients. Sign out and sign in with your account password. Open `ferron-settings --credentials` to check whether Login is unlocked. Fingerprint-only sign-in, automatic login and keyrings protected by a different password can require manual unlock.
 
+In Settings → Passwords, search by application or item label. View requires account password or fingerprint verification for each item and hides the value after 15 seconds. Add saves a new entry to the default collection. Labels are public. Applications can still access their own data through the unlocked Secret Service. Browser website passwords and other private app databases remain in those apps.
+
+Run `python3 crates/ferron-settings/integration/browser-storage.py --code-only` to switch existing VS Code and Insiders legacy password store overrides to libsecret. Fully quit and reopen Code. You may need to sign in once if the old encryption key is unavailable.
+
 The browser script updates local desktop launchers for Brave and Chrome to request libsecret. It backs up modified user files under `~/.config/ferron/before-libsecret`. Start a fresh browser process via its desktop launcher after switching. Existing cookies protected by a missing browser key may require signing in again. Keep an encrypted backup until you verify the new sessions.
 
 ## Wallpaper

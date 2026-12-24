@@ -14,24 +14,21 @@ use crate::{
 
 const POPUP_OUTER_PAD: i32 = 4;
 
-const CONTROL_X: i32 = 16;
-const CONTROL_Y: i32 = 16;
-const CONTROL_WIDTH: i32 = 166;
-const CONTROL_TILE_HEIGHT: i32 = 60;
-const DISPLAY_X: i32 = CONTROL_X;
-const DISPLAY_WIDTH: i32 = 2 * CONTROL_WIDTH + 8;
-const DISPLAY_Y: i32 = CONTROL_Y + 3 * (CONTROL_TILE_HEIGHT + 8);
-const DISPLAY_HEIGHT: i32 = 70;
-const SOUND_Y: i32 = DISPLAY_Y + DISPLAY_HEIGHT + 8;
+pub const PICKER_SIZE: (i32, i32) = (344, 188);
+const DISPLAY_X: i32 = 12;
+const DISPLAY_WIDTH: i32 = 320;
+const DISPLAY_Y: i32 = 178;
+const DISPLAY_HEIGHT: i32 = 66;
+const SOUND_Y: i32 = DISPLAY_Y + DISPLAY_HEIGHT + 10;
 const MEDIA_X: i32 = DISPLAY_X;
 const MEDIA_WIDTH: i32 = DISPLAY_WIDTH;
-const MEDIA_Y: i32 = SOUND_Y + DISPLAY_HEIGHT + 8;
-const MEDIA_HEIGHT: i32 = 112;
-const MEDIA_PLAY_CENTER_X: i32 = MEDIA_WIDTH / 2;
-const MEDIA_PREVIOUS_CENTER_X: i32 = MEDIA_PLAY_CENTER_X - 58;
-const MEDIA_NEXT_CENTER_X: i32 = MEDIA_PLAY_CENTER_X + 58;
-const MEDIA_CONTROL_CENTER_Y: i32 = 86;
-const MEDIA_CONTROL_HIT_WIDTH: i32 = 42;
+const MEDIA_Y: i32 = SOUND_Y + DISPLAY_HEIGHT + 10;
+const MEDIA_HEIGHT: i32 = 70;
+const MEDIA_PLAY_CENTER_X: i32 = 260;
+const MEDIA_PREVIOUS_CENTER_X: i32 = 222;
+const MEDIA_NEXT_CENTER_X: i32 = 298;
+const MEDIA_CONTROL_CENTER_Y: i32 = 35;
+const MEDIA_CONTROL_HIT_WIDTH: i32 = 36;
 
 pub fn draw(cv: &mut Canvas<'_>, svgs: &mut SvgCache, right_x: i32, bar_h: i32, scale: f32) {
     let icon_sz = (18.0 * scale).round().max(1.0) as i32;
@@ -52,42 +49,42 @@ pub fn popup_size(media_available: bool) -> (i32, i32) {
     (
         DISPLAY_WIDTH + 2 * DISPLAY_X,
         if media_available {
-            MEDIA_Y + MEDIA_HEIGHT + 16
+            MEDIA_Y + MEDIA_HEIGHT + DISPLAY_X
         } else {
-            SOUND_Y + DISPLAY_HEIGHT + 16
+            SOUND_Y + DISPLAY_HEIGHT + DISPLAY_X
         },
     )
 }
 
-fn tile_at(x: f64, y: f64, col: i32, row: i32) -> bool {
-    let left = (CONTROL_X + col * (CONTROL_WIDTH + 8)) as f64;
-    let top = (CONTROL_Y + row * (CONTROL_TILE_HEIGHT + 8)) as f64;
-    (left..left + CONTROL_WIDTH as f64).contains(&x)
-        && (top..top + CONTROL_TILE_HEIGHT as f64).contains(&y)
+fn hit(x: f64, y: f64, left: i32, top: i32, w: i32, h: i32) -> bool {
+    (left as f64..(left + w) as f64).contains(&x) && (top as f64..(top + h) as f64).contains(&y)
 }
 pub fn wifi_toggle_at(x: f64, y: f64) -> bool {
-    tile_at(x, y, 0, 0)
+    hit(x, y, 12, 12, 156, 52)
 }
 pub fn bluetooth_toggle_at(x: f64, y: f64) -> bool {
-    tile_at(x, y, 1, 0)
-}
-pub fn do_not_disturb_toggle_at(x: f64, y: f64) -> bool {
-    tile_at(x, y, 0, 1)
+    hit(x, y, 12, 64, 156, 52)
 }
 pub fn screen_record_toggle_at(x: f64, y: f64) -> bool {
-    tile_at(x, y, 1, 1)
+    hit(x, y, 12, 116, 156, 52)
 }
-pub fn full_screen_record_at(x: f64, y: f64) -> bool {
-    tile_at(x, y, 0, 2)
-}
-pub fn region_record_at(x: f64, y: f64) -> bool {
-    tile_at(x, y, 1, 2)
+pub fn do_not_disturb_toggle_at(x: f64, y: f64) -> bool {
+    hit(x, y, 176, 12, 156, 74)
 }
 pub fn theme_toggle_at(x: f64, y: f64) -> bool {
-    tile_at(x, y, 0, 2)
+    hit(x, y, 176, 94, 74, 74)
 }
 pub fn tiling_toggle_at(x: f64, y: f64) -> bool {
-    tile_at(x, y, 1, 2)
+    hit(x, y, 258, 94, 74, 74)
+}
+pub fn full_screen_record_at(x: f64, y: f64) -> bool {
+    hit(x, y, 16, 50, 152, 94)
+}
+pub fn region_record_at(x: f64, y: f64) -> bool {
+    hit(x, y, 176, 50, 152, 94)
+}
+pub fn cancel_record_at(x: f64, y: f64) -> bool {
+    hit(x, y, 112, 146, 120, 36)
 }
 
 /// Returns the brightness slider bounds in popup coordinates.
@@ -215,7 +212,7 @@ pub fn draw_popup(
     };
     let pad = px(POPUP_OUTER_PAD);
     let bounds = Rect::new(pad, pad, cv.w - 2 * pad, cv.h - 2 * pad);
-    cv.glass(bounds, 22. * scale, glass_mode(theme));
+    panel_glass(cv, bounds, 20. * scale, theme);
     let wifi_on = enabled_override.unwrap_or_else(|| wifi_info.is_some_and(|w| w.enabled));
     let ssid = wifi_info
         .and_then(|i| i.connected.as_ref())
@@ -229,122 +226,121 @@ pub fn draw_popup(
     } else {
         Color::rgba(24, 27, 33, 22)
     };
-    let mut tile = |col: i32,
-                    row: i32,
-                    icon: &'static str,
-                    title: &str,
-                    detail: &str,
-                    accent: Option<Color>| {
-        let x = px(CONTROL_X + col * (CONTROL_WIDTH + 8));
-        let y = px(CONTROL_Y + row * (CONTROL_TILE_HEIGHT + 8));
-        let card = Rect::new(x, y, px(CONTROL_WIDTH), px(CONTROL_TILE_HEIGHT));
-        draw_control_card(cv, theme, card, scale);
-        let sz = px(34);
-        let cy = y + card.h / 2;
+    let card = |x, y, w, h| Rect::new(px(x), px(y), px(w), px(h));
+    if state.record_options {
+        let title = "Screen Recording";
+        let font = px(16) as u16;
+        let left = (cv.w - fonts.measure_styled(true, font, title).0) / 2;
+        fonts.draw_styled(cv, left, px(34), true, font, text, title);
+        for (x, icon, label) in [
+            (16, FULL_SCREEN, "Full Screen"),
+            (176, SELECT_REGION, "Select Region"),
+        ] {
+            let rect = card(x, 50, 152, 94);
+            draw_control_card(cv, theme, rect, scale);
+            draw_tinted_svg(cv, svgs, icon, px(x + 59), px(63), px(34), text);
+            let font = px(14) as u16;
+            let left = rect.x + (rect.w - fonts.measure_styled(true, font, label).0) / 2;
+            fonts.draw_styled(cv, left, px(125), true, font, text, label);
+        }
+        let font = px(13) as u16;
+        let left = (cv.w - fonts.measure(font, "Cancel").0) / 2;
+        fonts.draw(cv, left, px(171), font, text, "Cancel");
+        return;
+    }
+    draw_control_card(cv, theme, card(12, 12, 156, 156), scale);
+    draw_control_card(cv, theme, card(176, 12, 156, 74), scale);
+    let rows = [
+        (
+            12,
+            38,
+            wifi::wifi_icon(wifi_info),
+            "Wi-Fi",
+            if wifi_on { ssid } else { "Off" },
+            wifi_on.then_some(blue),
+        ),
+        (
+            12,
+            90,
+            assets::BLUETOOTH,
+            "Bluetooth",
+            match state.bluetooth {
+                Some(true) => "On",
+                Some(false) => "Off",
+                None => "Unavailable",
+            },
+            (state.bluetooth == Some(true)).then_some(blue),
+        ),
+        (
+            12,
+            142,
+            if state.recording { STOP } else { RECORD },
+            "Screen Record",
+            if state.stopping {
+                "Saving…"
+            } else if state.recording {
+                "Stop recording"
+            } else {
+                "Choose area"
+            },
+            state.recording.then_some(red),
+        ),
+        (
+            176,
+            49,
+            MOON,
+            "Do Not Disturb",
+            if state.quiet { "On" } else { "Off" },
+            state.quiet.then_some(purple),
+        ),
+    ];
+    for (x, cy, icon, title, detail, accent) in rows {
         cv.fill_rounded_rect(
-            Rect::new(x + px(10), cy - sz / 2, sz, sz),
-            sz as f32 / 2.,
+            card(x + 10, cy - 15, 30, 30),
+            15. * scale,
             accent.unwrap_or(off),
         );
-        let icon_size = px(20);
         draw_tinted_svg(
             cv,
             svgs,
             icon,
-            x + px(10) + (sz - icon_size) / 2,
-            cy - icon_size / 2,
-            icon_size,
+            px(x + 16),
+            px(cy - 9),
+            px(18),
             if accent.is_some() { Color::WHITE } else { text },
         );
-        let left = x + px(53);
-        let width = card.w - px(61);
-        for (label, bold, size, baseline, color) in
-            [(title, true, 13, 24, text), (detail, false, 12, 42, muted)]
-        {
-            let font = px(size) as u16;
-            let label = fit(fonts, label, bold, font, width);
-            fonts.draw_styled(cv, left, y + px(baseline), bold, font, color, &label);
-        }
-    };
-    tile(
-        0,
-        0,
-        wifi::wifi_icon(wifi_info),
-        "Wi-Fi",
-        if wifi_on { ssid } else { "Off" },
-        wifi_on.then_some(blue),
-    );
-    tile(
-        1,
-        0,
-        assets::BLUETOOTH,
-        "Bluetooth",
-        match state.bluetooth {
-            Some(true) => "On",
-            Some(false) => "Off",
-            None => "Unavailable",
-        },
-        (state.bluetooth == Some(true)).then_some(blue),
-    );
-    tile(
-        0,
-        1,
-        MOON,
-        "Do Not Disturb",
-        if state.quiet { "On" } else { "Off" },
-        state.quiet.then_some(purple),
-    );
-    tile(
-        1,
-        1,
-        if state.recording { STOP } else { RECORD },
-        "Screen Record",
-        if state.stopping {
-            "Saving…"
-        } else if state.recording {
-            "Stop recording"
-        } else if state.record_options {
-            "Choose area"
-        } else {
-            "Start recording"
-        },
-        state.recording.then_some(red),
-    );
-    if state.record_options {
-        tile(
-            0,
-            2,
-            FULL_SCREEN,
-            "Full Screen",
-            "Record display",
-            Some(red),
-        );
-        tile(
-            1,
-            2,
-            SELECT_REGION,
-            "Select Region",
-            "Drag to select",
-            Some(red),
-        );
-    } else {
-        tile(
-            0,
-            2,
+        let left = px(x + 48);
+        let label = fit(fonts, detail, false, px(12) as u16, px(100));
+        fonts.draw_styled(cv, left, px(cy - 2), true, px(13) as u16, text, title);
+        fonts.draw(cv, left, px(cy + 14), px(12) as u16, muted, &label);
+    }
+    let (mode, _, window_icon) = window_control(state.floating);
+    for (x, icon, title, label) in [
+        (
+            176,
             APPEARANCE,
-            "Appearance",
+            "Theme",
             if dark { "Dark" } else { "Light" },
-            Some(Color::rgb(94, 101, 124)),
-        );
-        let (window_title, window_detail, window_icon) = window_control(state.floating);
-        tile(
-            1,
-            2,
+        ),
+        (
+            258,
             window_icon,
-            window_title,
-            window_detail,
-            state.floating.map(|_| blue),
-        );
+            "Window",
+            if state.floating.is_some() {
+                mode
+            } else {
+                "None"
+            },
+        ),
+    ] {
+        let bounds = card(x, 94, 74, 74);
+        draw_control_card(cv, theme, bounds, scale);
+        draw_tinted_svg(cv, svgs, icon, px(x + 25), px(102), px(24), text);
+        for (s, bold, baseline, color) in [(title, true, 144, text), (label, false, 159, muted)] {
+            let font = px(12) as u16;
+            let left = bounds.x + (bounds.w - fonts.measure_styled(bold, font, s).0) / 2;
+            fonts.draw_styled(cv, left, px(baseline), bold, font, color, s);
+        }
     }
     for (y, label, value, icon, slider_bounds) in [
         (
@@ -387,6 +383,13 @@ pub fn draw_popup(
         fonts.draw(cv, left, card.y + px(23), font, muted, &detail);
         if let Some(n) = value {
             slider::draw(cv, svgs, slider_bounds, n, icon, theme, scale);
+            if n > 100 && icon != assets::MUTE {
+                let mut line = slider_bounds;
+                line.h = px(4);
+                line.y = slider_bounds.y + (slider_bounds.h - line.h) / 2;
+                line.w -= px(21);
+                overdrive(cv, line, n);
+            }
         }
     }
     if media_info.is_some_and(MediaInfo::is_active) {
@@ -402,6 +405,18 @@ pub fn draw_popup(
             scale,
         );
     }
+}
+
+pub(crate) fn overdrive(cv: &mut Canvas<'_>, track: Rect, value: u8) {
+    if value <= 100 {
+        return;
+    }
+    let w = (track.w * i32::from(value - 100) / i32::from(value)).max(track.h);
+    cv.fill_rounded_rect(
+        Rect::new(track.x + track.w - w, track.y, w, track.h),
+        track.h as f32 / 2.,
+        Color::rgb(255, 59, 68),
+    );
 }
 
 const MOON: &str = r#"<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path d="M21 14A9 9 0 0 1 10 3a9.2 9.2 0 1 0 11 11Z"/></svg>"#;
@@ -426,16 +441,54 @@ fn fit(fonts: &mut Fonts, label: &str, bold: bool, size: u16, width: i32) -> Str
         while !s.is_empty() && fonts.measure_styled(bold, size, &s).0 > room {
             s.pop();
         }
+        s.truncate(s.trim_end().len());
         s.push('…');
     }
     s
 }
 
 fn draw_control_card(cv: &mut Canvas<'_>, theme: ThemeKind, bounds: Rect, scale: f32) {
-    cv.glass(bounds, 14. * scale, glass_mode(theme));
+    let (fill, rim) = match theme {
+        ThemeKind::Black => (
+            Color::rgba(255, 255, 255, 18),
+            Color::rgba(255, 255, 255, 32),
+        ),
+        ThemeKind::White => (
+            Color::rgba(255, 255, 255, 135),
+            Color::rgba(255, 255, 255, 192),
+        ),
+    };
+    cv.transparent_blur(bounds, 12. * scale, fill);
+    cv.stroke_rounded_rect(bounds, 12. * scale, scale, rim);
 }
 
-fn glass_mode(theme: ThemeKind) -> GlassMode {
+pub(crate) fn panel_glass(
+    cv: &mut Canvas<'_>,
+    bounds: Rect,
+    radius: f32,
+    theme: ThemeKind,
+) {
+    let mut style = glass_mode(theme)
+        .style()
+        .without_shadow();
+
+    (style.fill_top, style.fill_bottom) = match theme {
+        ThemeKind::Black => (
+            Color::rgba(0, 0, 0, 50),
+            Color::rgba(0, 0, 0, 70),
+        ),
+        ThemeKind::White => (
+            Color::rgba(241, 246, 255, 200),
+            Color::rgba(222, 232, 246, 202),
+        ),
+    };
+
+    style.rim_width = 1.0;
+
+    cv.draw_glass(bounds, radius, &style);
+}
+
+pub(crate) fn glass_mode(theme: ThemeKind) -> GlassMode {
     match theme {
         ThemeKind::Black => GlassMode::Dark,
         ThemeKind::White => GlassMode::Light,
@@ -471,8 +524,8 @@ fn draw_media_card(
     draw_control_card(cv, theme, card, scale);
 
     let px = |v: i32| (v as f32 * scale).round() as i32;
-    let size = px(48);
-    let ax = card.x + px(14);
+    let size = px(46);
+    let ax = card.x + px(12);
     let ay = card.y + px(12);
     if let Some(cover) = artwork {
         draw_media_artwork(cv, cover, ax, ay, size, 10. * scale);
@@ -496,13 +549,13 @@ fn draw_media_card(
         })
         .unwrap_or("Unknown artist");
     for (label, bold, font, baseline, color) in
-        [(title, true, 16, 32, text), (artist, false, 13, 51, muted)]
+        [(title, true, 14, 32, text), (artist, false, 12, 49, muted)]
     {
         let size = px(font) as u16;
-        let fitted = fit(fonts, label, bold, size, card.w - px(90));
+        let fitted = fit(fonts, label, bold, size, px(132));
         fonts.draw_styled(
             cv,
-            card.x + px(75),
+            card.x + px(68),
             card.y + px(baseline),
             bold,
             size,
@@ -564,7 +617,7 @@ fn draw_media_card(
     }
 }
 
-fn draw_tinted_svg(
+pub(crate) fn draw_tinted_svg(
     cv: &mut Canvas<'_>,
     svgs: &mut SvgCache,
     icon: &'static str,
@@ -668,7 +721,7 @@ mod tests {
                 bluetooth: Some(true),
                 floating: Some(false),
                 recording: theme == ThemeKind::White,
-                record_options: theme == ThemeKind::Black,
+                record_options: false,
                 ..Default::default()
             };
             draw_popup(
@@ -710,21 +763,26 @@ mod tests {
             theme_toggle_at,
             tiling_toggle_at,
         ];
-        for (index, control) in controls.iter().enumerate() {
-            let x = 99. + (index % 2) as f64 * 174.;
-            let y = 46. + (index / 2) as f64 * 68.;
+        for (control, (x, y)) in controls.iter().zip([
+            (90., 38.),
+            (90., 90.),
+            (254., 49.),
+            (90., 142.),
+            (213., 131.),
+            (295., 131.),
+        ]) {
             assert!(control(x, y));
             assert_eq!(controls.iter().filter(|hit| hit(x, y)).count(), 1);
-            assert!(!control(186., y));
+            assert!(!control(172., y));
         }
     }
-
     #[test]
-    fn recording_choices_reuse_the_bottom_tiles() {
-        assert!(full_screen_record_at(99.0, 182.0));
-        assert!(region_record_at(273.0, 182.0));
-        assert!(!full_screen_record_at(183.0, 182.0));
-        assert!(!region_record_at(15.0, 182.0));
+    fn picker_buttons_are_separate() {
+        assert!(full_screen_record_at(92., 97.));
+        assert!(region_record_at(252., 97.));
+        assert!(cancel_record_at(172., 162.));
+        assert!(!region_record_at(172., 97.));
+        assert!(!full_screen_record_at(172., 97.));
     }
 
     #[test]
@@ -743,10 +801,10 @@ mod tests {
     #[test]
     fn wifi_toggle_hit_area_matches_the_control_tile() {
         assert!(wifi_toggle_at(16.0, 16.0));
-        assert!(wifi_toggle_at(181.0, 75.0));
+        assert!(wifi_toggle_at(167.0, 63.0));
         assert!(!wifi_toggle_at(11.0, 10.0));
-        assert!(!wifi_toggle_at(182.0, 75.0));
-        assert!(!wifi_toggle_at(16.0, 76.0));
+        assert!(!wifi_toggle_at(168.0, 63.0));
+        assert!(!wifi_toggle_at(16.0, 64.0));
     }
 
     #[test]
@@ -781,18 +839,18 @@ mod tests {
     #[test]
     fn media_controls_hit_the_drawn_button_centers() {
         assert_eq!(
-            media_control_at(128.0, 462.0, 1.0),
+            media_control_at(234.0, 365.0, 1.0),
             Some(MediaControl::Previous)
         );
         assert_eq!(
-            media_control_at(186.0, 462.0, 1.0),
+            media_control_at(272.0, 365.0, 1.0),
             Some(MediaControl::PlayPause)
         );
         assert_eq!(
-            media_control_at(244.0, 462.0, 1.0),
+            media_control_at(310.0, 365.0, 1.0),
             Some(MediaControl::Next)
         );
-        assert_eq!(media_control_at(186.0, 430.0, 1.0), None);
+        assert_eq!(media_control_at(272.0, 335.0, 1.0), None);
     }
 
     #[test]
@@ -853,8 +911,8 @@ mod tests {
             1.0,
         );
 
-        assert_eq!(popup_size(true), (372, 504));
-        assert_eq!(popup_size(false), (372, 384));
+        assert_eq!(popup_size(true), (344, 412));
+        assert_eq!(popup_size(false), (344, 332));
         assert!(
             paused_canvas.blur_rects.len() > stopped_canvas.blur_rects.len(),
             "paused media card should register its own blur region"
@@ -909,15 +967,15 @@ mod tests {
     #[test]
     fn media_controls_hit_the_drawn_button_centers_at_scaled_size() {
         assert_eq!(
-            media_control_at(128.0, 462.0, 1.5),
+            media_control_at(234.0, 365.0, 1.5),
             Some(MediaControl::Previous)
         );
         assert_eq!(
-            media_control_at(186.0, 462.0, 1.5),
+            media_control_at(272.0, 365.0, 1.5),
             Some(MediaControl::PlayPause)
         );
         assert_eq!(
-            media_control_at(244.0, 462.0, 1.5),
+            media_control_at(310.0, 365.0, 1.5),
             Some(MediaControl::Next)
         );
     }

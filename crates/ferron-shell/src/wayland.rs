@@ -1,3 +1,4 @@
+mod osd;
 use ferron_services::services::audio::volume::{AudioBackend, AudioState};
 use ferron_services::services::battery::model::BatteryInfo;
 use ferron_services::services::display::brightness::BrightnessBackend;
@@ -124,6 +125,7 @@ pub struct ShellApp {
     pub fx_mgr: Option<ExtBackgroundEffectManagerV1>,
     pub bars: HashMap<u32, BarSurface>,
     pub popup: Option<MenuPopupSurface>,
+    osd: Option<osd::Overlay>,
     pub next_id: u32,
     pub fonts: Fonts,
     pub svgs: SvgCache,
@@ -488,7 +490,7 @@ impl ShellApp {
         let Some(popup) = self.popup.as_ref() else {
             return;
         };
-        if popup.kind != PopupKind::Settings {
+        if popup.kind != PopupKind::Settings || self.quick.state.record_options {
             return;
         }
 
@@ -867,6 +869,7 @@ pub fn run(
         fx_mgr,
         bars: HashMap::new(),
         popup: None,
+        osd: None,
         next_id: 1,
         fonts: Fonts::new(),
         svgs: SvgCache::default(),
@@ -896,6 +899,7 @@ pub fn run(
     let mut event_loop: EventLoop<ShellApp> =
         EventLoop::try_new().expect("failed to create calloop event loop");
     let loop_handle = event_loop.handle();
+    osd::install(loop_handle.clone());
     loop_handle
         .insert_source(quick_rx, |event, _, app| {
             if let ChannelEvent::Msg(update) = event {
@@ -1045,9 +1049,10 @@ pub fn run(
         .expect("failed to insert theme channel into calloop");
 
     loop {
+        let timeout = app.paint_osd();
         app.flush_all();
         event_loop
-            .dispatch(None, &mut app)
+            .dispatch(timeout, &mut app)
             .expect("calloop dispatch failed");
     }
 }
@@ -1105,6 +1110,10 @@ impl OutputHandler for ShellApp {
 
 impl LayerShellHandler for ShellApp {
     fn closed(&mut self, _: &Connection, _: &QueueHandle<Self>, layer: &LayerSurface) {
+        if self.osd.as_ref().is_some_and(|o| &o.layer == layer) {
+            self.osd = None;
+            return;
+        }
         if self.popup.as_ref().is_some_and(|p| &p.layer == layer) {
             self.close_popup();
             return;
@@ -1127,6 +1136,11 @@ impl LayerShellHandler for ShellApp {
         configure: LayerSurfaceConfigure,
         _: u32,
     ) {
+        if let Some(osd) = self.osd.as_mut().filter(|o| &o.layer == layer) {
+            osd.configured = true;
+            osd.dirty = true;
+            return;
+        }
         if let Some(popup) = self.popup.as_mut() {
             if &popup.layer == layer {
                 let (w, h) = configure.new_size;
@@ -1318,6 +1332,12 @@ impl PointerHandler for ShellApp {
                 .map(|(id, _)| *id);
 
             if let Some(bar_id) = bar_id {
+                if self.quick.state.record_options {
+                    if matches!(event.kind, PointerEventKind::Press { .. }) {
+                        self.close_popup();
+                    }
+                    continue;
+                }
                 let (bar_w, bar_h, bar_scale) = {
                     let bar = &self.bars[&bar_id];
                     (bar.w, bar.h, bar.scale)
@@ -1420,31 +1440,42 @@ impl PointerHandler for ShellApp {
                             button: BTN_LEFT, ..
                         } => {
                             let (x, y) = event.position;
-                            if settings::screen_record_toggle_at(x, y) {
+                            if self.quick.state.record_options {
+                                let target = if settings::full_screen_record_at(x, y) {
+                                    let output = self
+                                        .popup
+                                        .as_ref()
+                                        .and_then(|p| self.bars.get(&p.bar_id))
+                                        .and_then(|bar| self.outputs.info(&bar.output))
+                                        .and_then(|info| info.name);
+                                    quick::RecordTarget::FullScreen(output)
+                                } else if settings::region_record_at(x, y) {
+                                    quick::RecordTarget::Region
+                                } else {
+                                    if settings::cancel_record_at(x, y) {
+                                        self.close_popup();
+                                    }
+                                    continue;
+                                };
+                                self.close_popup();
+                                let _ = self.conn.flush();
+                                self.quick.record(target);
+                                self.mark_all_dirty();
+                            } else if settings::screen_record_toggle_at(x, y) {
                                 if self.quick.state.recording {
                                     self.quick.record(quick::RecordTarget::FullScreen(None));
                                     self.close_popup();
-                                } else {
+                                } else if let Some(p) = self.popup.as_mut() {
                                     self.quick.toggle_record_options();
+                                    (p.w, p.h) = settings::PICKER_SIZE;
+                                    p.layer.set_anchor(Anchor::empty());
+                                    p.layer.set_margin(0, 0, 0, 0);
+                                    p.layer.set_size(p.w as u32, p.h as u32);
+                                    p.layer.set_keyboard_interactivity(
+                                        KeyboardInteractivity::Exclusive,
+                                    );
+                                    p.layer.commit();
                                 }
-                                self.mark_all_dirty();
-                            } else if self.quick.state.record_options
-                                && settings::full_screen_record_at(x, y)
-                            {
-                                let output = self
-                                    .popup
-                                    .as_ref()
-                                    .and_then(|p| self.bars.get(&p.bar_id))
-                                    .and_then(|bar| self.outputs.info(&bar.output))
-                                    .and_then(|info| info.name);
-                                self.quick.record(quick::RecordTarget::FullScreen(output));
-                                self.close_popup();
-                                self.mark_all_dirty();
-                            } else if self.quick.state.record_options
-                                && settings::region_record_at(x, y)
-                            {
-                                self.quick.record(quick::RecordTarget::Region);
-                                self.close_popup();
                                 self.mark_all_dirty();
                             } else if settings::theme_toggle_at(x, y) {
                                 let next = match self.theme {

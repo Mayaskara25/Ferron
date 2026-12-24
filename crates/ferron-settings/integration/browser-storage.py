@@ -1,6 +1,7 @@
 """Route Chromium desktop launches to the session Secret Service via libsecret."""
 from pathlib import Path
 import os
+import sys
 import re
 from shutil import copy2
 
@@ -27,16 +28,35 @@ def launch(match):
         return cmd + store.sub(flag, args)
     return cmd + " " + flag + args
 
-names = {"brave-browser.desktop", "com.brave.Browser.desktop", "google-chrome.desktop"}
-names.update(p.name for p in apps.glob("brave-*-*.desktop"))
-for name in names:
-    path = apps / name
-    source = path if path.is_file() else Path("/usr/share/applications") / name
-    if source.is_file():
-        text = source.read_text()
-        update(path, text, re.sub(r"^(Exec=/(?:usr/bin/|opt/brave.com/brave/)(?:brave-browser(?:-stable)?|google-chrome-stable))(?= |$)(.*)$", launch, text, flags=re.M))
-for name in ("brave-flags.conf", "chrome-flags.conf"):
-    path = config / name
-    if path.is_file():
-        original = path.read_text()
-        update(path, original, store.sub(flag, original))
+if "--code-only" not in sys.argv:
+    names = {"brave-browser.desktop", "com.brave.Browser.desktop", "google-chrome.desktop"}
+    names.update(p.name for p in apps.glob("brave-*-*.desktop"))
+    for name in names:
+        path = apps / name
+        source = path if path.is_file() else Path("/usr/share/applications") / name
+        if source.is_file():
+            text = source.read_text()
+            update(path, text, re.sub(r"^(Exec=/(?:usr/bin/|opt/brave.com/brave/)(?:brave-browser(?:-stable)?|google-chrome-stable))(?= |$)(.*)$", launch, text, flags=re.M))
+    for name in ("brave-flags.conf", "chrome-flags.conf"):
+        path = config / name
+        if path.is_file():
+            original = path.read_text()
+            update(path, original, store.sub(flag, original))
+
+# VS Code reads this JSONC setting even when started via its real binary or CLI.
+# Preserve comments, other switches and existing profile directories.
+for profile in (".vscode", ".vscode-insiders"):
+    path = home / profile / "argv.json"
+    if not path.is_file():
+        continue
+    original = path.read_text()
+    replacement = re.sub(
+        r'(?m)^(\s*"password-store"\s*:\s*)"(?:kwallet(?:5|6)?|basic|gnome|gnome-keyring)"',
+        r'\1"gnome-libsecret"', original,
+    )
+    if replacement != original:
+        backup.mkdir(parents=True, exist_ok=True, mode=0o700)
+        saved = backup / (profile.lstrip(".") + "-argv.json")
+        if not saved.exists():
+            copy2(path, saved)
+        path.write_text(replacement)

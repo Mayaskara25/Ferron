@@ -19,6 +19,8 @@ smithay-client-toolkit = "0.20"
 wayland-client = "0.31"
 wayland-protocols = { version = "0.32", features = ["client", "staging", "unstable"] }
 calloop = "0.14"
+libpulse-binding = "2.30"
+inotify = {version="0.11",default-features=false}
 calloop-wayland-source = "0.4"
 
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }

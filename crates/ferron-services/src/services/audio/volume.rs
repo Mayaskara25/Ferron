@@ -41,7 +41,7 @@ impl AudioBackend {
             .parse::<f32>()
             .map_err(|e| format!("Invalid volume: {e}"))?;
 
-        let volume_percent = (value * 100.0).round().clamp(0.0, 100.0) as u8;
+        let volume_percent = (value * 100.0).round().clamp(0.0, 255.0) as u8;
 
         Ok(AudioState {
             volume_percent,

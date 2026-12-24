@@ -8,6 +8,10 @@ edition = "2024"
 
 [dependencies]
 cpui = "0.4.3"
+oo7 = {version="0.6", default-features=false, features=["async-std","native_crypto"]}
+pam-client2 = {version="0.5.6", default-features=false}
+users = "0.11"
+zeroize = "1"
 xkbcommon = "0.9"
 resvg = {version="0.45",default-features=false}
 image = {version="0.25", default-features=false, features=["png","jpeg","webp"]}

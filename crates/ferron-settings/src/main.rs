@@ -50,7 +50,11 @@ impl Default for Settings {
 }
 
 impl App for Settings {
-    fn close_requested(&mut self, _: cpui::Window) -> bool { self.keybinds.leave(); true }
+    fn close_requested(&mut self, _: cpui::Window) -> bool {
+        self.keybinds.leave();
+        self.credentials.leave();
+        true
+    }
     fn ui(&mut self, ui: &mut Ui<'_>) {
         self.blur.install(ui);
         if cpui::raw_window_handle::HasWindowHandle::window_handle(ui).is_ok() {
@@ -74,6 +78,7 @@ impl App for Settings {
 
                 if old != self.page {
                     self.wifi.leave();
+                    self.credentials.leave();
                     self.keybinds.leave();
                 }
 
