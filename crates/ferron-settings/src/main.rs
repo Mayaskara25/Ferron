@@ -6,6 +6,7 @@ mod gallery;
 mod keybinds;
 mod notifications;
 mod sidebar;
+mod users;
 
 #[path = "../../ferron-themes/src/wallpaper.rs"]
 mod wallpaper;
@@ -25,6 +26,7 @@ struct Settings {
     wifi: wifi::Wifi,
     keybinds: keybinds::Keybinds,
     bluetooth_enabled: bool,
+    users: users::Users,
     animations: bool,
     notifications: notifications::Preferences,
     blur: blur::WindowBlur,
@@ -45,6 +47,7 @@ impl Default for Settings {
             animations: true,
             notifications: Default::default(),
             blur: Default::default(),
+            users: Default::default(),
         }
     }
 }
@@ -66,36 +69,20 @@ impl App for Settings {
             Color::hex(0xffffff).alpha(0.85)
         };
 
-        ui.container(Style::row().fill().gap(0))
-            .children(|ui| {
-                let old = self.page;
+        ui.container(Style::row().fill().gap(0)).children(|ui| {
+            let old = self.page;
 
-                sidebar::show(
-                    ui,
-                    &mut self.page,
-                    &mut self.search,
-                );
+            sidebar::show(ui, &mut self.page, &mut self.search);
 
-                if old != self.page {
-                    self.wifi.leave();
-                    self.credentials.leave();
-                    self.keybinds.leave();
-                }
+            if old != self.page {
+                self.wifi.leave();
+                self.credentials.leave();
+                self.keybinds.leave();
+            }
 
-                ui.container(
-                    Style::column()
-                        .fill()
-                        .gap(0)
-                        .bg(background),
-                )
+            ui.container(Style::column().fill().gap(0).bg(background))
                 .children(|ui| {
-                    ui.container(
-                        Style::row()
-                            .w_fill()
-                            .h(52)
-                            .px(32)
-                            .items_center(),
-                    )
+                    ui.container(Style::row().w_fill().h(52).px(32).items_center())
                         .children(|ui| {
                             ui.heading(self.page.label()).text_size(17);
                             ui.spacer();
@@ -113,45 +100,58 @@ impl App for Settings {
                             .children(|ui| self.content(ui));
                     });
                 });
-            });
+        });
     }
 }
 
 impl Settings {
     fn content(&mut self, ui: &mut Ui<'_>) {
         match self.page {
+            Page::Users => {
+                self.users.show(ui);
+            }
+
             Page::Credentials => {
                 self.credentials.show(ui);
             }
+
             Page::Wifi => {
                 self.wifi.show(ui);
             }
+
             Page::Display => {
                 self.display.show(ui);
             }
+
             Page::Wallpaper => {
                 self.gallery.show(ui, &mut self.page);
             }
+
             Page::Appearance => {
                 self.appearance.show(ui);
                 ui.separator();
                 ui.switch(&mut self.animations, "Animations");
             }
+
             Page::Bluetooth => {
                 ui.switch(&mut self.bluetooth_enabled, "Bluetooth");
             }
+
             Page::Notifications => {
                 self.notifications.show(ui);
             }
+
             Page::KeyboardShortcuts => {
                 self.keybinds.show(ui);
             }
+
             Page::About => {
                 ui.heading("Ferron Desktop");
                 ui.text("Native Wayland desktop").muted();
                 ui.text("Built with Rust and CPUI");
             }
-            _ => {
+
+            Page::Ethernet | Page::Sound | Page::Power => {
                 ui.text("Settings coming soon").muted();
             }
         }
@@ -170,10 +170,7 @@ fn main() -> Result<(), cpui::Error> {
         .size(920, 640)
         .min_size(680, 440)
         .transparent(true)
-        .themes(
-            tune(Theme::light()),
-            tune(Theme::dark()),
-        )
+        .themes(tune(Theme::light()), tune(Theme::dark()))
         .appearance(Appearance::System);
     let page = match std::env::args().nth(1).as_deref() {
         Some("--notifications") => Page::Notifications,
@@ -181,10 +178,8 @@ fn main() -> Result<(), cpui::Error> {
         Some("--wallpaper") => Page::Wallpaper,
         Some("--display") => Page::Display,
         Some("--appearance") => Page::Appearance,
-
-        Some("--keybinds" | "--keyboard-shortcuts") => {
-            Page::KeyboardShortcuts
-        }
+        Some("--users" | "--accounts") => Page::Users,
+        Some("--keybinds" | "--keyboard-shortcuts") => Page::KeyboardShortcuts,
 
         _ => Page::Wifi,
     };

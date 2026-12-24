@@ -55,6 +55,54 @@ fn normalize(text: &str) -> String {
     text.to_lowercase().replace([' ', '-'], "")
 }
 
+fn matches_search(page: Page, label: &str, query: &str) -> bool {
+    if query.is_empty() || normalize(label).contains(query) {
+        return true;
+    }
+
+    let aliases: &[&str] = match page {
+        Page::Users => &[
+            "user",
+            "account",
+            "profile",
+            "avatar",
+            "profilephoto",
+            "profileimage",
+            "fingerprint",
+            "biometric",
+            "authentication",
+            "login",
+            "changepassword",
+        ],
+
+        Page::Credentials => &[
+            "passwordmanager",
+            "savedpasswords",
+            "credentials",
+            "keyring",
+            "secrets",
+        ],
+
+        Page::Display => &["stasis", "monitor", "resolution", "brightness"],
+
+        Page::Ethernet => &["ethernet", "network", "wired"],
+
+        Page::KeyboardShortcuts => &[
+            "keybinds",
+            "keybindings",
+            "shortcuts",
+            "hotkeys",
+            "keyboard",
+        ],
+
+        Page::About => &["about", "system", "information"],
+
+        _ => &[],
+    };
+
+    aliases.iter().any(|alias| alias.contains(query))
+}
+
 pub fn show(ui: &mut Ui<'_>, page: &mut Page, search: &mut String) {
     let theme = ui.theme();
 
@@ -66,6 +114,7 @@ pub fn show(ui: &mut Ui<'_>, page: &mut Page, search: &mut String) {
 
     ui.container(Style::column().w(WIDTH - 1).h_fill().gap(0).bg(tint))
         .children(|ui| {
+            // Search bar
             ui.container(Style::row().w_fill().h(52).px(8).items_center())
                 .children(|ui| {
                     ui.text_input(search)
@@ -74,26 +123,13 @@ pub fn show(ui: &mut Ui<'_>, page: &mut Page, search: &mut String) {
                         .w_fill();
                 });
 
+            // Sidebar pages
             ui.scroll().fill().px(8).gap(3).children(|ui| {
                 let query = normalize(search);
                 let mut found = false;
 
                 for &(id, label, icon, color) in PAGES {
-                    if !normalize(label).contains(&query)
-                        && !(id == Page::Display && "stasis".contains(&query))
-                        && !(id == Page::Ethernet && "ethernet".contains(&query))
-                        && !(id == Page::KeyboardShortcuts
-                            && [
-                                "keybinds",
-                                "keybindings",
-                                "shortcuts",
-                                "hotkeys",
-                                "keyboard",
-                                "keyboardshortcuts",
-                            ]
-                            .iter()
-                            .any(|alias| alias.contains(&query)))
-                    {
+                    if !matches_search(id, label, &query) {
                         continue;
                     }
 
@@ -114,28 +150,28 @@ pub fn show(ui: &mut Ui<'_>, page: &mut Page, search: &mut String) {
                             .paint(|p| {
                                 let state = p.response();
 
-                                let highlight = if active {
-                                    0.20
+                                let background = if active {
+                                    theme.accent.alpha(0.38)
                                 } else if state.hovered() || state.focused() {
-                                    0.10
+                                    theme.foreground.alpha(0.10)
                                 } else {
-                                    0.
+                                    theme.foreground.alpha(0.0)
                                 };
 
+                                // Row background
                                 p.rounded(
                                     Rect::new(0., 0., (WIDTH - 17) as f32, 34.),
                                     9.,
-                                    if active {
-                                        theme.accent.alpha(0.38)
-                                    } else {
-                                        theme.foreground.alpha(highlight)
-                                    },
+                                    background,
                                 );
 
+                                // Icon background
                                 p.rounded(Rect::new(8., 6., 22., 22.), 6., Color::hex(color));
 
+                                // Icon
                                 p.icon(icon, Rect::new(11., 9., 16., 16.), Color::hex(0xffffff));
 
+                                // Label
                                 p.text(Font::ui(14.), (38., 8.), label, theme.foreground);
                             });
 
@@ -159,8 +195,7 @@ pub fn show(ui: &mut Ui<'_>, page: &mut Page, search: &mut String) {
             });
         });
 
+    // Sidebar border
     ui.container(Style::column().w(1).h_fill().bg(theme.border))
         .children(|_| {});
 }
-
-// make the notification service use the best opensource that is in rust or do the own but do the UI by clean UI with minimal sound with icon check out the ma

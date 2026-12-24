@@ -1,3 +1,5 @@
+#[path = "avatar.rs"]
+mod avatar;
 use ferron_themes::WallpaperConfig;
 use ferron_ui::{
     font::Fonts,
@@ -21,12 +23,7 @@ impl View {
             .map(|img| img.thumbnail(640, 480).blur(4.5))
     }
     pub fn new(user: String) -> Self {
-        let avatar = image::open(format!("/var/lib/AccountsService/icons/{user}"))
-            .ok()
-            .or_else(|| {
-                std::env::var_os("HOME")
-                    .and_then(|home| image::open(std::path::PathBuf::from(home).join(".face")).ok())
-            });
+        let avatar = avatar::load(&user);
         Self {
             user,
             fonts: Fonts::new(),
