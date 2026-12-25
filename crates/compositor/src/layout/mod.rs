@@ -347,6 +347,7 @@ pub trait LayoutElement {
 pub struct Layout<W: LayoutElement> {
     /// Monitors and workspaes in the layout.
     monitor_set: MonitorSet<W>,
+    minimized: Vec<(WorkspaceId, RemovedTile<W>)>,
     /// Whether the layout should draw as active.
     ///
     /// This normally indicates that the layout has keyboard focus, but not always. E.g. when the
@@ -500,6 +501,7 @@ pub enum ConfigureIntent {
 }
 
 /// Tile that was just removed from the layout.
+#[derive(Debug)]
 pub struct RemovedTile<W: LayoutElement> {
     tile: Tile<W>,
     /// Width of the column the tile was in.
@@ -734,6 +736,7 @@ impl<W: LayoutElement> Layout<W> {
             monitor_set: MonitorSet::NoOutputs { workspaces: vec![] },
             is_active: true,
             last_active_workspace_id: HashMap::new(),
+            minimized: Vec::new(),
             interactive_move: None,
             dnd: None,
             clock,
@@ -759,6 +762,7 @@ impl<W: LayoutElement> Layout<W> {
             monitor_set: MonitorSet::NoOutputs { workspaces },
             is_active: true,
             last_active_workspace_id: HashMap::new(),
+            minimized: Vec::new(),
             interactive_move: None,
             dnd: None,
             clock,
@@ -1034,6 +1038,11 @@ impl<W: LayoutElement> Layout<W> {
         is_floating: bool,
         activate: ActivateWindow,
     ) -> Option<&Output> {
+        // A dialog may appear while its parent is outside the workspace tree.
+        let target = match target {
+            AddWindowTarget::NextTo(id) if self.is_minimized(id) => AddWindowTarget::Auto,
+            target => target,
+        };
         let scrolling_height = height.map(SizeChange::from);
         let id = window.id().clone();
 
@@ -1206,11 +1215,86 @@ impl<W: LayoutElement> Layout<W> {
         }
     }
 
+    /// Keep mapped tiles alive and visible to IPC while taking them out of
+    /// workspace rendering, hit testing and keyboard navigation.
+    pub fn minimize_window(&mut self, id: &W::Id) {
+        if self.interactive_move.is_some() {
+            return;
+        }
+        let Some(ws) = self
+            .workspaces()
+            .find(|(_, _, w)| w.has_window(id))
+            .map(|(_, _, w)| w.id())
+        else {
+            return;
+        };
+        if let Some(mut removed) = self.remove_window(id, Transaction::new()) {
+            let window = removed.tile.window_mut();
+            window.set_activated(false);
+            window.set_active_in_column(false);
+            window.send_pending_configure();
+            self.minimized.push((ws, removed));
+        }
+    }
+
+    pub fn is_minimized(&self, id: &W::Id) -> bool {
+        self.minimized
+            .iter()
+            .any(|(_, t)| t.tile.window().id() == id)
+    }
+
+    fn restore_window(&mut self, id: &W::Id) {
+        let Some(idx) = self
+            .minimized
+            .iter()
+            .position(|(_, t)| t.tile.window().id() == id)
+        else {
+            return;
+        };
+        let MonitorSet::Normal {
+            monitors,
+            active_monitor_idx,
+            ..
+        } = &mut self.monitor_set
+        else {
+            return;
+        };
+        let (ws, t) = self.minimized.remove(idx);
+        // Empty dynamic workspaces may have been collected while minimized.
+        let (idx, target) = match monitors.iter().position(|m| m.has_ws(ws)) {
+            Some(i) => (
+                i,
+                MonitorAddWindowTarget::Workspace {
+                    id: ws,
+                    column_idx: None,
+                },
+            ),
+            None => (*active_monitor_idx, MonitorAddWindowTarget::Auto),
+        };
+        monitors[idx].add_tile(
+            t.tile,
+            target,
+            ActivateWindow::Yes,
+            true,
+            t.width,
+            t.is_full_width,
+            t.is_floating,
+            None,
+        );
+    }
+
     pub fn remove_window(
         &mut self,
         window: &W::Id,
         transaction: Transaction,
     ) -> Option<RemovedTile<W>> {
+        if let Some(idx) = self
+            .minimized
+            .iter()
+            .position(|(_, t)| t.tile.window().id() == window)
+        {
+            return Some(self.minimized.remove(idx).1);
+        }
         if let Some(state) = &self.interactive_move {
             match state {
                 InteractiveMoveState::Starting { window_id, .. } => {
@@ -1312,6 +1396,17 @@ impl<W: LayoutElement> Layout<W> {
     }
 
     pub fn update_window(&mut self, window: &W::Id, serial: Option<Serial>) {
+        if let Some((_, t)) = self
+            .minimized
+            .iter_mut()
+            .find(|(_, t)| t.tile.window().id() == window)
+        {
+            if let Some(serial) = serial {
+                t.tile.window_mut().on_commit(serial);
+            }
+            t.tile.update_window();
+            return;
+        }
         if let Some(InteractiveMoveState::Moving(move_)) = &mut self.interactive_move {
             if move_.tile.window().id() == window {
                 // Do this before calling update_window() so it can get up-to-date info.
@@ -1456,6 +1551,11 @@ impl<W: LayoutElement> Layout<W> {
     }
 
     pub fn find_window_and_output(&self, wl_surface: &WlSurface) -> Option<(&W, Option<&Output>)> {
+        for (_, t) in &self.minimized {
+            if t.tile.window().is_wl_surface(wl_surface) {
+                return Some((t.tile.window(), None));
+            }
+        }
         if let Some(InteractiveMoveState::Moving(move_)) = &self.interactive_move {
             if move_.tile.window().is_wl_surface(wl_surface) {
                 return Some((move_.tile.window(), Some(&move_.output)));
@@ -1488,6 +1588,11 @@ impl<W: LayoutElement> Layout<W> {
         &mut self,
         wl_surface: &WlSurface,
     ) -> Option<(&mut W, Option<&Output>)> {
+        for (_, t) in &mut self.minimized {
+            if t.tile.window().is_wl_surface(wl_surface) {
+                return Some((t.tile.window_mut(), None));
+            }
+        }
         if let Some(InteractiveMoveState::Moving(move_)) = &mut self.interactive_move {
             if move_.tile.window().is_wl_surface(wl_surface) {
                 return Some((move_.tile.window_mut(), Some(&move_.output)));
@@ -1524,6 +1629,13 @@ impl<W: LayoutElement> Layout<W> {
     /// layout where popups are normally kept constrained to the column width. This is used for
     /// IME popups where this is a more expected behavior.
     pub fn popup_target_rect(&self, window: &W::Id, overflow: bool) -> Rectangle<f64, Logical> {
+        if let Some((_, tile)) = self
+            .minimized
+            .iter()
+            .find(|(_, t)| t.tile.window().id() == window)
+        {
+            return Rectangle::from_size(tile.tile.window_size());
+        }
         if let Some(InteractiveMoveState::Moving(move_)) = &self.interactive_move {
             if move_.tile.window().id() == window {
                 // Follow the scrolling layout logic.
@@ -1620,6 +1732,7 @@ impl<W: LayoutElement> Layout<W> {
     }
 
     pub fn activate_window(&mut self, window: &W::Id) {
+        self.restore_window(window);
         if let Some(InteractiveMoveState::Moving(move_)) = &self.interactive_move {
             if move_.tile.window().id() == window {
                 return;
@@ -1656,6 +1769,7 @@ impl<W: LayoutElement> Layout<W> {
     }
 
     pub fn activate_window_without_raising(&mut self, window: &W::Id) {
+        self.restore_window(window);
         if let Some(InteractiveMoveState::Moving(move_)) = &self.interactive_move {
             if move_.tile.window().id() == window {
                 return;
@@ -1777,6 +1891,9 @@ impl<W: LayoutElement> Layout<W> {
         &self,
         mut f: impl FnMut(&W, Option<&Output>, Option<WorkspaceId>, WindowLayout),
     ) {
+        for (_, t) in &self.minimized {
+            f(t.tile.window(), None, None, t.tile.ipc_layout_template());
+        }
         if let Some(InteractiveMoveState::Moving(move_)) = &self.interactive_move {
             // We don't fill any positions for interactively moved windows.
             let layout = move_.tile.ipc_layout_template();
@@ -1804,6 +1921,9 @@ impl<W: LayoutElement> Layout<W> {
     }
 
     pub fn with_windows_mut(&mut self, mut f: impl FnMut(&mut W, Option<&Output>)) {
+        for (_, t) in &mut self.minimized {
+            f(t.tile.window_mut(), None);
+        }
         if let Some(InteractiveMoveState::Moving(move_)) = &mut self.interactive_move {
             f(move_.tile.window_mut(), Some(&move_.output));
         }
@@ -5129,7 +5249,9 @@ impl<W: LayoutElement> Layout<W> {
             .workspaces()
             .flat_map(|(mon, _, ws)| ws.windows().map(move |win| (mon, win)));
 
-        moving_window.chain(rest)
+        moving_window
+            .chain(rest)
+            .chain(self.minimized.iter().map(|(_, t)| (None, t.tile.window())))
     }
 
     pub fn has_window(&self, window: &W::Id) -> bool {

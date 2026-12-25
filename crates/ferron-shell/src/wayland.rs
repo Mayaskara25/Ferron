@@ -1451,9 +1451,9 @@ impl PointerHandler for ShellApp {
 
             if let Some(bar) = self.bars.values_mut().find(|b| b.dock.layer.wl_surface()==&event.surface) {
                 let clicked = bar.dock.pointer(&self.dock_apps, event);
-                if let Some(index) = clicked {
+                if let Some((index, cycle)) = clicked {
                     self.close_popup();
-                    self.dock_apps.activate(index);
+                    self.dock_apps.activate(index, cycle);
                 }
                 continue;
             }

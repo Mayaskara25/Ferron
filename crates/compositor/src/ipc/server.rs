@@ -521,6 +521,7 @@ fn make_ipc_window(
     mapped: &Mapped,
     workspace_id: Option<WorkspaceId>,
     layout: WindowLayout,
+    is_minimized: bool,
 ) -> niri_ipc::Window {
     // Query surface state before `with_toplevel_role` because `with_states` locks are non-reentrant.
     let app_menu = app_menu_for_surface(mapped.toplevel().wl_surface());
@@ -532,6 +533,7 @@ fn make_ipc_window(
         workspace_id: workspace_id.map(|id| id.get()),
         is_focused: mapped.is_focused(),
         is_floating: mapped.is_floating(),
+        is_minimized,
         is_urgent: mapped.is_urgent(),
         layout,
         focus_timestamp: mapped.get_focus_timestamp().map(Timestamp::from),
@@ -714,20 +716,22 @@ impl State {
         layout.with_windows(|mapped, _, ws_id, window_layout| {
             let id = mapped.id().get();
             seen.insert(id);
+            let minimized = layout.is_minimized(&mapped.window);
 
             if mapped.is_focused() {
                 focused_id = Some(id);
             }
 
             let Some(ipc_win) = state.windows.get(&id) else {
-                let window = make_ipc_window(mapped, ws_id, window_layout);
+                let window = make_ipc_window(mapped, ws_id, window_layout, minimized);
                 events.push(Event::WindowOpenedOrChanged { window });
                 return;
             };
 
             let workspace_id = ws_id.map(|id| id.get());
-            let mut changed =
-                ipc_win.workspace_id != workspace_id || ipc_win.is_floating != mapped.is_floating();
+            let mut changed = ipc_win.is_minimized != minimized
+                || ipc_win.workspace_id != workspace_id
+                || ipc_win.is_floating != mapped.is_floating();
 
             changed |= with_toplevel_role(mapped.toplevel(), |role| {
                 ipc_win.title != role.title || ipc_win.app_id != role.app_id
@@ -735,7 +739,7 @@ impl State {
             changed |= ipc_win.app_menu != app_menu_for_surface(mapped.toplevel().wl_surface());
 
             if changed {
-                let window = make_ipc_window(mapped, ws_id, window_layout);
+                let window = make_ipc_window(mapped, ws_id, window_layout, minimized);
                 events.push(Event::WindowOpenedOrChanged { window });
                 return;
             }

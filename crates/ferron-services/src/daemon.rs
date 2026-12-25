@@ -4,7 +4,7 @@ use zbus::Connection;
 
 use ferron_services::services::{
     appearance::{dbus::AppearanceService, manager::ThemeManager},
-    applications::{ApplicationManager, ApplicationsService},
+    applications::ApplicationsService,
     battery::{dbus::BatteryService, manager::BatteryManager},
     media::{dbus::MediaService, manager::MediaManager},
     network::wifi::{dbus::WifiService, manager::WifiManager},
@@ -26,8 +26,7 @@ pub async fn start() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let battery_service = BatteryService::new(battery_manager);
 
     // Initialize applications.
-    let applications_manager = Arc::new(ApplicationManager::new());
-    let applications_service = ApplicationsService::new(applications_manager);
+    let applications_service = ApplicationsService;
 
     // Initialize media.
     let media_manager = Arc::new(MediaManager::new().await?);

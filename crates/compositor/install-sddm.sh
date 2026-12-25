@@ -54,7 +54,7 @@ user_file() {
     install -Dm"$1" "$2" "$prefix$3"
 }
 units=$config/systemd/user
-for binary in ferron-shell ferron-services ferron-wallpaper; do
+for binary in ferron-shell ferron-apps ferron-services ferron-wallpaper; do
     user_file 755 "target/release/$binary" "$HOME/.local/bin/$binary"
 done
 user_file 755 crates/stasis/target/release/stasis "$HOME/.local/bin/stasis"

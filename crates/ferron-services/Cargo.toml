@@ -12,6 +12,7 @@ ferron-themes = { path = "../ferron-themes" }
 tokio = { version = "1", features = ["full"] }
 zbus = "6.4.0"
 serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 toml = "0.8"
 nmrs = "3.5.13"
 async-process = "2.5.0"

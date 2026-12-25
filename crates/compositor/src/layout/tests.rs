@@ -4111,3 +4111,30 @@ proptest! {
         check_ops_with_options(options, ops);
     }
 }
+
+#[test]
+fn minimize_restore_and_close() {
+    let mut layout = check_ops([
+        Op::AddOutput(1),
+        Op::AddWindow {
+            params: TestWindowParams::new(1),
+        },
+        Op::AddWindow {
+            params: TestWindowParams::new(2),
+        },
+    ]);
+    for floating in [false, true] {
+        layout.set_window_floating(Some(&2), floating);
+        layout.minimize_window(&2);
+        assert!(layout.is_minimized(&2));
+        assert!(layout.has_window(&2));
+        assert_eq!(*layout.focus().unwrap().id(), 1);
+        layout.activate_window(&2);
+        assert!(!layout.is_minimized(&2));
+        assert_eq!(*layout.focus().unwrap().id(), 2);
+        layout.verify_invariants();
+    }
+    layout.minimize_window(&2);
+    layout.remove_window(&2, Transaction::new()).unwrap();
+    assert!(!layout.has_window(&2));
+}

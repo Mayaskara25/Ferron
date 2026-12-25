@@ -1698,6 +1698,7 @@ dependencies = [
  "nmrs",
  "resvg 0.45.1",
  "serde",
+ "serde_json",
  "smithay-client-toolkit 0.20.0",
  "systemd",
  "tokio",

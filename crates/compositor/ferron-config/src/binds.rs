@@ -310,6 +310,8 @@ pub enum Action {
     #[knuffel(skip)]
     UnsetWindowedFullscreenById(u64),
     #[knuffel(skip)]
+    MinimizeWindow(u64),
+    #[knuffel(skip)]
     FocusWindow(u64),
     FocusWindowInColumn(#[knuffel(argument)] u8),
     FocusWindowPrevious,
@@ -632,6 +634,7 @@ impl From<niri_ipc::Action> for Action {
             niri_ipc::Action::UnsetWindowedFullscreen { id: Some(id) } => {
                 Self::UnsetWindowedFullscreenById(id)
             }
+            niri_ipc::Action::MinimizeWindow { id } => Self::MinimizeWindow(id),
             niri_ipc::Action::FocusWindow { id } => Self::FocusWindow(id),
             niri_ipc::Action::FocusWindowInColumn { index } => Self::FocusWindowInColumn(index),
             niri_ipc::Action::FocusWindowPrevious {} => Self::FocusWindowPrevious,

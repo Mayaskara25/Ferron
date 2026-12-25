@@ -1,6 +1,6 @@
 use gio::prelude::*;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ApplicationInfo {
     pub id: String,
     pub name: String,

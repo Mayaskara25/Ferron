@@ -49,6 +49,7 @@ pub trait ForeignToplevelHandler {
     fn foreign_toplevel_manager_state(&mut self) -> &mut ForeignToplevelManagerState;
     fn activate(&mut self, wl_surface: WlSurface);
     fn close(&mut self, wl_surface: WlSurface);
+    fn minimize(&mut self, wl_surface: WlSurface);
     fn set_fullscreen(&mut self, wl_surface: WlSurface, wl_output: Option<WlOutput>);
     fn unset_fullscreen(&mut self, wl_surface: WlSurface);
     fn set_maximized(&mut self, wl_surface: WlSurface);
@@ -150,6 +151,7 @@ pub fn refresh(state: &mut State) {
                     role,
                     cur,
                     output,
+                    state.ferron.layout.is_minimized(&mapped.window),
                     false,
                 );
             }
@@ -173,6 +175,7 @@ pub fn refresh(state: &mut State) {
                 role,
                 cur,
                 output.as_ref(),
+                false,
                 true,
             );
         });
@@ -211,9 +214,13 @@ fn refresh_toplevel(
     role: &XdgToplevelSurfaceRoleAttributes,
     current: &ToplevelState,
     output: Option<&Output>,
+    minimized: bool,
     has_focus: bool,
 ) {
-    let states = to_state_vec(&current.states, has_focus);
+    let mut states = to_state_vec(&current.states, has_focus);
+    if minimized {
+        states.push(zwlr_foreign_toplevel_handle_v1::State::Minimized as u32);
+    }
 
     match protocol_state.toplevels.entry(wl_surface.clone()) {
         Entry::Occupied(entry) => {
@@ -655,8 +662,8 @@ where
             zwlr_foreign_toplevel_handle_v1::Request::UnsetMaximized => {
                 state.unset_maximized(surface)
             }
-            zwlr_foreign_toplevel_handle_v1::Request::SetMinimized => (),
-            zwlr_foreign_toplevel_handle_v1::Request::UnsetMinimized => (),
+            zwlr_foreign_toplevel_handle_v1::Request::SetMinimized => state.minimize(surface),
+            zwlr_foreign_toplevel_handle_v1::Request::UnsetMinimized => state.activate(surface),
             zwlr_foreign_toplevel_handle_v1::Request::Activate { .. } => {
                 state.activate(surface);
             }

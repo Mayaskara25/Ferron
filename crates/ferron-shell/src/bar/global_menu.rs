@@ -86,6 +86,8 @@ struct IpcWindow {
     #[serde(default)]
     is_focused: bool,
     #[serde(default)]
+    is_minimized: Option<bool>,
+    #[serde(default)]
     is_floating: bool,
     #[serde(default)]
     app_menu: Option<(String, String)>,
@@ -194,6 +196,9 @@ async fn query_sender_pid(conn: &Connection, sender: &str) -> Option<u32> {
 #[derive(Default, PartialEq, Clone)]
 pub struct Windows {
     pub apps: Vec<(u64, String)>,
+    pub titles: HashMap<u64, String>,
+    pub minimized: Vec<u64>,
+    pub can_minimize: bool,
     pub focused: Option<u64>,
 }
 
@@ -357,10 +362,21 @@ fn run_ipc_stream(
                     IpcEvent::Other => {}
                 }
                 if changed {
-                    let mut apps: Vec<_> = windows.lock().unwrap().values()
-                        .filter_map(|w| Some((w.id, w.app_id.clone()?))).collect();
-                    apps.sort_unstable_by_key(|w| w.0);
-                    let next = Windows { apps, focused: *focused_id.lock().unwrap() };
+                    let mut next = Windows { focused: *focused_id.lock().unwrap(), ..Default::default() };
+                    for w in windows.lock().unwrap().values() {
+                        next.can_minimize |= w.is_minimized.is_some();
+                        if let Some(id) = &w.app_id {
+                            next.apps.push((w.id, id.clone()));
+                            if let Some(title) = &w.title {
+                                next.titles.insert(w.id, title.clone());
+                            }
+                            if w.is_minimized == Some(true) {
+                                next.minimized.push(w.id);
+                            }
+                        }
+                    }
+                    next.apps.sort_unstable_by_key(|w| w.0);
+                    next.minimized.sort_unstable();
                     if last != next {
                         last = next;
                         let _ = dock.send(last.clone());
@@ -794,7 +810,7 @@ pub fn trigger_action(action: MenuAction) {
     });
 }
 
-fn send_ipc_action(payload: serde_json::Value) {
+pub(crate) fn send_ipc_action(payload: serde_json::Value) {
     let Some(path) = env::var_os("NIRI_SOCKET") else {
         return;
     };

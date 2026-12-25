@@ -4048,7 +4048,7 @@ impl Ferron {
     pub fn find_window_by_id(&self, id: MappedId) -> Option<Window> {
         self.layout
             .windows()
-            .find(|(_, m)| m.id() == id)
+            .find(|(_, m)| m.id() == id && !self.layout.is_minimized(&m.window))
             .map(|(_, m)| m.window.clone())
     }
 

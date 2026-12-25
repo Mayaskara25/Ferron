@@ -399,6 +399,12 @@ pub enum Action {
         #[cfg_attr(feature = "clap", arg(long))]
         id: Option<u64>,
     },
+    /// Minimize one window without closing it. FocusWindow restores it.
+    MinimizeWindow {
+        /// Window to hide.
+        #[cfg_attr(feature = "clap", arg(long))]
+        id: u64,
+    },
     /// Focus a window by id.
     FocusWindow {
         /// Id of the window to focus.
@@ -1448,6 +1454,9 @@ pub struct Window {
     ///
     /// If the window isn't floating then it is in the tiling layout.
     pub is_floating: bool,
+    /// Hidden by the user and available for restoration.
+    #[serde(default)]
+    pub is_minimized: bool,
     /// Whether this window requests your attention.
     pub is_urgent: bool,
     /// Position- and size-related properties of the window.

@@ -534,6 +534,14 @@ impl ForeignToplevelHandler for State {
         }
     }
 
+    fn minimize(&mut self, wl_surface: WlSurface) {
+        if let Some((mapped, _)) = self.ferron.layout.find_window_and_output(&wl_surface) {
+            let window = mapped.window.clone();
+            self.ferron.layout.minimize_window(&window);
+            self.ferron.queue_redraw_all();
+        }
+    }
+
     fn close(&mut self, wl_surface: WlSurface) {
         if let Some((mapped, _)) = self.ferron.layout.find_window_and_output(&wl_surface) {
             mapped.toplevel().send_close();

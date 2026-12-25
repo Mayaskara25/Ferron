@@ -1,17 +1,31 @@
-use std::sync::Arc;
-
+use super::manager::ApplicationInfo;
 use zbus::interface;
 
-use super::manager::ApplicationManager;
+pub struct ApplicationsService;
 
-pub struct ApplicationsService {
-    manager: Arc<ApplicationManager>,
-}
-
-impl ApplicationsService {
-    pub fn new(manager: Arc<ApplicationManager>) -> Self {
-        Self { manager }
+async fn helper(args: &[&str]) -> zbus::fdo::Result<Vec<u8>> {
+    let exe = std::env::current_exe().map_err(|e| zbus::fdo::Error::Failed(e.to_string()))?;
+    let mut cmd = async_process::Command::new(exe.with_file_name("ferron-apps"));
+    cmd.args(args).kill_on_drop(true);
+    // Launched apps can inherit the helper's streams and outlive its exit.
+    if args[0] == "--launch-application" {
+        let status = cmd
+            .status()
+            .await
+            .map_err(|e| zbus::fdo::Error::Failed(e.to_string()))?;
+        if !status.success() {
+            return Err(zbus::fdo::Error::Failed("Application launch failed".into()));
+        }
+        return Ok(Vec::new());
     }
+    let result = cmd
+        .output()
+        .await
+        .map_err(|e| zbus::fdo::Error::Failed(e.to_string()))?;
+    if !result.status.success() {
+        return Err(zbus::fdo::Error::Failed("Application scan failed".into()));
+    }
+    Ok(result.stdout)
 }
 
 #[interface(name = "org.ferron.Applications")]
@@ -23,10 +37,9 @@ impl ApplicationsService {
     async fn list_applications(
         &self,
     ) -> zbus::fdo::Result<Vec<(String, String, String, String, Vec<String>, Vec<String>)>> {
-        let applications = self
-            .manager
-            .list_applications()
-            .map_err(zbus::fdo::Error::Failed)?;
+        let applications: Vec<ApplicationInfo> =
+            serde_json::from_slice(&helper(&["--list-applications"]).await?)
+                .map_err(|e| zbus::fdo::Error::Failed(e.to_string()))?;
 
         Ok(applications
             .into_iter()
@@ -45,10 +58,7 @@ impl ApplicationsService {
 
     /// Launch an installed application by desktop-file ID.
     async fn launch_application(&self, desktop_id: String) -> zbus::fdo::Result<()> {
-        self.manager
-            .launch_application(&desktop_id)
-            .map_err(zbus::fdo::Error::Failed)?;
-
+        helper(&["--launch-application", &desktop_id]).await?;
         Ok(())
     }
 }

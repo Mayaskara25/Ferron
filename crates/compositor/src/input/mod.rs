@@ -1282,10 +1282,16 @@ impl State {
                     self.ferron.queue_redraw_all();
                 }
             }
+            Action::MinimizeWindow(id) => {
+                if let Some(window) = self.ferron.find_window_by_id(MappedId::specific(id)) {
+                    self.ferron.layout.minimize_window(&window);
+                    self.ferron.queue_redraw_all();
+                }
+            }
             Action::FocusWindow(id) => {
                 let id = MappedId::specific(id);
-                if let Some(window) = self.ferron.find_window_by_id(id) {
-                    self.focus_window(&window);
+                if let Some((mapped, _)) = self.ferron.find_mapped_output_by_id(id) {
+                    self.focus_window(&mapped.window.clone());
                 }
             }
             Action::FocusWindowInColumn(index) => {
@@ -3433,7 +3439,9 @@ impl State {
                                     mapped.toplevel().send_close();
                                 }
                             }
-                            titlebar::Control::Minimize => {}
+                            titlebar::Control::Minimize => {
+                                self.ferron.layout.minimize_window(&window_for_action)
+                            }
                             titlebar::Control::Maximize => {
                                 self.ferron.layout.toggle_maximized(&window_for_action);
                                 self.ferron.layout.activate_window(&window_for_action);

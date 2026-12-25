@@ -3,7 +3,8 @@ use super::*;
 use crate::{bar::global_menu::Windows, launcher::icons::AppIconCache};
 use std::{process::Command, time::Instant};
 
-const HEIGHT: i32 = 80;
+const TIP: i32 = 36;
+const HEIGHT: i32 = 80 + TIP;
 const PAD: i32 = 12;
 const STEP: i32 = 58;
 const PINS: [(&str, &[&str]); 6] = [
@@ -22,6 +23,9 @@ struct Entry {
 pub(super) struct Apps {
     entries: Vec<Entry>,
     focused: Option<u64>,
+    titles: HashMap<u64, String>,
+    minimized: Vec<u64>,
+    can_minimize: bool,
     icons: AppIconCache,
 }
 
@@ -36,6 +40,9 @@ impl Default for Apps {
                 })
                 .collect(),
             focused: None,
+            titles: HashMap::new(),
+            minimized: Vec::new(),
+            can_minimize: false,
             icons: AppIconCache::default(),
         }
     }
@@ -43,6 +50,9 @@ impl Default for Apps {
 impl Apps {
     pub fn update(&mut self, windows: Windows) {
         self.focused = windows.focused;
+        self.titles = windows.titles;
+        self.minimized = windows.minimized;
+        self.can_minimize = windows.can_minimize;
         let mut entries = Self::default().entries;
         for (window, id) in windows.apps {
             let id = id.trim_end_matches(".desktop");
@@ -85,11 +95,63 @@ impl Apps {
             .map_or(0, |i| i + 1);
         ids.get(next).or_else(|| ids.first()).copied()
     }
-    pub fn activate(&self, index: usize) {
+    fn selected(&self, index: usize) -> Option<u64> {
+        let ids = &self.entries.get(index)?.windows;
+        self.focused
+            .filter(|id| ids.contains(id))
+            .or_else(|| ids.iter().find(|id| self.minimized.contains(id)).copied())
+            .or_else(|| ids.first().copied())
+    }
+
+    fn label(&self, index: usize) -> String {
+        let entry = &self.entries[index];
+        let names = [
+            "Applications",
+            "Files",
+            "Google Chrome",
+            "Visual Studio Code",
+            "Terminal",
+            "Settings",
+        ];
+        let fallback = names.get(index).copied().unwrap_or(&entry.id);
+        let Some(id) = self.selected(index) else {
+            return fallback.into();
+        };
+        let title = self
+            .titles
+            .get(&id)
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+            .unwrap_or(fallback);
+        let mut label: String = title
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(100)
+            .collect();
+        if entry.windows.len() > 1 {
+            label.push_str(&format!("  (+{})", entry.windows.len() - 1));
+        }
+        label
+    }
+
+    pub fn activate(&self, index: usize, cycle: bool) {
         let mut cmd = Command::new("ferron");
         cmd.args(["msg", "action"]);
-        if let Some(id) = self.target(index) {
-            cmd.args(["focus-window", "--id"]).arg(id.to_string());
+        let target = if cycle || !self.can_minimize {
+            self.target(index)
+        } else {
+            self.selected(index)
+        };
+        if let Some(id) = target {
+            let action = if self.can_minimize && !cycle && self.focused == Some(id) {
+                "MinimizeWindow"
+            } else {
+                "FocusWindow"
+            };
+            std::thread::spawn(move || {
+                global_menu::send_ipc_action(serde_json::json!({"Action":{(action):{"id":id}}}))
+            });
+            return;
         } else if let Some((_, argv)) = PINS.get(index) {
             cmd.args(["spawn", "--"]).args(*argv);
         } else {
@@ -121,7 +183,7 @@ impl Layout {
         }
     }
     fn hit(self, x: f64, y: f64) -> Option<usize> {
-        if !(16.0..HEIGHT as f64).contains(&y) || x < PAD as f64 || self.step == 0 {
+        if !((TIP + 16) as f64..HEIGHT as f64).contains(&y) || x < PAD as f64 || self.step == 0 {
             return None;
         }
         let i = ((x as i32 - PAD) / self.step) as usize;
@@ -192,19 +254,22 @@ impl Dock {
             last: Instant::now(),
         }
     }
-    pub fn pointer(&mut self, apps: &Apps, event: &PointerEvent) -> Option<usize> {
+    pub fn pointer(&mut self, apps: &Apps, event: &PointerEvent) -> Option<(usize, bool)> {
         let hit = self
             .layout
             .hit(event.position.0, event.position.1)
             .filter(|i| *i < apps.entries.len());
+        let old = self.hover;
         match event.kind {
             PointerEventKind::Leave { .. } => self.hover = None,
             PointerEventKind::Motion { .. } | PointerEventKind::Enter { .. } => self.hover = hit,
             PointerEventKind::Press {
-                button: BTN_LEFT, ..
-            } => return hit,
+                button: button @ (BTN_LEFT | BTN_MIDDLE),
+                ..
+            } => return hit.map(|i| (i, button == BTN_MIDDLE)),
             _ => return None,
         }
+        self.dirty |= self.hover != old;
         None
     }
 
@@ -281,6 +346,7 @@ impl Dock {
             apps,
             layout,
             &self.lift,
+            self.hover,
             theme,
             scale as f32,
         );
@@ -322,19 +388,22 @@ fn draw(
     apps: &mut Apps,
     layout: Layout,
     lift: &[f32],
+    hover: Option<usize>,
     theme: ThemeKind,
     s: f32,
 ) {
     let px = |v: f32| (v * s).round() as i32;
     let dark = theme == ThemeKind::Black;
-    let panel = Rect::new(0, px(16.), cv.w, cv.h - px(16.));
+    let offset = px(TIP as f32);
+    let top = offset + px(16.);
+    let panel = Rect::new(0, top, cv.w, cv.h - top);
     cv.transparent_blur(
         panel,
         21. * s,
         if dark {
-            Color::rgba(23, 24, 30, 165)
+            Color::rgba(18, 19, 26, 94)
         } else {
-            Color::rgba(248, 249, 255, 160)
+            Color::rgba(248, 249, 255, 98)
         },
     );
     cv.stroke_rounded_rect(
@@ -355,11 +424,11 @@ fn draw(
         let t = lift[i];
         let size = px((step * 0.79).min(46.) + t * step * 0.13);
         let x = cx - size / 2;
-        let y = px(46. - t * 13.) - size / 2;
+        let y = offset + px(46. - t * 13.) - size / 2;
         let r = size as f32 * 0.235;
         if i == PINS.len() {
             cv.fill_rect(
-                Rect::new(cx - px(step / 2.), px(28.), px(1.), px(39.)),
+                Rect::new(cx - px(step / 2.), offset + px(28.), px(1.), px(39.)),
                 Color::rgba(145, 148, 158, 154),
             );
         }
@@ -413,8 +482,39 @@ fn draw(
         if !entry.windows.is_empty() {
             let d = px(4.).max(3);
             let w = if active { px(11.) } else { d };
-            cv.fill_rounded_rect(Rect::new(cx - w / 2, px(73.), w, d), d as f32 / 2., ink);
+            cv.fill_rounded_rect(
+                Rect::new(cx - w / 2, offset + px(73.), w, d),
+                d as f32 / 2.,
+                ink,
+            );
         }
+    }
+    if let Some(i) = hover.filter(|i| *i < layout.count) {
+        let font = px(13.) as u16;
+        let center = px(PAD as f32 + layout.step as f32 * (i as f32 + 0.5));
+        let mut text = apps.label(i);
+        let limit = px(320.).min(cv.w - px(28.));
+        if fonts.measure(font, &text).0 > limit {
+            let dots = fonts.measure(font, "...").0;
+            while !text.is_empty() && fonts.measure(font, &text).0 + dots > limit {
+                text.pop();
+            }
+            text.push_str("...");
+        }
+        let width = fonts.measure(font, &text).0 + px(22.);
+        let left = (center - width / 2).clamp(0, (cv.w - width).max(0));
+        let tip = Rect::new(left, px(3.), width, px(28.));
+        cv.fill_rounded_rect(
+            tip,
+            9. * s,
+            if dark {
+                Color::rgba(32, 33, 39, 238)
+            } else {
+                Color::rgba(251, 251, 253, 240)
+            },
+        );
+        cv.stroke_rounded_rect(tip, 9. * s, s, Color::rgba(160, 160, 167, 104));
+        fonts.draw(cv, left + px(11.), px(22.), font, ink, &text);
     }
 }
 
@@ -431,8 +531,12 @@ mod tests {
                 (13, "other".into()),
             ],
             focused: Some(8),
+            titles: HashMap::from([(8, "Editor".into())]),
+            ..Default::default()
         });
         assert_eq!(apps.entries.len(), PINS.len() + 1);
+        assert_eq!(apps.label(3), "Editor  (+1)");
+        assert_eq!(apps.selected(3), Some(8));
         assert_eq!(apps.target(3), Some(11));
         apps.focused = Some(11);
         assert_eq!(apps.target(3), Some(8));
@@ -448,11 +552,14 @@ mod tests {
             assert_eq!(l.hit(24., 8.), None);
             for i in 0..l.count {
                 assert_eq!(
-                    l.hit((PAD + l.step * i as i32 + l.step / 2) as f64, 46.),
+                    l.hit(
+                        (PAD + l.step * i as i32 + l.step / 2) as f64,
+                        46. + TIP as f64
+                    ),
                     Some(i)
                 );
             }
-            assert_eq!(l.hit(l.width as f64 - 1., 50.), None);
+            assert_eq!(l.hit(l.width as f64 - 1., 50. + TIP as f64), None);
         }
     }
 }

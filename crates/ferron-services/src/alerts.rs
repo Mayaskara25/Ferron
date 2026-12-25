@@ -96,10 +96,37 @@ impl Exits {
 }
 
 fn journal() -> Result<(), Box<dyn std::error::Error>> {
-    let mut log = systemd::journal::OpenOptions::default()
-        .system(true)
-        .local_only(true)
-        .open()?;
+    use inotify::{EventMask, Inotify, WatchMask};
+    use systemd::journal::{OpenFilesOptions, OpenOptions};
+
+    // Avoid mapping every archived system journal just to follow new exits.
+    // Keep directory-based discovery for nonstandard journal locations.
+    let id = std::fs::read_to_string("/etc/machine-id").unwrap_or_default();
+    let active = ["/var/log", "/run/log"].into_iter().find_map(|root| {
+        let path = format!("{root}/journal/{}/system.journal", id.trim());
+        let watch = Inotify::init().ok()?;
+        watch
+            .watches()
+            .add(
+                &path,
+                WatchMask::MODIFY | WatchMask::MOVE_SELF | WatchMask::DELETE_SELF,
+            )
+            .ok()?;
+        let log = OpenFilesOptions::default()
+            .open_files([path.as_str()])
+            .ok()?;
+        Some((log, Some(watch)))
+    });
+    let (mut log, mut watch) = match active {
+        Some(pair) => pair,
+        None => (
+            OpenOptions::default()
+                .system(true)
+                .local_only(true)
+                .open()?,
+            None,
+        ),
+    };
     log.match_add("_SYSTEMD_UNIT", "bustd.service")?;
     log.seek_tail()?;
     let mut exits = Exits::default();
@@ -133,7 +160,34 @@ fn journal() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
 
-        log.wait(None)?;
+        if let Some(watcher) = &mut watch {
+            let mut buf = [0; 1024];
+            if watcher.read_events_blocking(&mut buf)?.any(|ev| {
+                ev.mask.intersects(
+                    EventMask::MOVE_SELF
+                        | EventMask::DELETE_SELF
+                        | EventMask::IGNORED
+                        | EventMask::Q_OVERFLOW,
+                )
+            }) {
+                // Follow the replacement through libsystemd after rotation.
+                let cursor = log.cursor().ok();
+                log = OpenOptions::default()
+                    .system(true)
+                    .local_only(true)
+                    .open()?;
+                log.match_add("_SYSTEMD_UNIT", "bustd.service")?;
+                if let Some(cursor) = cursor {
+                    log.seek_cursor(cursor.as_str())?;
+                    log.next()?;
+                } else {
+                    log.seek_tail()?;
+                }
+                watch = None;
+            }
+        } else {
+            log.wait(None)?;
+        }
     }
 }
 #[test]
