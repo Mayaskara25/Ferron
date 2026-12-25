@@ -17,9 +17,10 @@ and theme assets.
 ## Development setup
 
 Use a Rust toolchain that supports edition 2024. The repository root is a
-Cargo workspace for `ferron-shell`, `ferron-settings`, `ferron-services`,
-`ferron-ui`, and `ferron-themes`. The compositor at `crates/compositor` is a
-separate Cargo project and is not included in the root workspace.
+Cargo workspace for `ferron-shell`, `ferron-services`, `ferron-ui`,
+`ferron-themes`, and `bustd`. The settings application at
+`crates/ferron-settings` and the compositor at `crates/compositor` are separate
+Cargo projects and are not included in the root workspace.
 
 For workspace changes, run the checks relevant to the crates you touched:
 
@@ -27,6 +28,14 @@ For workspace changes, run the checks relevant to the crates you touched:
 cargo fmt --all -- --check
 cargo check --workspace
 cargo test --workspace
+```
+
+The commands above skip the settings application. When working on it, run:
+
+```sh
+cargo fmt --manifest-path crates/ferron-settings/Cargo.toml -- --check
+cargo check --manifest-path crates/ferron-settings/Cargo.toml
+cargo test --manifest-path crates/ferron-settings/Cargo.toml
 ```
 
 When working on the compositor, follow its own
