@@ -10,6 +10,7 @@ import {
 const sections = [
   { id: "components", title: "Desktop components" },
   { id: "rendering", title: "Rendering model" },
+  { id: "dock-settings", title: "Dock and settings" },
   { id: "memory", title: "Reported memory use" },
   { id: "authentication", title: "Authentication and notifications" },
 ];
@@ -25,7 +26,7 @@ const components = [
     number: "02",
     title: "Shell and launcher",
     description:
-      "The shell bar draws Wayland surfaces; the launcher runs as a separate process only while it is open.",
+      "The shell provides the top bar and lock screen; the launcher runs as a separate process only while it is open.",
   },
   {
     number: "03",
@@ -53,14 +54,10 @@ const memory = [
     detail: "The launcher is started on demand and runs only while its window is open.",
   },
   {
-    value: "9.8 MB",
-    label: "Notifications",
-    detail: "Reported footprint for the desktop notification component.",
-  },
-  {
-    value: "16 MB",
-    label: "Shell bar",
-    detail: "Reported footprint for the persistent shell bar.",
+    value: "~22 MB",
+    label: "Top bar, dock, and notification popup",
+    detail:
+      "Approximate combined footprint for the persistent shell surfaces and notification component.",
   },
 ];
 
@@ -104,12 +101,36 @@ export default function Architecture() {
         </div>
       </Section>
 
-      <Section id="memory" index="03" title="Reported process memory">
+      <Section id="dock-settings" index="03" title="Dock and desktop settings">
         <p>
-          These approximate process-memory figures were supplied by the
-          project maintainer. They are useful as a rough snapshot, not as
-          benchmark results or guaranteed limits; actual usage varies with
-          builds, runtime state, display size, and workload.
+          The dock keeps pinned applications available when they are closed,
+          while running unpinned apps appear temporarily. In Desktop &amp; Dock
+          settings, search installed applications to add pins, remove pins, and
+          adjust dock size or auto-hide behavior. The dock overlays the desktop
+          rather than reserving workspace space.
+        </p>
+        <div className="grid gap-4 md:grid-cols-2">
+          <ScreenshotFigure
+            src="dock.png"
+            alt="Ferron dock showing pinned apps and running-app indicators"
+            caption="Pinned applications stay in the dock; running apps are indicated at their icons."
+          />
+          <ScreenshotFigure
+            src="fullpagewithdockandsettings.png"
+            alt="Ferron Desktop and Dock settings shown with the dock visible below"
+            caption="Manage dock pins and appearance from the CPUI settings page."
+          />
+        </div>
+      </Section>
+
+      <Section id="memory" index="04" title="Reported process memory">
+        <p>
+          These approximate process-memory figures are a rough runtime
+          snapshot, not benchmark results, a memory limit, or the total memory
+          use of a Ferron session. The top bar and dock share the shell process;
+          actual usage varies with builds, runtime state, display size, and
+          workload. Ferron is still in active development, so these figures can
+          change.
         </p>
         <MetricGrid items={memory} />
         <ScreenshotFigure
@@ -119,7 +140,7 @@ export default function Architecture() {
         />
       </Section>
 
-      <Section id="authentication" index="04" title="Authentication and notifications">
+      <Section id="authentication" index="05" title="Authentication and notifications">
         <p>
           Ferron can display desktop notifications and a graphical fingerprint
           prompt during a sudo authentication flow. The prompt accompanies the
@@ -141,6 +162,11 @@ export default function Architecture() {
             src="sudopopup.png"
             alt="Ferron fingerprint prompt displayed while sudo waits in a terminal"
             caption="A fingerprint verification prompt shown alongside the terminal's sudo request."
+          />
+          <ScreenshotFigure
+            src="lockscreen.png"
+            alt="Ferron lock screen with the time and PIN or password prompt"
+            caption="The lock screen offers PIN or password entry and fingerprint unlock when configured."
           />
         </div>
       </Section>

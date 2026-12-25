@@ -18,8 +18,8 @@
 
 Ferron brings a Smithay-based Wayland compositor and its desktop components
 together in one actively developed project. It includes a shell bar, an
-on-demand launcher, a CPUI settings application, notifications, wallpaper
-support, and session services.
+on-demand launcher, a lock screen, a CPUI settings application, notifications,
+wallpaper support, and session services.
 
 **Ferron is not finished and is not a Linux distribution.** Features,
 installation, and interfaces are still changing. Use a test machine or a
@@ -31,6 +31,21 @@ separate account while trying the session.
   <img src="docs/ferron-docs/public/screenshots/settings.png" alt="Ferron Settings wallpaper page over the desktop" width="920">
 </p>
 <p align="center"><sub>Ferron Settings is built with CPUI. The Wallpaper page manages the current background and saved wallpapers.</sub></p>
+
+<p align="center">
+  <img src="docs/ferron-docs/public/screenshots/dock.png" alt="Ferron application dock with pinned apps and running-app indicators" width="920">
+</p>
+<p align="center"><sub>The dock keeps pinned applications available and marks apps with open windows.</sub></p>
+
+<p align="center">
+  <img src="docs/ferron-docs/public/screenshots/fullpagewithdockandsettings.png" alt="Ferron Desktop & Dock settings open above the dock" width="920">
+</p>
+<p align="center"><sub>Desktop & Dock settings let you choose pinned apps and adjust dock behavior while the dock remains visible.</sub></p>
+
+<p align="center">
+  <img src="docs/ferron-docs/public/screenshots/lockscreen.png" alt="Ferron lock screen showing the clock and PIN or password prompt" width="920">
+</p>
+<p align="center"><sub>The lock screen presents the current time and an authentication prompt, with fingerprint unlock available when configured.</sub></p>
 
 <p align="center">
   <img src="docs/ferron-docs/public/screenshots/launcher.png" alt="Ferron launcher open over the desktop" width="920">
@@ -62,8 +77,12 @@ workload.
 | --- | ---: | --- |
 | Wallpaper | 4.9 MB | Wallpaper component process |
 | Launcher | 16 MB | Starts when opened; not kept running in the background |
-| Notifications | 9.8 MB | Notification component process |
-| Shell bar | 16 MB | Persistent desktop bar |
+| Top bar, dock, and notification popup | ~22 MB combined | Approximate combined footprint of the persistent shell surfaces and notification component |
+
+These are approximate process-memory observations, not guaranteed limits or
+the total memory use of a Ferron session. Usage varies with the build, machine,
+display, and runtime state. Ferron remains in active development; interfaces
+and resource use may change.
 
 ## How rendering works
 
