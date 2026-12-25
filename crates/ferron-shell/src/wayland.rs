@@ -1,13 +1,16 @@
-mod osd;
 mod dock;
+#[path = "dock_settings.rs"]
+mod dock_settings;
+mod osd;
+use calloop::EventLoop;
+use calloop::channel::{self, Event as ChannelEvent, Sender};
+use calloop_wayland_source::WaylandSource;
+use dock_settings::DockSettings;
 use ferron_services::services::audio::volume::{AudioBackend, AudioState};
 use ferron_services::services::battery::model::BatteryInfo;
 use ferron_services::services::display::brightness::BrightnessBackend;
 use ferron_services::services::media::model::MediaInfo;
 use ferron_themes::ThemeKind;
-use calloop::EventLoop;
-use calloop::channel::{self, Event as ChannelEvent, Sender};
-use calloop_wayland_source::WaylandSource;
 use smithay_client_toolkit::{
     compositor::{CompositorHandler, CompositorState, Region},
     delegate_compositor, delegate_keyboard, delegate_layer, delegate_output, delegate_pointer,
@@ -48,11 +51,11 @@ use wayland_protocols::wp::viewporter::client::{
 
 use crate::bar::components::battery;
 use crate::bar::components::media::{MediaArtwork, MediaRequest, MediaUpdate};
-use crate::bar::components::{quick, settings};
 use crate::bar::components::settings_control::{
     ControlChange, ControlRequest, ControlResult, ControlValue,
 };
 use crate::bar::components::wifi::{WifiInfo, WifiToggleRequest, WifiToggleResult};
+use crate::bar::components::{quick, settings};
 use crate::bar::global_menu::{self, GlobalMenuSnapshot, MenuItem};
 use crate::bar::menu_popup::{self, PopupHit};
 use crate::bar::topbar::{self, BAR_HEIGHT, HoverTarget};
@@ -144,6 +147,7 @@ pub struct ShellApp {
     quick: quick::Controls,
     pub menu: GlobalMenuSnapshot,
     dock_apps: dock::Apps,
+    dock_settings: DockSettings,
     tray: Vec<tray::Item>,
     tray_tx: tray::Tx,
     pub theme: ThemeKind,
@@ -227,7 +231,7 @@ impl ShellApp {
             self.bars.insert(
                 id,
                 BarSurface {
-                    dock: dock::Dock::new(self, &output),
+                    dock: dock::Dock::new(self, &output, self.dock_settings),
                     output,
                     layer,
                     viewport,
@@ -364,7 +368,9 @@ impl ShellApp {
             self.show_popup(bar_id, index, PopupKind::Tray, size, anchor, density);
         } else {
             // StatusNotifier uses desktop coordinates, while layer clicks are output-local.
-            let (left, top) = self.outputs.info(&self.bars[&bar_id].output)
+            let (left, top) = self
+                .outputs
+                .info(&self.bars[&bar_id].output)
                 .map(|output| output.logical_position.unwrap_or(output.location))
                 .unwrap_or_default();
             let (x, y) = (x + left, y + top);
@@ -535,15 +541,22 @@ impl ShellApp {
         }
         let has_back = !popup.submenu_path.is_empty();
         let items = active_popup_items(&self.menu, &self.tray, popup).to_vec();
-        let Some(bar) = self.bars.get(&popup.bar_id) else { return; };
+        let Some(bar) = self.bars.get(&popup.bar_id) else {
+            return;
+        };
         let (width, height) = menu_popup::logical_size(&mut self.fonts, &items, has_back, 1.);
-        let density = self.outputs.info(&bar.output).and_then(|o| o.logical_size)
-            .map(|(w,h)| menu_popup::density_to_fit(width, height, w - 8, h - bar.h - 8))
+        let density = self
+            .outputs
+            .info(&bar.output)
+            .and_then(|o| o.logical_size)
+            .map(|(w, h)| menu_popup::density_to_fit(width, height, w - 8, h - bar.h - 8))
             .unwrap_or(popup.density);
         let (lw, lh) = menu_popup::logical_size(&mut self.fonts, &items, has_back, density);
         if let Some(popup) = self.popup.as_mut() {
             let left = popup.anchor_x.min((bar.w - lw - 4).max(4));
-            popup.layer.set_margin(menu_popup::top_margin_for_bar(), 0, 0, left);
+            popup
+                .layer
+                .set_margin(menu_popup::top_margin_for_bar(), 0, 0, left);
             popup.density = density;
             popup.w = lw;
             popup.h = lh;
@@ -929,6 +942,12 @@ pub fn run(
     let seats = SeatState::new(&globals, &qh);
     let brightness_percent = BrightnessBackend::get().ok().map(|state| state.percent);
     let (quick_tx, quick_rx) = channel::channel();
+    let dock_settings = DockSettings::load().unwrap_or_else(|error| {
+        eprintln!("Ferron dock: failed to load settings: {error}");
+        DockSettings::default()
+    });
+    let (dock_settings_tx, dock_settings_rx) = channel::channel();
+    dock::watch_settings(dock_settings_tx);
     let audio_state = AudioBackend::get().ok();
     let mut app = ShellApp {
         conn: conn.clone(),
@@ -956,6 +975,7 @@ pub fn run(
         quick: quick::Controls::new(quick_tx),
         menu: GlobalMenuSnapshot::default(),
         dock_apps: dock::Apps::default(),
+        dock_settings,
         tray: Vec::new(),
         tray_tx,
         theme: ThemeKind::load_saved().expect("failed to load saved Ferron theme"),
@@ -981,11 +1001,23 @@ pub fn run(
     loop_handle
         .insert_source(quick_rx, |event, _, app| {
             if let ChannelEvent::Msg(update) = event {
-                app.quick.update(update, &mut app.theme, app.menu.focused_window_id);
+                app.quick
+                    .update(update, &mut app.theme, app.menu.focused_window_id);
                 app.mark_all_dirty();
             }
         })
         .expect("failed to insert quick controls channel");
+
+    loop_handle
+        .insert_source(dock_settings_rx, |event, _, app| {
+            if let ChannelEvent::Msg(settings) = event {
+                app.dock_settings = settings;
+                for bar in app.bars.values_mut() {
+                    bar.dock.set_settings(settings);
+                }
+            }
+        })
+        .expect("failed to insert dock settings channel");
 
     WaylandSource::new(conn, event_queue)
         .insert(loop_handle.clone())
@@ -1098,12 +1130,16 @@ pub fn run(
         })
         .expect("failed to insert media channel into calloop");
 
-    loop_handle.insert_source(windows_rx, |event, _, app| {
-        if let ChannelEvent::Msg(windows) = event {
-            app.dock_apps.update(windows);
-            for bar in app.bars.values_mut() { bar.dock.dirty = true; }
-        }
-    }).expect("dock window updates");
+    loop_handle
+        .insert_source(windows_rx, |event, _, app| {
+            if let ChannelEvent::Msg(windows) = event {
+                app.dock_apps.update(windows);
+                for bar in app.bars.values_mut() {
+                    bar.dock.dirty = true;
+                }
+            }
+        })
+        .expect("dock window updates");
     loop_handle
         .insert_source(tray_rx, |event, _, app| {
             if let ChannelEvent::Msg(items) = event {
@@ -1162,8 +1198,16 @@ pub fn run(
         let mut timeout = app.paint_osd();
         let mut moving = false;
         for bar in app.bars.values_mut() {
-            moving |= bar.dock.paint(&mut app.dock_apps, &app.shm, &app.compositor,
-                &mut app.fonts, &mut app.svgs, bar.w, bar.scale, app.theme);
+            moving |= bar.dock.paint(
+                &mut app.dock_apps,
+                &app.shm,
+                &app.compositor,
+                &mut app.fonts,
+                &mut app.svgs,
+                bar.w,
+                bar.scale,
+                app.theme,
+            );
         }
         if moving {
             let frame = std::time::Duration::from_millis(16);
@@ -1449,11 +1493,15 @@ impl PointerHandler for ShellApp {
                 self.slider_drag = None;
             }
 
-            if let Some(bar) = self.bars.values_mut().find(|b| b.dock.layer.wl_surface()==&event.surface) {
+            if let Some(bar) = self
+                .bars
+                .values_mut()
+                .find(|b| b.dock.layer.wl_surface() == &event.surface)
+            {
                 let clicked = bar.dock.pointer(&self.dock_apps, event);
-                if let Some((index, cycle)) = clicked {
+                if let Some(click) = clicked {
                     self.close_popup();
-                    self.dock_apps.activate(index, cycle);
+                    self.dock_apps.activate(click);
                 }
                 continue;
             }
@@ -1649,9 +1697,12 @@ impl PointerHandler for ShellApp {
                                     self.mark_all_dirty();
                                 }
                             } else if settings::bluetooth_toggle_at(x, y) {
-                                self.quick.action(quick::Action::Bluetooth(Some(!self.quick.state.bluetooth.unwrap_or(false))));
+                                self.quick.action(quick::Action::Bluetooth(Some(
+                                    !self.quick.state.bluetooth.unwrap_or(false),
+                                )));
                             } else if settings::do_not_disturb_toggle_at(x, y) {
-                                self.quick.action(quick::Action::Quiet(!self.quick.state.quiet));
+                                self.quick
+                                    .action(quick::Action::Quiet(!self.quick.state.quiet));
                             } else if settings::wifi_toggle_at(x, y) {
                                 let currently_enabled = self
                                     .wifi_enabled_override

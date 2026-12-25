@@ -320,7 +320,12 @@ impl<W: LayoutElement> ScrollingSpace<W> {
         clock: Clock,
         options: Rc<Options>,
     ) -> Self {
-        let working_area = compute_working_area(parent_area, scale, options.layout.struts);
+        let working_area = compute_scrolling_working_area(
+            parent_area,
+            scale,
+            options.layout.struts,
+            options.layout.gaps,
+        );
 
         Self {
             columns: Vec::new(),
@@ -347,7 +352,12 @@ impl<W: LayoutElement> ScrollingSpace<W> {
         scale: f64,
         options: Rc<Options>,
     ) {
-        let working_area = compute_working_area(parent_area, scale, options.layout.struts);
+        let working_area = compute_scrolling_working_area(
+            parent_area,
+            scale,
+            options.layout.struts,
+            options.layout.gaps,
+        );
 
         for (column, data) in zip(&mut self.columns, &mut self.data) {
             column.update_config(view_size, working_area, parent_area, scale, options.clone());
@@ -3839,7 +3849,12 @@ impl<W: LayoutElement> ScrollingSpace<W> {
         assert_eq!(self.columns.len(), self.data.len());
         assert_eq!(
             self.working_area,
-            compute_working_area(self.parent_area, self.scale, self.options.layout.struts)
+            compute_scrolling_working_area(
+                self.parent_area,
+                self.scale,
+                self.options.layout.struts,
+                self.options.layout.gaps,
+            )
         );
 
         if !self.columns.is_empty() {
@@ -5694,6 +5709,18 @@ fn compute_working_area(
     working_area
 }
 
+fn compute_scrolling_working_area(
+    parent_area: Rectangle<f64, Logical>,
+    scale: f64,
+    struts: Struts,
+    gaps: f64,
+) -> Rectangle<f64, Logical> {
+    let mut area = compute_working_area(parent_area, scale, struts);
+    // Keep the top and side gaps while letting tiled windows extend to the bottom edge.
+    area.size.h += gaps;
+    area
+}
+
 fn compute_toplevel_bounds(
     border_config: niri_config::Border,
     working_area_size: Size<f64, Logical>,
@@ -5762,6 +5789,18 @@ mod tests {
 
         assert_eq!(round_logical_in_physical(1., area.loc.x), area.loc.x);
         assert_eq!(round_logical_in_physical(1., area.loc.y), area.loc.y);
+    }
+
+    #[test]
+    fn scrolling_working_area_removes_only_the_bottom_outer_gap() {
+        let parent_area = Rectangle::from_size(Size::from((1280., 720.)));
+        let struts = Struts::default();
+        let base = compute_working_area(parent_area, 1., struts);
+        let area = compute_scrolling_working_area(parent_area, 1., struts, 16.);
+
+        assert_eq!(area.loc, base.loc);
+        assert_eq!(area.size.w, base.size.w);
+        assert_eq!(area.size.h, base.size.h + 16.);
     }
 
     #[test]

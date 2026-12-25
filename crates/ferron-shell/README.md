@@ -13,6 +13,15 @@ Alacritty and Ferron Settings. Additional running apps appear after the divider.
 A dot marks an open app and a wider mark indicates focus. Click an app to focus
 it or cycle through its windows. The dock follows the desktop theme.
 
+Open **Settings → Desktop & Dock** to resize the dock from 60% to 140% (icons
+scale with it) or enable auto-hide. When auto-hide is enabled, move the pointer
+to the bottom edge to reveal the dock; it stays open while hovered and hides
+after the pointer leaves. Both preferences apply to every display immediately.
+The dock overlays the full output rather than the compositor's non-exclusive
+work area, and does not reserve workspace space in tiling or floating layouts.
+They are stored in `~/.config/ferron/dock.conf` (or
+`$XDG_CONFIG_HOME/ferron/dock.conf`) as `auto_hide` and `size_percent`.
+
 ## System tray
 
 Ferron hosts StatusNotifierItem applications on the session bus and provides

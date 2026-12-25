@@ -196,3 +196,5 @@ fn main() -> Result<(), cpui::Error> {
         },
     )
 }
+
+// cargo build --release --manifest-path crates/ferron-settings/Cargo.toml && install -Dm755 crates/ferron-settings/target/release/ferron-settings ~/.local/bin/ferron-settings && ln -sfn ferron-settings ~/.local/bin/ferron-settings-cpui

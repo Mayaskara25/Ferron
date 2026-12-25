@@ -67,3 +67,5 @@ fn main() {
 
 // cargo build --release -p ferron-shell
 // sudo install -Dm755 target/release/ferron-shell /usr/local/bin/ferron-shell
+
+// systemctl --user restart ferron-shell.service

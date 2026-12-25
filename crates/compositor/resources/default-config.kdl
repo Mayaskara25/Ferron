@@ -107,7 +107,7 @@ input {
 // Settings that influence how windows are positioned and sized.
 // Find more information on the wiki:
 layout {
-    // Set gaps around windows in logical pixels.
+    // Set gaps around windows in logical pixels. Tiled windows extend through the bottom gap.
     gaps 16
 
     // When to center a column when changing focus, options are:
