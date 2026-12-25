@@ -124,9 +124,6 @@ impl Display {
             ui.separator();
             ui.switch(&mut self.media, "Pause idle timers while media plays");
         });
-        ui.text("Press Super + Alt + L to lock immediately. Use your login password to unlock.")
-            .muted()
-            .text_sm();
         if ui
             .button("Apply changes")
             .disabled(custom || self.lock + self.screen == 0)

@@ -231,7 +231,7 @@ impl ShellApp {
             self.bars.insert(
                 id,
                 BarSurface {
-                    dock: dock::Dock::new(self, &output, self.dock_settings),
+                    dock: dock::Dock::new(self, &output, self.dock_settings.clone()),
                     output,
                     layer,
                     viewport,
@@ -974,7 +974,7 @@ pub fn run(
         wifi_enabled_override: None,
         quick: quick::Controls::new(quick_tx),
         menu: GlobalMenuSnapshot::default(),
-        dock_apps: dock::Apps::default(),
+        dock_apps: dock::Apps::load(&dock_settings),
         dock_settings,
         tray: Vec::new(),
         tray_tx,
@@ -1011,9 +1011,10 @@ pub fn run(
     loop_handle
         .insert_source(dock_settings_rx, |event, _, app| {
             if let ChannelEvent::Msg(settings) = event {
-                app.dock_settings = settings;
+                app.dock_settings = settings.clone();
+                app.dock_apps.set_pinned_apps(&settings.pinned_apps);
                 for bar in app.bars.values_mut() {
-                    bar.dock.set_settings(settings);
+                    bar.dock.set_settings(settings.clone());
                 }
             }
         })
@@ -1501,7 +1502,17 @@ impl PointerHandler for ShellApp {
                 let clicked = bar.dock.pointer(&self.dock_apps, event);
                 if let Some(click) = clicked {
                     self.close_popup();
-                    self.dock_apps.activate(click);
+                    match click {
+                        dock::Click::TogglePin(desktop_id) => {
+                            if let Err(error) = self
+                                .dock_apps
+                                .toggle_pin(&desktop_id, &mut self.dock_settings)
+                            {
+                                eprintln!("Ferron dock: could not update pinned apps: {error}");
+                            }
+                        }
+                        click => self.dock_apps.activate(click),
+                    }
                 }
                 continue;
             }

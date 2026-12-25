@@ -1,3 +1,4 @@
+mod app_icons;
 mod appearance;
 mod blur;
 mod credentials;

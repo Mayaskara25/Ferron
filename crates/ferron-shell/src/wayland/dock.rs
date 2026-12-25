@@ -3,9 +3,12 @@ use super::dock_settings::{self, DockSettings};
 use super::*;
 use crate::{bar::global_menu::Windows, launcher::icons::AppIconCache};
 use calloop::channel::Sender;
+use ferron_services::services::applications::ApplicationInfo;
 use inotify::{Inotify, WatchMask};
 use std::{
+    collections::{HashMap, HashSet},
     ffi::OsStr,
+    io,
     process::Command,
     thread,
     time::{Duration, Instant},
@@ -18,6 +21,8 @@ const STEP: i32 = 58;
 const BOTTOM_GAP: i32 = 8;
 const EDGE_REVEAL_HEIGHT: i32 = 2;
 const HIDE_DELAY: Duration = Duration::from_millis(650);
+const PIN_MENU_WIDTH: i32 = 160;
+const PIN_MENU_HEIGHT: i32 = 36;
 
 pub(super) fn watch_settings(tx: Sender<DockSettings>) {
     let path = dock_settings::config_path();
@@ -81,21 +86,20 @@ pub(super) fn watch_settings(tx: Sender<DockSettings>) {
         eprintln!("Ferron dock: could not start settings watcher: {error}");
     }
 }
-const PINS: [(&str, &[&str]); 6] = [
-    ("launcher", &["ferron-shell", "--launcher"]),
-    ("org.gnome.Nautilus", &["nautilus"]),
-    ("google-chrome", &["google-chrome"]),
-    ("vscode", &["code"]),
-    ("Alacritty", &["alacritty"]),
-    ("ferron-settings-cpui", &["ferron-settings"]),
-];
-
+#[derive(Clone)]
 struct Entry {
     id: String,
+    desktop_id: Option<String>,
+    name: String,
     windows: Vec<u64>,
+    launcher: bool,
 }
+
 pub(super) struct Apps {
     entries: Vec<Entry>,
+    pinned_apps: Vec<String>,
+    applications: Vec<ApplicationInfo>,
+    running_apps: Vec<(u64, String)>,
     focused: Option<u64>,
     titles: HashMap<u64, String>,
     minimized: Vec<u64>,
@@ -105,29 +109,47 @@ pub(super) struct Apps {
 
 impl Default for Apps {
     fn default() -> Self {
-        Self {
-            entries: PINS
-                .iter()
-                .map(|(id, _)| Entry {
-                    id: id.to_string(),
-                    windows: vec![],
-                })
-                .collect(),
+        let mut apps = Self {
+            entries: Vec::new(),
+            pinned_apps: DockSettings::default().pinned_apps,
+            applications: Vec::new(),
+            running_apps: Vec::new(),
             focused: None,
             titles: HashMap::new(),
             minimized: Vec::new(),
             can_minimize: false,
             icons: AppIconCache::default(),
-        }
+        };
+        apps.rebuild_entries();
+        apps
     }
 }
+
 impl Apps {
+    pub fn load(settings: &DockSettings) -> Self {
+        let applications = match load_application_catalog() {
+            Ok(applications) => applications,
+            Err(error) => {
+                eprintln!("Ferron dock: could not load desktop applications: {error}");
+                Vec::new()
+            }
+        };
+
+        let mut apps = Self {
+            pinned_apps: settings.pinned_apps.clone(),
+            applications,
+            ..Self::default()
+        };
+        apps.rebuild_entries();
+        apps
+    }
+
     pub fn update(&mut self, windows: Windows) {
         self.focused = windows.focused;
         self.titles = windows.titles;
         self.minimized = windows.minimized;
         self.can_minimize = windows.can_minimize;
-        let mut entries = Self::default().entries;
+        self.running_apps.clear();
         for (window, id) in windows.apps {
             let id = id.trim_end_matches(".desktop");
             if id.is_empty()
@@ -138,29 +160,64 @@ impl Apps {
             {
                 continue;
             }
-            let id = match id.to_lowercase().as_str() {
-                "code" | "code-url-handler" => "vscode",
-                "nautilus" => "org.gnome.Nautilus",
-                "google-chrome-stable" => "google-chrome",
-                "ferron-settings" => "ferron-settings-cpui",
-                _ => id,
-            };
-            if let Some(entry) = entries
-                .iter_mut()
-                .skip(1)
-                .find(|e| e.id.eq_ignore_ascii_case(id))
-            {
-                entry.windows.push(window);
-            } else {
-                entries.push(Entry {
-                    id: id.to_string(),
-                    windows: vec![window],
-                });
-            }
+            self.running_apps.push((window, canonical_app_id(id)));
         }
-        self.icons.retain(|id| entries.iter().any(|e| e.id == id));
+        self.rebuild_entries();
+    }
+
+    fn rebuild_entries(&mut self) {
+        let mut windows_by_app = HashMap::<String, Vec<u64>>::new();
+        for (window, app_id) in &self.running_apps {
+            windows_by_app
+                .entry(app_key(app_id))
+                .or_default()
+                .push(*window);
+        }
+
+        let mut entries = vec![Entry {
+            id: "launcher".into(),
+            desktop_id: None,
+            name: "Applications".into(),
+            windows: Vec::new(),
+            launcher: true,
+        }];
+        let mut pinned_keys = HashSet::new();
+        for desktop_id in &self.pinned_apps {
+            let app = self.applications.iter().find(|app| app.id == *desktop_id);
+            let id = app
+                .map(|app| app.id.clone())
+                .unwrap_or_else(|| desktop_id.clone());
+            let key = app_key(&id);
+            pinned_keys.insert(key.clone());
+            entries.push(Entry {
+                id,
+                desktop_id: Some(desktop_id.clone()),
+                name: app.map_or_else(|| fallback_app_name(&key), |app| app.name.clone()),
+                windows: windows_by_app.remove(&key).unwrap_or_default(),
+                launcher: false,
+            });
+        }
+
+        let mut running_keys = HashSet::new();
+        for (_, app_id) in &self.running_apps {
+            let key = app_key(app_id);
+            if pinned_keys.contains(&key) || !running_keys.insert(key.clone()) {
+                continue;
+            }
+            let app = self.applications.iter().find(|app| app_key(&app.id) == key);
+            entries.push(Entry {
+                id: app.map_or_else(|| app_id.clone(), |app| app.id.clone()),
+                desktop_id: app.map(|app| app.id.clone()),
+                name: app.map_or_else(|| app_id.clone(), |app| app.name.clone()),
+                windows: windows_by_app.remove(&key).unwrap_or_default(),
+                launcher: false,
+            });
+        }
+        self.icons
+            .retain(|id| entries.iter().any(|entry| entry.id == id));
         self.entries = entries;
     }
+
     fn target(&self, index: usize) -> Option<u64> {
         let ids = &self.entries.get(index)?.windows;
         let next = ids
@@ -179,24 +236,15 @@ impl Apps {
 
     fn label(&self, index: usize, id: Option<u64>) -> String {
         let entry = &self.entries[index];
-        let names = [
-            "Applications",
-            "Files",
-            "Google Chrome",
-            "Visual Studio Code",
-            "Terminal",
-            "Settings",
-        ];
-        let fallback = names.get(index).copied().unwrap_or(&entry.id);
         let Some(id) = id else {
-            return fallback.into();
+            return entry.name.clone();
         };
         let title = self
             .titles
             .get(&id)
             .map(|s| s.trim())
             .filter(|s| !s.is_empty())
-            .unwrap_or(fallback);
+            .unwrap_or(&entry.name);
         title
             .chars()
             .filter(|c| !c.is_control())
@@ -208,9 +256,11 @@ impl Apps {
         let (index, cycle) = match click {
             Click::Window(id, minimize) => return window_action(id, minimize),
             Click::Icon(index, cycle) => (index, cycle),
+            Click::TogglePin(_) => return,
         };
-        let mut cmd = Command::new("ferron");
-        cmd.args(["msg", "action"]);
+        let Some(entry) = self.entries.get(index) else {
+            return;
+        };
         let target = if cycle || !self.can_minimize {
             self.target(index)
         } else {
@@ -218,17 +268,105 @@ impl Apps {
         };
         if let Some(id) = target {
             return window_action(id, self.can_minimize && !cycle && self.focused == Some(id));
-        } else if let Some((_, argv)) = PINS.get(index) {
-            cmd.args(["spawn", "--"]).args(*argv);
+        }
+        if entry.launcher {
+            spawn_command("ferron-shell", &["--launcher"]);
+        } else if let Some(desktop_id) = &entry.desktop_id {
+            spawn_application(desktop_id.clone());
         } else {
             return;
         }
-        std::thread::spawn(move || {
-            if let Err(err) = cmd.status() {
-                eprintln!("Dock action failed: {err}");
-            }
-        });
     }
+
+    pub(super) fn toggle_pin(
+        &mut self,
+        desktop_id: &str,
+        settings: &mut DockSettings,
+    ) -> io::Result<()> {
+        let mut next = settings.clone();
+        if next.is_pinned(desktop_id) {
+            next.unpin(desktop_id);
+        } else {
+            next.pin(desktop_id)?;
+        }
+        next.save()?;
+        *settings = next;
+        self.pinned_apps.clone_from(&settings.pinned_apps);
+        self.rebuild_entries();
+        Ok(())
+    }
+
+    pub(super) fn set_pinned_apps(&mut self, pinned_apps: &[String]) {
+        self.pinned_apps = pinned_apps.to_vec();
+        self.rebuild_entries();
+    }
+}
+
+fn canonical_app_id(id: &str) -> String {
+    let id = id.strip_suffix(".desktop").unwrap_or(id);
+    match id.to_ascii_lowercase().as_str() {
+        "code" | "code-url-handler" | "vscode" => "vscode".into(),
+        "nautilus" | "org.gnome.nautilus" => "org.gnome.Nautilus".into(),
+        "google-chrome" | "google-chrome-stable" => "google-chrome".into(),
+        "brave-browser" | "brave-browser-stable" => "brave-browser".into(),
+        "firefox" | "org.mozilla.firefox" => "firefox".into(),
+        "ferron-settings" | "ferron-settings-cpui" => "ferron-settings-cpui".into(),
+        _ => id.to_owned(),
+    }
+}
+
+fn app_key(id: &str) -> String {
+    canonical_app_id(id).to_ascii_lowercase()
+}
+
+fn fallback_app_name(key: &str) -> String {
+    match key {
+        "org.gnome.nautilus" => "Files".into(),
+        "google-chrome" => "Google Chrome".into(),
+        "vscode" => "Visual Studio Code".into(),
+        "alacritty" => "Terminal".into(),
+        "ferron-settings-cpui" => "Settings".into(),
+        _ => key.strip_suffix(".desktop").unwrap_or(key).to_owned(),
+    }
+}
+
+fn load_application_catalog() -> Result<Vec<ApplicationInfo>, String> {
+    let output = Command::new("ferron-apps")
+        .arg("--list-applications")
+        .output()
+        .map_err(|error| format!("could not run ferron-apps: {error}"))?;
+    if !output.status.success() {
+        return Err(format!(
+            "ferron-apps exited with {}: {}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    serde_json::from_slice(&output.stdout)
+        .map_err(|error| format!("could not parse installed application list: {error}"))
+}
+
+fn spawn_command(program: &'static str, args: &'static [&'static str]) {
+    thread::spawn(move || match Command::new(program).args(args).status() {
+        Ok(status) if status.success() => {}
+        Ok(status) => eprintln!("Dock command {program} exited with {status}"),
+        Err(error) => eprintln!("Dock command {program} failed: {error}"),
+    });
+}
+
+fn spawn_application(desktop_id: String) {
+    thread::spawn(move || {
+        match Command::new("ferron-apps")
+            .args(["--launch-application", &desktop_id])
+            .status()
+        {
+            Ok(status) if status.success() => {}
+            Ok(status) => {
+                eprintln!("Could not launch dock application {desktop_id}: {status}")
+            }
+            Err(error) => eprintln!("Could not launch dock application {desktop_id}: {error}"),
+        }
+    });
 }
 
 #[derive(Clone, Copy, Default, PartialEq)]
@@ -273,6 +411,7 @@ impl Layout {
 pub(super) enum Click {
     Icon(usize, bool),
     Window(u64, bool),
+    TogglePin(String),
 }
 
 fn window_action(id: u64, minimize: bool) {
@@ -340,6 +479,28 @@ impl Menu {
     }
 }
 
+#[derive(Clone, PartialEq)]
+struct PinMenu {
+    left: i32,
+    desktop_id: String,
+    pinned: bool,
+}
+
+impl PinMenu {
+    fn new(index: usize, layout: Layout, desktop_id: String, pinned: bool) -> Self {
+        let center = layout.pad + layout.step * index as i32 + layout.step / 2;
+        Self {
+            left: (center - PIN_MENU_WIDTH / 2).clamp(0, (layout.width - PIN_MENU_WIDTH).max(0)),
+            desktop_id,
+            pinned,
+        }
+    }
+
+    fn hit(&self, x: i32, y: i32) -> bool {
+        (self.left..self.left + PIN_MENU_WIDTH).contains(&x) && (0..PIN_MENU_HEIGHT).contains(&y)
+    }
+}
+
 pub(super) struct Dock {
     pub layer: LayerSurface,
     pub configured: bool,
@@ -352,6 +513,7 @@ pub(super) struct Dock {
     scale: f64,
     hover: Option<usize>,
     menu: Menu,
+    pin_menu: Option<PinMenu>,
     highlighted: Option<(u64, bool)>,
     scroll: usize,
     lift: Vec<f32>,
@@ -418,6 +580,7 @@ impl Dock {
             scale: 1.,
             hover: None,
             menu: Menu::default(),
+            pin_menu: None,
             highlighted: None,
             scroll: 0,
             lift: vec![],
@@ -437,8 +600,9 @@ impl Dock {
         if self.settings == settings {
             return;
         }
+        let visible = !settings.auto_hide || self.pointer_inside;
         self.settings = settings;
-        self.visible = !settings.auto_hide || self.pointer_inside;
+        self.visible = visible;
         self.hide_at = None;
         self.dirty = true;
     }
@@ -452,7 +616,11 @@ impl Dock {
         let old = self.hover;
         let previous = self.highlighted;
         let (x, y) = (event.position.0 as i32, event.position.1 as i32);
-        let over_menu = self.visible && y < self.layout.content_start && !self.menu.rows.is_empty();
+        let over_pin_menu = self.pin_menu.as_ref().is_some_and(|menu| menu.hit(x, y));
+        let over_menu = self.visible
+            && self.pin_menu.is_none()
+            && y < self.layout.content_start
+            && !self.menu.rows.is_empty();
         self.highlighted = if over_menu { self.menu.hit(x, y) } else { None };
         match event.kind {
             PointerEventKind::Leave { .. } => {
@@ -488,9 +656,42 @@ impl Dock {
                 self.dirty = true;
             }
             PointerEventKind::Press {
+                button: BTN_RIGHT, ..
+            } => {
+                self.menu = Menu::default();
+                self.highlighted = None;
+                self.pin_menu = hit.and_then(|index| {
+                    let entry = apps.entries.get(index)?;
+                    let desktop_id = entry.desktop_id.clone()?;
+                    Some(PinMenu::new(
+                        index,
+                        self.layout,
+                        desktop_id.clone(),
+                        apps.pinned_apps.contains(&desktop_id),
+                    ))
+                });
+                self.dirty = true;
+                return None;
+            }
+            PointerEventKind::Press {
                 button: button @ (BTN_LEFT | BTN_MIDDLE),
                 ..
             } => {
+                if button == BTN_LEFT {
+                    let toggle_pin = self
+                        .pin_menu
+                        .as_ref()
+                        .filter(|menu| over_pin_menu && menu.hit(x, y))
+                        .map(|menu| menu.desktop_id.clone());
+                    if let Some(desktop_id) = toggle_pin {
+                        self.pin_menu = None;
+                        self.dirty = true;
+                        return Some(Click::TogglePin(desktop_id));
+                    }
+                }
+                if self.pin_menu.take().is_some() {
+                    self.dirty = true;
+                }
                 if let Some((id, control)) = self.highlighted {
                     let minimize = control && apps.can_minimize && !apps.minimized.contains(&id);
                     return Some(Click::Window(id, minimize));
@@ -538,6 +739,7 @@ impl Dock {
             self.hide_at = None;
             self.visible = false;
             self.hover = None;
+            self.pin_menu = None;
             self.dirty = true;
         } else {
             hide_pending = self.hide_at.is_some();
@@ -547,16 +749,29 @@ impl Dock {
         self.hover = self.hover.filter(|&i| i < layout.count && self.visible);
         let mut menu_changed = false;
         if self.dirty || self.output_width != output {
-            let menu = self
-                .hover
-                .map(|i| Menu::new(apps, i, layout, self.scroll))
-                .unwrap_or_default();
+            let menu = if self.pin_menu.is_some() {
+                Menu::default()
+            } else {
+                self.hover
+                    .map(|i| Menu::new(apps, i, layout, self.scroll))
+                    .unwrap_or_default()
+            };
             menu_changed = self.menu != menu;
             self.menu = menu;
         }
-        if !self.menu.rows.is_empty() {
+        let popup_height = self.pin_menu.as_ref().map_or_else(
+            || {
+                if self.menu.rows.is_empty() {
+                    0
+                } else {
+                    self.menu.height()
+                }
+            },
+            |_| PIN_MENU_HEIGHT,
+        );
+        if popup_height > 0 {
             // Grow upward, leaving the dock and its exclusive zone stationary.
-            let extra = self.menu.height() + 6 - layout.tip;
+            let extra = popup_height + 6 - layout.tip;
             layout.tip += extra;
             layout.content_start += extra;
             layout.height += extra;
@@ -625,6 +840,7 @@ impl Dock {
                 layout,
                 &self.lift,
                 &self.menu,
+                self.pin_menu.as_ref(),
                 self.highlighted,
                 theme,
                 scale as f32,
@@ -650,10 +866,12 @@ impl Dock {
             self.surface_width = surface_width;
             self.surface_height = surface_height;
         }
-        if changed || menu_changed || self.blur_set != cv.blur_rects {
+        if changed || menu_changed || self.dirty || self.blur_set != cv.blur_rects {
             if let Ok(region) = Region::new(compositor) {
                 if self.visible {
-                    if !self.menu.rows.is_empty() {
+                    if let Some(pin_menu) = &self.pin_menu {
+                        region.add(pin_menu.left, 0, PIN_MENU_WIDTH, PIN_MENU_HEIGHT + 1);
+                    } else if !self.menu.rows.is_empty() {
                         // Include the gap to keep the menu open on the way up from the icon.
                         region.add(self.menu.left, 0, self.menu.width, layout.content_start + 1);
                     }
@@ -718,6 +936,7 @@ fn draw(
     layout: Layout,
     lift: &[f32],
     menu: &Menu,
+    pin_menu: Option<&PinMenu>,
     highlighted: Option<(u64, bool)>,
     theme: ThemeKind,
     s: f32,
@@ -763,7 +982,7 @@ fn draw(
         let x = cx - size / 2;
         let y = offset + px((46. - t * 13.) * size_factor) - size / 2;
         let r = size as f32 * 0.235;
-        if i == PINS.len() {
+        if i == apps.pinned_apps.len() + 1 {
             cv.fill_rect(
                 Rect::new(
                     cx - px(step / 2.),
@@ -792,7 +1011,7 @@ fn draw(
                     Color(0xff000000 | c),
                 );
             }
-        } else if entry.id == "ferron-settings-cpui" {
+        } else if matches!(entry.id.as_str(), "ferron-settings-cpui" | "ferron-settings-cpui.desktop") {
             cv.fill_rounded_rect(bounds, r, Color::rgb(199, 204, 216));
             settings::draw_tinted_svg(cv, svgs, GEAR, x, y, size, Color::rgb(67, 75, 91));
         } else if let Some(pixels) = apps.icons.get_or_load(&entry.id, size as u32, r) {
@@ -801,6 +1020,8 @@ fn draw(
             cv.fill_rounded_rect(bounds, r, Color::rgb(68, 110, 182));
             let initial = entry
                 .id
+                .strip_suffix(".desktop")
+                .unwrap_or(&entry.id)
                 .rsplit('.')
                 .next()
                 .unwrap_or("")
@@ -832,6 +1053,9 @@ fn draw(
         }
     }
     if menu.rows.is_empty() {
+        if let Some(pin_menu) = pin_menu {
+            draw_pin_menu(cv, fonts, pin_menu, theme, s);
+        }
         return;
     }
     let x = px(menu.left as f32);
@@ -927,6 +1151,49 @@ fn draw(
             Color::rgba(145, 150, 160, 190),
         );
     }
+    if let Some(pin_menu) = pin_menu {
+        draw_pin_menu(cv, fonts, pin_menu, theme, s);
+    }
+}
+
+fn draw_pin_menu(cv: &mut Canvas<'_>, fonts: &mut Fonts, menu: &PinMenu, theme: ThemeKind, s: f32) {
+    let px = |value: f32| (value * s).round() as i32;
+    let dark = theme == ThemeKind::Black;
+    let text = if menu.pinned {
+        "Unpin from Dock"
+    } else {
+        "Pin to Dock"
+    };
+    let bounds = Rect::new(
+        px(menu.left as f32),
+        0,
+        px(PIN_MENU_WIDTH as f32),
+        px(PIN_MENU_HEIGHT as f32),
+    );
+    cv.fill_rounded_rect(
+        bounds,
+        10. * s,
+        if dark {
+            Color::rgba(32, 33, 39, 247)
+        } else {
+            Color::rgba(251, 251, 253, 248)
+        },
+    );
+    cv.stroke_rounded_rect(bounds, 10. * s, s, Color::rgba(160, 160, 167, 105));
+    let font = px(13.) as u16;
+    let text_width = fonts.measure(font, text).0;
+    fonts.draw(
+        cv,
+        bounds.x + (bounds.w - text_width) / 2,
+        px(23.),
+        font,
+        if dark {
+            Color::WHITE
+        } else {
+            Color::rgb(32, 35, 48)
+        },
+        text,
+    );
 }
 
 #[cfg(test)]
@@ -945,15 +1212,65 @@ mod tests {
             titles: HashMap::from([(8, "Editor".into())]),
             ..Default::default()
         });
-        assert_eq!(apps.entries.len(), PINS.len() + 1);
+        assert_eq!(
+            apps.entries.len(),
+            dock_settings::DEFAULT_PINNED_APPS.len() + 2
+        );
         assert_eq!(apps.label(3, Some(8)), "Editor");
         assert_eq!(apps.selected(3), Some(8));
         assert_eq!(apps.target(3), Some(11));
         apps.focused = Some(11);
         assert_eq!(apps.target(3), Some(8));
         apps.update(Windows::default());
-        assert_eq!(apps.entries.len(), PINS.len());
+        assert_eq!(
+            apps.entries.len(),
+            dock_settings::DEFAULT_PINNED_APPS.len() + 1
+        );
         assert_eq!(apps.target(3), None);
+    }
+
+    #[test]
+    fn pinned_desktop_app_ids_parse_and_validate() {
+        assert_eq!(
+            DockSettings::parse(
+                "pins_configured = true\npin = org.mozilla.firefox.desktop\npin = org.mozilla.firefox.desktop\n"
+            )
+            .unwrap()
+            .pinned_apps,
+            vec!["org.mozilla.firefox.desktop"]
+        );
+        assert!(DockSettings::parse("pin = ../firefox.desktop\n").is_err());
+    }
+
+    #[test]
+    fn running_desktop_apps_are_ordered_after_pins() {
+        let mut apps = Apps::default();
+        apps.pinned_apps.push("org.mozilla.firefox.desktop".into());
+        apps.applications.push(ApplicationInfo {
+            id: "org.mozilla.firefox.desktop".into(),
+            name: "Firefox".into(),
+            description: String::new(),
+            executable: "firefox".into(),
+            keywords: Vec::new(),
+            categories: Vec::new(),
+        });
+        apps.update(Windows {
+            apps: vec![(27, "firefox".into()), (31, "other".into())],
+            ..Default::default()
+        });
+
+        let firefox = apps
+            .entries
+            .iter()
+            .position(|entry| entry.desktop_id.as_deref() == Some("org.mozilla.firefox.desktop"))
+            .unwrap();
+        let other = apps
+            .entries
+            .iter()
+            .position(|entry| entry.id == "other")
+            .unwrap();
+        assert!(firefox < other);
+        assert_eq!(apps.entries[firefox].windows, vec![27]);
     }
     #[test]
     fn terminal_rows_target_individual_windows() {

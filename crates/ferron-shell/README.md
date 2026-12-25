@@ -7,20 +7,20 @@ that preference.
 
 ## Dock
 
-Each display has a centered dock above the bottom edge. The first six shortcuts
-open the Ferron launcher, Files (Nautilus), Google Chrome, Visual Studio Code,
-Alacritty and Ferron Settings. Additional running apps appear after the divider.
-A dot marks an open app and a wider mark indicates focus. Click an app to focus
-it or cycle through its windows. The dock follows the desktop theme.
+Each display has a centered dock. The launcher comes first, followed by pinned
+applications in your saved order. Other running apps appear after the divider.
+Hover over an app to choose an open window by title.
 
-Open **Settings → Desktop & Dock** to resize the dock from 60% to 140% (icons
-scale with it) or enable auto-hide. When auto-hide is enabled, move the pointer
-to the bottom edge to reveal the dock; it stays open while hovered and hides
-after the pointer leaves. Both preferences apply to every display immediately.
-The dock overlays the full output rather than the compositor's non-exclusive
-work area, and does not reserve workspace space in tiling or floating layouts.
-They are stored in `~/.config/ferron/dock.conf` (or
-`$XDG_CONFIG_HOME/ferron/dock.conf`) as `auto_hide` and `size_percent`.
+In **Settings → Desktop & Dock**, search **Available applications** and select
+**Pin**, or drag an app into **Pinned applications**. Drop it above or below
+another app to choose its position. Drag a pinned row to reorder it, or focus
+the row and press Alt + ↑ or Alt + ↓. Use the minus button to unpin an app.
+You can also right-click a dock icon to pin or unpin it.
+
+Adjust the dock size from 60% to 140% or enable auto-hide. Move the pointer
+to the bottom edge to reveal the dock. It overlays tiled and floating windows
+without resizing them. Changes apply to every display and are saved in
+`~/.config/ferron/dock.conf` (or `$XDG_CONFIG_HOME/ferron/dock.conf`).
 
 ## System tray
 
