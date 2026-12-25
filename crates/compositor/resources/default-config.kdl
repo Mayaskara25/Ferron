@@ -323,7 +323,7 @@ window-rule {
 
 // Keep the Ferron Shell bar, menu popup, and launcher translucent so their background can show blur.
 layer-rule {
-    match namespace="^ferron-(shell(-menu)?|launcher)$"
+    match namespace="^ferron-(shell(-menu)?|launcher|dock)$"
     background-effect {
         blur true
         xray false

@@ -4,16 +4,6 @@ This is a Ferron adaptation of [Plush 0.1.0](https://github.com/codethare/plush)
 
 ## Installation
 
-Run from the repository root. The shell runs the notification UI in a dedicated process with its own Wayland event loop. Disable any other notification daemon in compositor startup and stop its running instance before starting this unit. Ferron's default configuration includes the blur rule for the ferron-notifications layer.
+Run `bash crates/ferron-shell/update.sh` from the repository root. Ferron Shell owns the notification bus name. The renderer connects to Wayland on the first banner and releases its connection, fonts and buffers after the final exit animation. The updater retires the legacy standalone Ferron unit.
 
-```sh
-rtk cargo test --release --locked -p ferron-notifications
-rtk cargo build --release --locked -p ferron-shell
-install -Dm755 target/release/ferron-shell ~/.local/bin/ferron-shell
-install -Dm644 crates/ferron-shell/notifications/data/ferron-notifications.service ~/.config/systemd/user/ferron-notifications.service
-install -Dm644 crates/ferron-shell/notifications/data/org.freedesktop.Notifications.service ~/.local/share/dbus-1/services/org.freedesktop.Notifications.service
-systemctl --user daemon-reload
-systemctl --user enable --now ferron-notifications.service
-```
-
-The systemd user manager needs the compositor's WAYLAND_DISPLAY environment variable. The unit retries during startup. Sound uses paplay to play an embedded glass ping. Open `ferron-settings --notifications` for a preview, sound and Do Not Disturb. Use `ferron-shell --notifications dismiss all` to clear the visible stack.
+The systemd user manager needs the compositor's WAYLAND_DISPLAY environment variable. Sound uses paplay to play an embedded glass ping. Open `ferron-settings --notifications` for a preview, sound and Do Not Disturb. Use `ferron-shell --notifications dismiss all` to clear the visible stack.

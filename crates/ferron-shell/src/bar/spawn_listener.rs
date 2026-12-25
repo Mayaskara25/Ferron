@@ -29,6 +29,9 @@ pub fn spawn_system_services(
     media_tx: Sender<MediaUpdate>,
     theme_tx: Sender<Option<ThemeKind>>,
     menu_tx: Sender<Option<GlobalMenuSnapshot>>,
+    windows_tx: Sender<super::global_menu::Windows>,
+    tray_tx: Sender<Vec<super::tray::Item>>,
+    requests: tokio::sync::mpsc::Receiver<super::tray::Request>,
 ) -> (
     tokio::sync::mpsc::UnboundedSender<WifiToggleRequest>,
     tokio::sync::mpsc::UnboundedSender<ControlRequest>,
@@ -48,7 +51,7 @@ pub fn spawn_system_services(
         .name("ferron-shell".into())
         .spawn(move || {
             let runtime = tokio::runtime::Builder::new_current_thread()
-                .enable_time()
+                .enable_all()
                 .build()
                 .expect("failed to create Ferron services runtime");
 
@@ -60,7 +63,8 @@ pub fn spawn_system_services(
                     control_service(control_rx, control_result_tx),
                     media_service(media_tx, media_control_rx),
                     theme_service(theme_tx, initial_theme),
-                    global_menu_service(menu_tx),
+                    global_menu_service(menu_tx, windows_tx),
+                    super::tray::service(tray_tx, requests),
                 );
             });
         })

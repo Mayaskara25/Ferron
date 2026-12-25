@@ -14,6 +14,7 @@ pub enum HoverTarget {
     #[default]
     None,
     Menu(usize),
+    Tray(usize),
     Battery,
     Wifi,
     Settings,
@@ -39,12 +40,20 @@ fn right_item_bounds(
     (wifi, battery, settings)
 }
 
+fn tray_bounds(wifi: Rect, count: usize, scale: f32) -> impl Iterator<Item = Rect> {
+    let step = (26.0 * scale).round().max(1.) as i32;
+    let right = wifi.x - (9.0 * scale).round() as i32;
+    let slots = count.min(((right - (48.0 * scale) as i32) / step).max(0) as usize);
+    (0..slots).map(move |i| Rect::new(right - (slots - i) as i32 * step, 0, step, wifi.h))
+}
+
 pub fn menu_item_bounds(
     bar_width: i32,
     bar_height: i32,
     fonts: &mut Fonts,
     battery_info: Option<&BatteryInfo>,
     menu: &GlobalMenuSnapshot,
+    tray_count: usize,
     scale: f32,
 ) -> Vec<(usize, Rect)> {
     let padding = (12.0 * scale).round() as i32;
@@ -53,9 +62,12 @@ pub fn menu_item_bounds(
 
     let clock_width = clock::measure(fonts, scale);
     let battery_width = battery::content_width(fonts, battery_info, scale);
-    let (_, battery_bounds, _) =
-        right_item_bounds(bar_width, bar_height, clock_width, battery_width, scale);
-    let max_right = (battery_bounds.x - spacing).max(padding + logo_sz);
+    let (wifi, _, _) = right_item_bounds(bar_width, bar_height, clock_width, battery_width, scale);
+    let left = tray_bounds(wifi, tray_count, scale)
+        .next()
+        .unwrap_or(wifi)
+        .x;
+    let max_right = (left - spacing).max(padding + logo_sz);
 
     let font_px = (13.0 * scale).round().clamp(8.0, 256.0) as u16;
     let pill_pad_x = (8.0 * scale).round() as i32;
@@ -83,12 +95,21 @@ pub fn menu_anchor_logical_x(
     battery_info: Option<&BatteryInfo>,
     menu: &GlobalMenuSnapshot,
     index: usize,
+    tray_count: usize,
     scale: f32,
 ) -> Option<i32> {
-    menu_item_bounds(bar_phys_w, bar_phys_h, fonts, battery_info, menu, scale)
-        .into_iter()
-        .find(|(idx, _)| *idx == index)
-        .map(|(_, rect)| ((rect.x as f32 / scale.max(1.0)).round() as i32 - 8).max(4))
+    menu_item_bounds(
+        bar_phys_w,
+        bar_phys_h,
+        fonts,
+        battery_info,
+        menu,
+        tray_count,
+        scale,
+    )
+    .into_iter()
+    .find(|(idx, _)| *idx == index)
+    .map(|(_, rect)| ((rect.x as f32 / scale.max(1.0)).round() as i32 - 8).max(4))
 }
 
 pub fn battery_anchor_logical_x(
@@ -146,13 +167,22 @@ pub fn hover_target(
     fonts: &mut Fonts,
     battery_info: Option<&BatteryInfo>,
     menu: &GlobalMenuSnapshot,
+    tray_count: usize,
     scale: f32,
 ) -> HoverTarget {
     if x < 0.0 || x >= bar_width as f64 || y < 0.0 || y >= bar_height as f64 {
         return HoverTarget::None;
     }
 
-    for (idx, rect) in menu_item_bounds(bar_width, bar_height, fonts, battery_info, menu, scale) {
+    for (idx, rect) in menu_item_bounds(
+        bar_width,
+        bar_height,
+        fonts,
+        battery_info,
+        menu,
+        tray_count,
+        scale,
+    ) {
         if x >= rect.x as f64 && x < (rect.x + rect.w) as f64 {
             return HoverTarget::Menu(idx);
         }
@@ -164,6 +194,11 @@ pub fn hover_target(
     let (wifi_bounds, battery_bounds, settings_bounds) =
         right_item_bounds(bar_width, bar_height, clock_width, battery_width, scale);
 
+    if let Some(index) = tray_bounds(wifi_bounds, tray_count, scale)
+        .position(|r| x >= r.x as f64 && x < (r.x + r.w) as f64)
+    {
+        return HoverTarget::Tray(index);
+    }
     if x >= wifi_bounds.x as f64 && x < (wifi_bounds.x + wifi_bounds.w) as f64 {
         HoverTarget::Wifi
     } else if x >= battery_bounds.x as f64 && x < (battery_bounds.x + battery_bounds.w) as f64 {
@@ -183,6 +218,7 @@ pub fn draw(
     wifi_info: Option<&WifiInfo>,
     battery_info: Option<&BatteryInfo>,
     menu: &GlobalMenuSnapshot,
+    tray: &[super::tray::Item],
     open_menu: Option<usize>,
     scale: f32,
     hovered: HoverTarget,
@@ -197,7 +233,7 @@ pub fn draw(
     let logo_right = padding + logo_sz;
     ferron::draw(cv, svgs, logo_right, cv.h, scale);
 
-    let menu_bounds = menu_item_bounds(cv.w, cv.h, fonts, battery_info, menu, scale);
+    let menu_bounds = menu_item_bounds(cv.w, cv.h, fonts, battery_info, menu, tray.len(), scale);
     let font_px = (13.0 * scale).round().clamp(8.0, 256.0) as u16;
     let cap_h = fonts.cap_height(font_px);
     let baseline_y = ((cv.h as f32 + cap_h) * 0.5).round() as i32;
@@ -277,6 +313,17 @@ pub fn draw(
         );
     }
 
+    for (idx, bounds) in tray_bounds(wifi_bounds, tray.len(), scale).enumerate() {
+        if hovered == HoverTarget::Tray(idx) {
+            let inset = (3.0 * scale).round() as i32;
+            cv.fill_rounded_rect(
+                Rect::new(bounds.x, inset, bounds.w, cv.h - 2 * inset),
+                7.0 * scale,
+                Color::rgba(255, 255, 255, 36),
+            );
+        }
+        tray[idx].draw(cv, fonts, bounds, scale);
+    }
     wifi::draw(cv, svgs, wifi_right, cv.h, scale, wifi_info);
 
     // Battery
@@ -297,6 +344,34 @@ pub fn draw(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tray_hit_boxes_match_drawn_slots() {
+        for scale in [1., 1.25, 2.] {
+            let mut fonts = Fonts::new();
+            let (w, h) = ((1000. * scale) as i32, (28. * scale) as i32);
+            let clock = clock::measure(&mut fonts, scale);
+            let battery = battery::content_width(&mut fonts, None, scale);
+            let (wifi, _, _) = right_item_bounds(w, h, clock, battery, scale);
+            for (idx, r) in tray_bounds(wifi, 3, scale).enumerate() {
+                assert_eq!(
+                    hover_target(
+                        (r.x + r.w / 2) as f64,
+                        10.,
+                        w,
+                        h,
+                        &mut fonts,
+                        None,
+                        &GlobalMenuSnapshot::default(),
+                        3,
+                        scale
+                    ),
+                    HoverTarget::Tray(idx)
+                );
+            }
+            assert!(tray_bounds(wifi, usize::MAX, scale).all(|r| r.x >= 0 && r.x + r.w < wifi.x));
+        }
+    }
 
     #[test]
     fn settings_popup_centers_under_settings_icon() {

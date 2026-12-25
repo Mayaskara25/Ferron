@@ -17,5 +17,9 @@ trap 'rm -f "$tmp"' EXIT
 install -m755 "${CARGO_TARGET_DIR:-target}/release/ferron-shell" "$tmp"
 mv -f "$tmp" "$bin/ferron-shell"
 install -m644 crates/compositor/resources/ferron-shell.service "$units/"
+install -m644 crates/compositor/resources/ferron-desktop.target "$units/"
+install -Dm644 crates/ferron-shell/notifications/data/org.freedesktop.Notifications.service \
+    "${XDG_DATA_HOME:-$HOME/.local/share}/dbus-1/services/org.freedesktop.Notifications.service"
+bash crates/ferron-shell/notifications/migrate.sh
 systemctl --user daemon-reload
-systemctl --user try-restart ferron-shell.service ferron-notifications.service
+systemctl --user try-restart ferron-shell.service

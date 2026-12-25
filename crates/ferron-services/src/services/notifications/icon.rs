@@ -11,25 +11,38 @@ use std::{
 
 use super::model::Icon;
 
-fn icon_cache() -> &'static Mutex<HashMap<(String, String), Icon>> {
-    static CACHE: OnceLock<Mutex<HashMap<(String, String), Icon>>> = OnceLock::new();
+type IconCache = HashMap<(String, String), Option<Icon>>;
+fn icon_cache() -> &'static Mutex<IconCache> {
+    static CACHE: OnceLock<Mutex<IconCache>> = OnceLock::new();
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
 /// Resolve an icon for a notification. Only uses theme identifiers and desktop-entry
 /// icons under system/user data directories. Never opens an arbitrary client path.
 pub fn resolve(name: &str, app: &str) -> Icon {
+    resolve_app_icon(name, app).unwrap_or_else(fallback_bell_icon)
+}
+
+/// Tray items share the theme cache but supply their own fallback.
+pub fn resolve_app_icon(name: &str, app: &str) -> Option<Icon> {
+    if name.len() > 512 || app.len() > 512 {
+        return None;
+    }
     let key = (name.to_owned(), app.to_owned());
     if let Some(cached) = icon_cache().lock().unwrap().get(&key).cloned() {
         return cached;
     }
 
-    let resolved = resolve_app_icon(name, app).unwrap_or_else(fallback_bell_icon);
-    icon_cache().lock().unwrap().insert(key, resolved.clone());
+    let resolved = find_app_icon(name, app);
+    let mut cache = icon_cache().lock().unwrap();
+    if cache.len() >= 128 {
+        cache.clear();
+    }
+    cache.insert(key, resolved.clone());
     resolved
 }
 
-fn resolve_app_icon(name: &str, app: &str) -> Option<Icon> {
+fn find_app_icon(name: &str, app: &str) -> Option<Icon> {
     let mut candidates = Vec::new();
     let push_candidate = |list: &mut Vec<String>, candidate: String| {
         if !candidate.is_empty()
@@ -226,6 +239,12 @@ fn resolve_icon_file(icon_name: &str) -> Option<PathBuf> {
         "scalable/apps",
         "48x48/places",
         "scalable/places",
+        "scalable/status",
+        "22x22/status",
+        "24x24/status",
+        "16x16/status",
+        "symbolic/status",
+        "scalable/panel",
     ];
     let exts = ["png", "svg", "webp"];
 

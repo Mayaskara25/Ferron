@@ -66,8 +66,7 @@ ln -sfn ferron-settings "$prefix$HOME/.local/bin/ferron-settings-cpui"
 user_file 755 target/oo7/release/oo7-daemon "$HOME/.local/bin/oo7-daemon"
 for unit in "$res"/ferron-{desktop.target,services.service,shell.service} \
     crates/ferron-services/data/ferron-wallpaper.service \
-    "$settings"/integration/ferron-auth-agent.service \
-    crates/ferron-shell/notifications/data/ferron-notifications.service; do
+    "$settings"/integration/ferron-auth-agent.service; do
     user_file 644 "$unit" "$units/${unit##*/}"
 done
 user_file 644 crates/ferron-shell/notifications/data/org.freedesktop.Notifications.service "$data/dbus-1/services/org.freedesktop.Notifications.service"
@@ -104,8 +103,9 @@ if [[ -z $prefix ]]; then
         systemctl --user disable --now ferron-alerts.service
         rm "$units/ferron-alerts.service"
     fi
+    bash crates/ferron-shell/notifications/migrate.sh
     systemctl --user daemon-reload
-    systemctl --user try-restart ferron-services.service ferron-wallpaper.service
+    systemctl --user try-restart ferron-services.service ferron-wallpaper.service ferron-shell.service
     printf '%s\n' 'Installed Ferron. Save your work and reboot before choosing Ferron in SDDM.'
 else
     printf 'Staged Ferron in %s\n' "$prefix"

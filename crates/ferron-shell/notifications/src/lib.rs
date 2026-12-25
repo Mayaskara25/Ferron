@@ -3,11 +3,11 @@ mod config;
 mod render;
 mod ui;
 
-use std::time::Duration;
+use std::sync::{mpsc, Arc, Mutex};
 
 use calloop::{ping::make_ping, EventLoop};
 use calloop_wayland_source::WaylandSource;
-use ferron_services::services::notifications::{dbus, shared, Dismiss};
+use ferron_services::services::notifications::{dbus, shared, CloseRequest, Dismiss, Shared};
 use smithay_client_toolkit::{
     compositor::CompositorState,
     shell::wlr_layer::LayerShell,
@@ -16,7 +16,7 @@ use smithay_client_toolkit::{
 use wayland_client::{globals::registry_queue_init, Connection};
 
 const USAGE: &str = "\
-usage: ferron-shell --notifications              run the daemon
+usage: ferron-shell --notifications              start the shell notification service
        ferron-shell --notifications dismiss      close the notification on top of the stack
        ferron-shell --notifications dismiss all  close every notification on screen
        ferron-shell --notifications --help       print this
@@ -103,7 +103,15 @@ pub fn run() {
     let borrowed: Vec<&str> = args.iter().map(String::as_str).collect();
 
     match parse(&borrowed) {
-        Ok(Command::Daemon) => run_daemon(),
+        Ok(Command::Daemon) => {
+            if !std::process::Command::new("systemctl")
+                .args(["--user", "start", "ferron-shell.service"])
+                .status()
+                .is_ok_and(|s| s.success())
+            {
+                eprintln!("Could not start Ferron Shell");
+            }
+        }
         Ok(Command::Dismiss(what)) => {
             if let Err(err) = dbus::request_dismiss(what) {
                 eprintln!("ferron-notifications: {err}");
@@ -120,49 +128,66 @@ pub fn run() {
     }
 }
 
-fn run_daemon() {
-    // Before anything else: a configuration file that exists but is wrong should
-    // stop the daemon, not be quietly ignored.
-    let config = match config::load() {
-        Ok(config) => config,
-        Err(err) => {
-            eprintln!("ferron-notifications: {err}");
-            std::process::exit(1);
+/// Keep the bus endpoint alive, but release Wayland, fonts and buffers after
+/// the last card's exit animation. A bounded wake token covers startup/teardown races.
+pub fn start() {
+    let store = shared();
+    let (wake, pending) = mpsc::sync_channel(1);
+    let active = Arc::new(Mutex::new(None::<calloop::ping::Ping>));
+    let signal = active.clone();
+    let closed = dbus::spawn(store.clone(), move || {
+        let _ = wake.try_send(());
+        if let Some(ping) = signal.lock().unwrap().as_ref() {
+            ping.ping();
         }
-    };
+    });
+    std::thread::Builder::new()
+        .name("ferron-banners".into())
+        .spawn(move || {
+            while pending.recv().is_ok() {
+                if store.lock().unwrap().items.is_empty() {
+                    continue;
+                }
+                if let Err(err) = show_cards(store.clone(), closed.clone(), &active) {
+                    eprintln!("Could not show notification: {err}");
+                }
+                *active.lock().unwrap() = None;
+            }
+        })
+        .expect("start banner worker");
+}
 
-    let connection =
-        Connection::connect_to_env().expect("ferron-notifications: no Wayland compositor in this session");
-    let (globals, event_queue) =
-        registry_queue_init::<ui::Ui>(&connection).expect("ferron-notifications: could not read the Wayland registry");
+fn show_cards(
+    store: Shared,
+    closed: tokio::sync::mpsc::Sender<CloseRequest>,
+    active: &Mutex<Option<calloop::ping::Ping>>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let config = config::load().unwrap_or_else(|err| {
+        eprintln!("Ferron notification configuration: {err}");
+        config::Config::default()
+    });
+    let connection = Connection::connect_to_env()?;
+    let (globals, event_queue) = registry_queue_init::<ui::Ui>(&connection)?;
 
     let qh = event_queue.handle();
-    let compositor =
-        CompositorState::bind(&globals, &qh).expect("ferron-notifications: wl_compositor is unavailable");
-    let layer_shell = LayerShell::bind(&globals, &qh)
-        .expect("ferron-notifications: zwlr_layer_shell_v1 is unavailable (a wlroots compositor is required)");
-    let shm = Shm::bind(&globals, &qh).expect("ferron-notifications: wl_shm is unavailable");
+    let compositor = CompositorState::bind(&globals, &qh)?;
+    let layer_shell = LayerShell::bind(&globals, &qh)?;
+    let shm = Shm::bind(&globals, &qh)?;
 
     // Room for a spare buffer per card. memfd pages stay uncommitted until a card
     // actually paints them, so oversizing this costs address space, not memory.
     let pool_size = render::PANEL_W as usize * render::MAX_H as usize * 4 * render::MAX_CARDS * 2;
-    let pool = SlotPool::new(pool_size, &shm).expect("ferron-notifications: could not create the shm pool");
+    let pool = SlotPool::new(pool_size, &shm)?;
 
-    let mut event_loop: EventLoop<'static, ui::Ui> =
-        EventLoop::try_new().expect("ferron-notifications: could not create the event loop");
+    let mut event_loop: EventLoop<'static, ui::Ui> = EventLoop::try_new()?;
     let handle = event_loop.handle();
 
-    let (ping, ping_source) = make_ping().expect("ferron-notifications: could not create the wakeup source");
-    handle
-        .insert_source(ping_source, |_, _, ui: &mut ui::Ui| ui.sync())
-        .expect("ferron-notifications: could not register the wakeup source");
+    let (ping, ping_source) = make_ping()?;
+    handle.insert_source(ping_source, |_, _, ui: &mut ui::Ui| ui.sync())?;
 
-    WaylandSource::new(connection, event_queue)
-        .insert(handle.clone())
-        .expect("ferron-notifications: could not register the Wayland source");
+    WaylandSource::new(connection, event_queue).insert(handle.clone())?;
 
-    let store = shared();
-    let closed = dbus::spawn(store.clone(), move || ping.ping());
+    *active.lock().unwrap() = Some(ping);
 
     let mut ui = ui::Ui::new(
         qh,
@@ -178,9 +203,10 @@ fn run_daemon() {
     );
     ui.sync();
 
-    event_loop
-        .run(None::<Duration>, &mut ui, |_| {})
-        .expect("ferron-notifications: event loop failed");
+    while ui.has_cards() {
+        event_loop.dispatch(None, &mut ui)?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -191,7 +217,10 @@ mod tests {
     fn no_arguments_runs_the_daemon() {
         assert_eq!(parse(&[]), Ok(Command::Daemon));
         assert_eq!(parse(&["dismiss"]), Ok(Command::Dismiss(Dismiss::Newest)));
-        assert_eq!(parse(&["dismiss", "all"]), Ok(Command::Dismiss(Dismiss::All)));
+        assert_eq!(
+            parse(&["dismiss", "all"]),
+            Ok(Command::Dismiss(Dismiss::All))
+        );
     }
 
     /// A typo must not quietly start a second daemon.
@@ -210,28 +239,49 @@ mod tests {
         assert_eq!(parse(&["-V"]), Ok(Command::Version));
         assert_eq!(parse(&["--version"]), Ok(Command::Version));
         // They win over whatever follows rather than being taken as stray arguments.
-        assert_eq!(parse(&["--help", "dismiss"]), Ok(Command::Help(Topic::Plush)));
+        assert_eq!(
+            parse(&["--help", "dismiss"]),
+            Ok(Command::Help(Topic::Plush))
+        );
         assert_eq!(parse(&["--version", "junk"]), Ok(Command::Version));
     }
 
     #[test]
     fn a_subcommand_has_its_own_help() {
         assert_eq!(parse(&["dismiss", "-h"]), Ok(Command::Help(Topic::Dismiss)));
-        assert_eq!(parse(&["dismiss", "--help"]), Ok(Command::Help(Topic::Dismiss)));
+        assert_eq!(
+            parse(&["dismiss", "--help"]),
+            Ok(Command::Help(Topic::Dismiss))
+        );
         // Help still wins over a stray argument behind it.
-        assert_eq!(parse(&["dismiss", "--help", "all"]), Ok(Command::Help(Topic::Dismiss)));
+        assert_eq!(
+            parse(&["dismiss", "--help", "all"]),
+            Ok(Command::Help(Topic::Dismiss))
+        );
     }
 
     /// Everything after `--` is a word, so it can no longer be read as a flag.
     #[test]
     fn the_terminator_ends_flag_parsing() {
         assert_eq!(parse(&["--"]), Ok(Command::Daemon));
-        assert_eq!(parse(&["--", "dismiss"]), Ok(Command::Dismiss(Dismiss::Newest)));
-        assert_eq!(parse(&["dismiss", "--"]), Ok(Command::Dismiss(Dismiss::Newest)));
-        assert_eq!(parse(&["dismiss", "--", "all"]), Ok(Command::Dismiss(Dismiss::All)));
+        assert_eq!(
+            parse(&["--", "dismiss"]),
+            Ok(Command::Dismiss(Dismiss::Newest))
+        );
+        assert_eq!(
+            parse(&["dismiss", "--"]),
+            Ok(Command::Dismiss(Dismiss::Newest))
+        );
+        assert_eq!(
+            parse(&["dismiss", "--", "all"]),
+            Ok(Command::Dismiss(Dismiss::All))
+        );
 
         assert!(parse(&["--", "--help"]).is_err(), "a word, not the flag");
-        assert!(parse(&["dismiss", "--", "--help"]).is_err(), "a word, not the flag");
+        assert!(
+            parse(&["dismiss", "--", "--help"]).is_err(),
+            "a word, not the flag"
+        );
         assert!(parse(&["--", "--version"]).is_err());
     }
 
@@ -239,8 +289,14 @@ mod tests {
     #[test]
     fn the_error_names_the_argument_that_is_wrong() {
         let message = parse(&["dismiss", "all", "extra"]).unwrap_err();
-        assert!(message.contains("extra"), "blames the good argument: {message}");
-        assert!(!message.contains("\"all\""), "blames the good argument: {message}");
+        assert!(
+            message.contains("extra"),
+            "blames the good argument: {message}"
+        );
+        assert!(
+            !message.contains("\"all\""),
+            "blames the good argument: {message}"
+        );
 
         let message = parse(&["dismiss", "extra", "all"]).unwrap_err();
         assert!(message.contains("extra"), "{message}");
@@ -253,8 +309,16 @@ mod tests {
     /// The usage text is the help output, so every command has to be in the right one.
     #[test]
     fn usage_lists_every_command() {
-        for expected in ["ferron-shell --notifications dismiss", "ferron-shell --notifications dismiss all", "--help", "--version"] {
-            assert!(USAGE.contains(expected), "usage does not mention {expected}");
+        for expected in [
+            "ferron-shell --notifications dismiss",
+            "ferron-shell --notifications dismiss all",
+            "--help",
+            "--version",
+        ] {
+            assert!(
+                USAGE.contains(expected),
+                "usage does not mention {expected}"
+            );
         }
         assert!(DISMISS_USAGE.contains("ferron-shell --notifications dismiss all"));
         assert!(DISMISS_USAGE.contains("NotificationClosed"));

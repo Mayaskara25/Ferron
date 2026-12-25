@@ -5,6 +5,31 @@ is tiled or floating and changes only that window. **Theme** switches Ferron
 and the desktop color preference together. Applications choose whether to follow
 that preference.
 
+## Dock
+
+Each display has a centered dock above the bottom edge. The first six shortcuts
+open the Ferron launcher, Files (Nautilus), Google Chrome, Visual Studio Code,
+Alacritty and Ferron Settings. Additional running apps appear after the divider.
+A dot marks an open app and a wider mark indicates focus. Click an app to focus
+it or cycle through its windows. The dock follows the desktop theme.
+
+## System tray
+
+Ferron hosts StatusNotifierItem applications on the session bus and provides
+`org.kde.StatusNotifierWatcher` when no other watcher owns it. Active icons
+appear to the left of Wi-Fi. A red dot marks items that need attention.
+Passive items are hidden. Legacy XEmbed icons require a separate bridge.
+
+Left-click to activate an app or open its menu for menu-only items.
+Right-click for its DBusMenu or native context menu. Middle-click and scrolling
+are forwarded to the app. Available actions depend on the application.
+
+Check the host registration with
+`busctl --user get-property org.kde.StatusNotifierWatcher /StatusNotifierWatcher org.kde.StatusNotifierWatcher IsStatusNotifierHostRegistered`.
+To exercise registration, status updates, actions and removal using a temporary
+item, run `rtk cargo test -p ferron-shell --lib bar::tray::integration -- --ignored`
+from the repository root on a session bus.
+
 ## Screen recording
 
 Install [wl-screenrec](https://github.com/rosalyntg/wl-screenrec) and `slurp`

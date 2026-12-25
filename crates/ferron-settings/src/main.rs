@@ -1,6 +1,7 @@
 mod appearance;
 mod blur;
 mod credentials;
+mod desktop_dock;
 mod display;
 mod gallery;
 mod keybinds;
@@ -21,6 +22,7 @@ struct Settings {
     page: Page,
     search: String,
     appearance: appearance::AppearanceSettings,
+    desktop_dock: desktop_dock::DesktopDock,
     display: display::Display,
     gallery: gallery::Gallery,
     wifi: wifi::Wifi,
@@ -46,6 +48,7 @@ impl Default for Settings {
             bluetooth_enabled: false,
             animations: true,
             notifications: Default::default(),
+            desktop_dock: Default::default(),
             blur: Default::default(),
             users: Default::default(),
         }
@@ -144,7 +147,9 @@ impl Settings {
             Page::KeyboardShortcuts => {
                 self.keybinds.show(ui);
             }
-
+            Page::DesktopDock => {
+                self.desktop_dock.show(ui);
+            }
             Page::About => {
                 ui.heading("Ferron Desktop");
                 ui.text("Native Wayland desktop").muted();
@@ -180,7 +185,7 @@ fn main() -> Result<(), cpui::Error> {
         Some("--appearance") => Page::Appearance,
         Some("--users" | "--accounts") => Page::Users,
         Some("--keybinds" | "--keyboard-shortcuts") => Page::KeyboardShortcuts,
-
+        Some("--desktop-dock" | "--dock" | "--menubar") => Page::DesktopDock,
         _ => Page::Wifi,
     };
     cpui::run(

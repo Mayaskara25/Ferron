@@ -1,4 +1,5 @@
 mod osd;
+mod dock;
 use ferron_services::services::audio::volume::{AudioBackend, AudioState};
 use ferron_services::services::battery::model::BatteryInfo;
 use ferron_services::services::display::brightness::BrightnessBackend;
@@ -55,13 +56,17 @@ use crate::bar::components::wifi::{WifiInfo, WifiToggleRequest, WifiToggleResult
 use crate::bar::global_menu::{self, GlobalMenuSnapshot, MenuItem};
 use crate::bar::menu_popup::{self, PopupHit};
 use crate::bar::topbar::{self, BAR_HEIGHT, HoverTarget};
+use crate::bar::tray;
 use ferron_ui::font::Fonts;
 use ferron_ui::gfx::{Canvas, Color, Rect, SvgCache};
 
 const BTN_LEFT: u32 = 0x110;
+const BTN_RIGHT: u32 = 0x111;
+const BTN_MIDDLE: u32 = 0x112;
 const POPUP_SCALE_ID: u32 = u32::MAX;
 
 pub struct BarSurface {
+    dock: dock::Dock,
     pub output: wl_output::WlOutput,
     pub layer: LayerSurface,
     pub viewport: Option<WpViewport>,
@@ -80,6 +85,7 @@ pub struct BarSurface {
 pub struct MenuPopupSurface {
     pub bar_id: u32,
     pub menu_index: usize,
+    anchor_x: i32,
     kind: PopupKind,
     pub submenu_path: Vec<usize>,
     pub layer: LayerSurface,
@@ -101,6 +107,7 @@ pub struct MenuPopupSurface {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum PopupKind {
     GlobalMenu,
+    Tray,
     Battery,
     Settings,
 }
@@ -136,6 +143,9 @@ pub struct ShellApp {
     wifi_enabled_override: Option<bool>,
     quick: quick::Controls,
     pub menu: GlobalMenuSnapshot,
+    dock_apps: dock::Apps,
+    tray: Vec<tray::Item>,
+    tray_tx: tray::Tx,
     pub theme: ThemeKind,
     pub bar_hovered: HoverTarget,
     pub pointer: Option<wl_pointer::WlPointer>,
@@ -217,6 +227,7 @@ impl ShellApp {
             self.bars.insert(
                 id,
                 BarSurface {
+                    dock: dock::Dock::new(self, &output),
                     output,
                     layer,
                     viewport,
@@ -305,6 +316,7 @@ impl ShellApp {
             self.battery.as_ref(),
             &self.menu,
             menu_index,
+            self.tray.len(),
             bar.scale as f32,
         )
         .unwrap_or(12)
@@ -317,6 +329,54 @@ impl ShellApp {
             anchor_x,
             density,
         );
+    }
+
+    fn tray_press(&mut self, bar_id: u32, index: usize, button: u32, x: i32, y: i32) {
+        let Some(item) = self.tray.get(index) else {
+            return;
+        };
+        let address = item.address.clone();
+        let wants_menu = button == BTN_RIGHT || (button == BTN_LEFT && item.menu_only);
+        if wants_menu && !item.items.is_empty() {
+            if self.popup.as_ref().is_some_and(|p| {
+                p.kind == PopupKind::Tray && p.menu_index == index && p.bar_id == bar_id
+            }) {
+                self.close_popup();
+                return;
+            }
+            if let Some(path) = item.menu_path.clone() {
+                let _ = self
+                    .tray_tx
+                    .try_send((address, tray::Action::AboutToShow(path, 0)));
+            }
+            let bar = &self.bars[&bar_id];
+            let (w, h) = menu_popup::logical_size(&mut self.fonts, &item.items, false, 1.);
+            let density = self
+                .outputs
+                .info(&bar.output)
+                .and_then(|o| o.logical_size)
+                .map(|(width, height)| {
+                    menu_popup::density_to_fit(w, h, width - 8, height - bar.h - 8)
+                })
+                .unwrap_or(1.);
+            let size = menu_popup::logical_size(&mut self.fonts, &item.items, false, density);
+            let anchor = (x - size.0 / 2).clamp(4, (bar.w - size.0 - 4).max(4));
+            self.show_popup(bar_id, index, PopupKind::Tray, size, anchor, density);
+        } else {
+            // StatusNotifier uses desktop coordinates, while layer clicks are output-local.
+            let (left, top) = self.outputs.info(&self.bars[&bar_id].output)
+                .map(|output| output.logical_position.unwrap_or(output.location))
+                .unwrap_or_default();
+            let (x, y) = (x + left, y + top);
+            let action = match button {
+                BTN_MIDDLE => tray::Action::Secondary(x, y),
+                _ if wants_menu => tray::Action::Context(x, y),
+                BTN_LEFT => tray::Action::Activate(x, y),
+                _ => return,
+            };
+            self.close_popup();
+            let _ = self.tray_tx.try_send((address, action));
+        }
     }
 
     fn open_battery_popup(&mut self, bar_id: u32) {
@@ -395,6 +455,7 @@ impl ShellApp {
         if let Some(popup) = self.popup.as_mut() {
             if popup.bar_id == bar_id {
                 popup.menu_index = menu_index;
+                popup.anchor_x = anchor_x;
                 popup.kind = kind;
                 popup.submenu_path.clear();
                 popup.hovered = None;
@@ -442,6 +503,7 @@ impl ShellApp {
             .map(|mgr| mgr.get_background_effect(surf, &self.qh, ()));
 
         self.popup = Some(MenuPopupSurface {
+            anchor_x,
             bar_id,
             menu_index,
             kind,
@@ -468,14 +530,21 @@ impl ShellApp {
         let Some(popup) = self.popup.as_ref() else {
             return;
         };
-        if popup.kind != PopupKind::GlobalMenu {
+        if !matches!(popup.kind, PopupKind::GlobalMenu | PopupKind::Tray) {
             return;
         }
         let has_back = !popup.submenu_path.is_empty();
-        let items = active_popup_items(&self.menu, popup.menu_index, &popup.submenu_path).to_vec();
-        let density = popup.density;
+        let items = active_popup_items(&self.menu, &self.tray, popup).to_vec();
+        let Some(bar) = self.bars.get(&popup.bar_id) else { return; };
+        let (width, height) = menu_popup::logical_size(&mut self.fonts, &items, has_back, 1.);
+        let density = self.outputs.info(&bar.output).and_then(|o| o.logical_size)
+            .map(|(w,h)| menu_popup::density_to_fit(width, height, w - 8, h - bar.h - 8))
+            .unwrap_or(popup.density);
         let (lw, lh) = menu_popup::logical_size(&mut self.fonts, &items, has_back, density);
         if let Some(popup) = self.popup.as_mut() {
+            let left = popup.anchor_x.min((bar.w - lw - 4).max(4));
+            popup.layer.set_margin(menu_popup::top_margin_for_bar(), 0, 0, left);
+            popup.density = density;
             popup.w = lw;
             popup.h = lh;
             popup.hovered = None;
@@ -611,6 +680,7 @@ impl ShellApp {
                 self.wifi.as_ref(),
                 self.battery.as_ref(),
                 &self.menu,
+                &self.tray,
                 open_menu,
                 scale as f32,
                 self.bar_hovered,
@@ -710,10 +780,9 @@ impl ShellApp {
                         scale as f32,
                     );
                 }
-                PopupKind::GlobalMenu => {
+                PopupKind::GlobalMenu | PopupKind::Tray => {
                     let has_back = !popup.submenu_path.is_empty();
-                    let items =
-                        active_popup_items(&self.menu, popup.menu_index, &popup.submenu_path);
+                    let items = active_popup_items(&self.menu, &self.tray, &popup);
                     menu_popup::draw(
                         &mut cv,
                         &mut self.svgs,
@@ -768,13 +837,15 @@ impl ShellApp {
 
 fn active_popup_items<'a>(
     menu: &'a GlobalMenuSnapshot,
-    menu_index: usize,
-    submenu_path: &[usize],
+    tray: &'a [tray::Item],
+    popup: &MenuPopupSurface,
 ) -> &'a [MenuItem] {
-    let Some(mut cur) = menu.menus.get(menu_index).map(|m| m.items.as_slice()) else {
-        return &[];
-    };
-    for &idx in submenu_path {
+    let mut cur = match popup.kind {
+        PopupKind::Tray => tray.get(popup.menu_index).map(|i| i.items.as_slice()),
+        _ => menu.menus.get(popup.menu_index).map(|m| m.items.as_slice()),
+    }
+    .unwrap_or_default();
+    for &idx in &popup.submenu_path {
         let Some(item) = cur.get(idx) else {
             return &[];
         };
@@ -825,6 +896,9 @@ fn frame_hash(buf: &[u32], dims: [i32; 4]) -> u64 {
 pub fn run(
     battery_rx: channel::Channel<Option<BatteryInfo>>,
     menu_rx: channel::Channel<Option<GlobalMenuSnapshot>>,
+    windows_rx: channel::Channel<global_menu::Windows>,
+    tray_rx: channel::Channel<Vec<tray::Item>>,
+    tray_tx: tray::Tx,
     theme_rx: channel::Channel<Option<ThemeKind>>,
     wifi_rx: channel::Channel<Option<WifiInfo>>,
     wifi_toggle_tx: tokio::sync::mpsc::UnboundedSender<WifiToggleRequest>,
@@ -881,6 +955,9 @@ pub fn run(
         wifi_enabled_override: None,
         quick: quick::Controls::new(quick_tx),
         menu: GlobalMenuSnapshot::default(),
+        dock_apps: dock::Apps::default(),
+        tray: Vec::new(),
+        tray_tx,
         theme: ThemeKind::load_saved().expect("failed to load saved Ferron theme"),
         bar_hovered: HoverTarget::None,
         pointer: None,
@@ -1021,6 +1098,38 @@ pub fn run(
         })
         .expect("failed to insert media channel into calloop");
 
+    loop_handle.insert_source(windows_rx, |event, _, app| {
+        if let ChannelEvent::Msg(windows) = event {
+            app.dock_apps.update(windows);
+            for bar in app.bars.values_mut() { bar.dock.dirty = true; }
+        }
+    }).expect("dock window updates");
+    loop_handle
+        .insert_source(tray_rx, |event, _, app| {
+            if let ChannelEvent::Msg(items) = event {
+                if app.tray == items {
+                    return;
+                }
+                let mut resize = false;
+                if let Some(p) = app.popup.as_ref().filter(|p| p.kind == PopupKind::Tray) {
+                    let old = app.tray.get(p.menu_index);
+                    let new = items.get(p.menu_index);
+                    if old.map(|i| &i.address) != new.map(|i| &i.address)
+                        || new.is_none_or(|i| i.items.is_empty())
+                    {
+                        app.close_popup();
+                    } else {
+                        resize = old.map(|i| &i.items) != new.map(|i| &i.items);
+                    }
+                }
+                app.tray = items;
+                if resize {
+                    app.resize_popup_for_current_items();
+                }
+                app.mark_all_dirty();
+            }
+        })
+        .expect("failed to insert tray channel");
     loop_handle
         .insert_source(menu_rx, |event, _, app| {
             if let ChannelEvent::Msg(Some(snapshot)) = event {
@@ -1050,7 +1159,16 @@ pub fn run(
         .expect("failed to insert theme channel into calloop");
 
     loop {
-        let timeout = app.paint_osd();
+        let mut timeout = app.paint_osd();
+        let mut moving = false;
+        for bar in app.bars.values_mut() {
+            moving |= bar.dock.paint(&mut app.dock_apps, &app.shm, &app.compositor,
+                &mut app.fonts, &mut app.svgs, bar.w, bar.scale, app.theme);
+        }
+        if moving {
+            let frame = std::time::Duration::from_millis(16);
+            timeout = Some(timeout.unwrap_or(frame).min(frame));
+        }
         app.flush_all();
         event_loop
             .dispatch(timeout, &mut app)
@@ -1137,6 +1255,11 @@ impl LayerShellHandler for ShellApp {
         configure: LayerSurfaceConfigure,
         _: u32,
     ) {
+        if let Some(bar) = self.bars.values_mut().find(|b| &b.dock.layer == layer) {
+            bar.dock.configured = true;
+            bar.dock.dirty = true;
+            return;
+        }
         if let Some(osd) = self.osd.as_mut().filter(|o| &o.layer == layer) {
             osd.configured = true;
             osd.dirty = true;
@@ -1326,6 +1449,14 @@ impl PointerHandler for ShellApp {
                 self.slider_drag = None;
             }
 
+            if let Some(bar) = self.bars.values_mut().find(|b| b.dock.layer.wl_surface()==&event.surface) {
+                let clicked = bar.dock.pointer(&self.dock_apps, event);
+                if let Some(index) = clicked {
+                    self.close_popup();
+                    self.dock_apps.activate(index);
+                }
+                continue;
+            }
             let bar_id = self
                 .bars
                 .iter()
@@ -1343,18 +1474,20 @@ impl PointerHandler for ShellApp {
                     let bar = &self.bars[&bar_id];
                     (bar.w, bar.h, bar.scale)
                 };
+                let target = topbar::hover_target(
+                    event.position.0 * bar_scale,
+                    event.position.1 * bar_scale,
+                    (bar_w as f64 * bar_scale).round() as i32,
+                    (bar_h as f64 * bar_scale).round() as i32,
+                    &mut self.fonts,
+                    self.battery.as_ref(),
+                    &self.menu,
+                    self.tray.len(),
+                    bar_scale as f32,
+                );
                 match &event.kind {
                     PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } => {
-                        let next_hovered = topbar::hover_target(
-                            event.position.0 * bar_scale,
-                            event.position.1 * bar_scale,
-                            (bar_w as f64 * bar_scale).round() as i32,
-                            (bar_h as f64 * bar_scale).round() as i32,
-                            &mut self.fonts,
-                            self.battery.as_ref(),
-                            &self.menu,
-                            bar_scale as f32,
-                        );
+                        let next_hovered = target;
                         if self.bar_hovered != next_hovered {
                             self.bar_hovered = next_hovered;
                             self.mark_all_dirty();
@@ -1374,19 +1507,45 @@ impl PointerHandler for ShellApp {
                             self.mark_all_dirty();
                         }
                     }
-                    PointerEventKind::Press {
-                        button: BTN_LEFT, ..
+                    PointerEventKind::Axis {
+                        vertical,
+                        horizontal,
+                        ..
                     } => {
-                        let target = topbar::hover_target(
-                            event.position.0 * bar_scale,
-                            event.position.1 * bar_scale,
-                            (bar_w as f64 * bar_scale).round() as i32,
-                            (bar_h as f64 * bar_scale).round() as i32,
-                            &mut self.fonts,
-                            self.battery.as_ref(),
-                            &self.menu,
-                            bar_scale as f32,
-                        );
+                        if let HoverTarget::Tray(index) = target {
+                            for (axis, direction) in
+                                [(vertical, "vertical"), (horizontal, "horizontal")]
+                            {
+                                let delta = if axis.value120 != 0 {
+                                    axis.value120
+                                } else if axis.discrete != 0 {
+                                    axis.discrete.saturating_mul(120)
+                                } else {
+                                    axis.absolute.round() as i32
+                                };
+                                if delta != 0 {
+                                    let _ = self.tray_tx.try_send((
+                                        self.tray[index].address.clone(),
+                                        tray::Action::Scroll(delta.saturating_neg(), direction),
+                                    ));
+                                }
+                            }
+                        }
+                    }
+                    PointerEventKind::Press { button, .. } => {
+                        if let HoverTarget::Tray(index) = target {
+                            self.tray_press(
+                                bar_id,
+                                index,
+                                *button,
+                                event.position.0 as i32,
+                                event.position.1 as i32,
+                            );
+                            continue;
+                        }
+                        if *button != BTN_LEFT {
+                            continue;
+                        }
                         match target {
                             HoverTarget::Menu(idx) => {
                                 if self.popup.as_ref().is_some_and(|p| {
@@ -1562,18 +1721,16 @@ impl PointerHandler for ShellApp {
                     }
                     continue;
                 }
-                Some(PopupKind::GlobalMenu) => {}
+                Some(PopupKind::GlobalMenu | PopupKind::Tray) => {}
                 None => continue,
             }
 
             match &event.kind {
                 PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } => {
-                    let (pw, ph, menu_index, submenu_path, density) = {
-                        let p = self.popup.as_ref().unwrap();
-                        (p.w, p.h, p.menu_index, p.submenu_path.clone(), p.density)
-                    };
-                    let has_back = !submenu_path.is_empty();
-                    let items = active_popup_items(&self.menu, menu_index, &submenu_path);
+                    let popup = self.popup.as_ref().unwrap();
+                    let (pw, ph, density) = (popup.w, popup.h, popup.density);
+                    let has_back = !popup.submenu_path.is_empty();
+                    let items = active_popup_items(&self.menu, &self.tray, popup);
                     let hit = menu_popup::hit_test(
                         event.position.0,
                         event.position.1,
@@ -1601,12 +1758,10 @@ impl PointerHandler for ShellApp {
                 PointerEventKind::Press {
                     button: BTN_LEFT, ..
                 } => {
-                    let (pw, ph, menu_index, submenu_path, density) = {
-                        let p = self.popup.as_ref().unwrap();
-                        (p.w, p.h, p.menu_index, p.submenu_path.clone(), p.density)
-                    };
-                    let has_back = !submenu_path.is_empty();
-                    let items = active_popup_items(&self.menu, menu_index, &submenu_path);
+                    let popup = self.popup.as_ref().unwrap();
+                    let (pw, ph, density) = (popup.w, popup.h, popup.density);
+                    let has_back = !popup.submenu_path.is_empty();
+                    let items = active_popup_items(&self.menu, &self.tray, popup);
                     let hit = menu_popup::hit_test(
                         event.position.0,
                         event.position.1,
@@ -1625,7 +1780,19 @@ impl PointerHandler for ShellApp {
                         }
                         Some(PopupHit::Item(idx)) => {
                             if let Some(item) = items.get(idx).cloned() {
+                                if !item.enabled {
+                                    continue;
+                                }
                                 if !item.children.is_empty() {
+                                    if popup.kind == PopupKind::Tray {
+                                        let entry = &self.tray[popup.menu_index];
+                                        if let Some(path) = entry.menu_path.clone() {
+                                            let _ = self.tray_tx.try_send((
+                                                entry.address.clone(),
+                                                tray::Action::AboutToShow(path, item.id),
+                                            ));
+                                        }
+                                    }
                                     if let Some(p) = self.popup.as_mut() {
                                         p.submenu_path.push(idx);
                                     }

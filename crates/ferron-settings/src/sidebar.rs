@@ -7,6 +7,7 @@ pub enum Page {
     Users,
     Credentials,
     Appearance,
+    DesktopDock,
     Wallpaper,
     Display,
     Wifi,
@@ -28,6 +29,12 @@ const PAGES: &[(Page, &str, IconName, u32)] = &[
     (Page::Users, "Users & Accounts", IconName::User, 0x858991),
     (Page::Credentials, "Passwords", IconName::Lock, 0x3478f6),
     (Page::Appearance, "Appearance", IconName::Palette, 0x555abb),
+    (
+        Page::DesktopDock,
+        "Desktop & Dock",
+        IconName::Monitor,
+        0x6865d9,
+    ),
     (Page::Display, "Displays", IconName::Monitor, 0x3a9bdd),
     (Page::Wallpaper, "Wallpaper", IconName::Image, 0x4285ee),
     (
@@ -97,6 +104,21 @@ fn matches_search(page: Page, label: &str, query: &str) -> bool {
 
         Page::About => &["about", "system", "information"],
 
+        Page::DesktopDock => &[
+            "desktop",
+            "dock",
+            "menubar",
+            "topbar",
+            "panel",
+            "taskbar",
+            "systemtray",
+            "statusbar",
+            "globalmenu",
+            "autohide",
+            "magnification",
+            "workspace",
+            "hotcorners",
+        ],
         _ => &[],
     };
 

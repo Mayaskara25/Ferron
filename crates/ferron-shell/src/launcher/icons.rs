@@ -13,6 +13,10 @@ pub struct AppIconCache {
 }
 
 impl AppIconCache {
+    pub(crate) fn retain(&mut self, keep: impl Fn(&str) -> bool) {
+        self.icon_paths.retain(|id, _| keep(id));
+        self.rasterized.retain(|(id, _), _| keep(id));
+    }
     /// Returns a cached premultiplied ARGB buffer (`size × size`) rendered with cover fit
     /// and rounded corners for `desktop_id`, or `None` if no icon file could be resolved.
     pub fn get_or_load(&mut self, desktop_id: &str, size: u32, radius: f32) -> Option<&[u32]> {

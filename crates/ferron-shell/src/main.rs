@@ -21,8 +21,12 @@ fn main() {
         return;
     }
 
+    ferron_notifications::start();
     let (battery_tx, battery_rx) = calloop::channel::channel();
     let (wifi_tx, wifi_rx) = calloop::channel::channel();
+    let (tray_tx, tray_rx) = calloop::channel::channel();
+    let (actions, requests) = tokio::sync::mpsc::channel(32);
+    let (windows_tx, windows_rx) = calloop::channel::channel();
     let (menu_tx, menu_rx) = calloop::channel::channel();
     let (theme_tx, theme_rx) = calloop::channel::channel();
 
@@ -39,11 +43,17 @@ fn main() {
         media_tx,
         theme_tx,
         menu_tx,
+        windows_tx,
+        tray_tx,
+        requests,
     );
 
     wayland::run(
         battery_rx,
         menu_rx,
+        windows_rx,
+        tray_rx,
+        actions,
         theme_rx,
         wifi_rx,
         wifi_toggle_tx,

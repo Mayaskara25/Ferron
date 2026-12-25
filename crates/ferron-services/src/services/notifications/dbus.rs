@@ -205,7 +205,7 @@ where
         .spawn(move || {
             if let Err(err) = run(store, on_notify, rx, control) {
                 eprintln!("ferron-notifications: D-Bus service stopped: {err}");
-                std::process::exit(1);
+                // Another notification host must never terminate the desktop shell.
             }
         })
         .expect("spawn notification D-Bus thread");

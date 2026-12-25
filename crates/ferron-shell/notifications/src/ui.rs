@@ -233,6 +233,8 @@ pub struct Ui {
 }
 
 impl Ui {
+    pub fn has_cards(&self) -> bool { !self.cards.is_empty() }
+
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         qh: QueueHandle<Ui>,

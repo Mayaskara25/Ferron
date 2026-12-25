@@ -191,7 +191,13 @@ async fn query_sender_pid(conn: &Connection, sender: &str) -> Option<u32> {
         .ok()
 }
 
-pub async fn global_menu_service(tx: Sender<Option<GlobalMenuSnapshot>>) {
+#[derive(Default, PartialEq, Clone)]
+pub struct Windows {
+    pub apps: Vec<(u64, String)>,
+    pub focused: Option<u64>,
+}
+
+pub async fn global_menu_service(tx: Sender<Option<GlobalMenuSnapshot>>, dock: Sender<Windows>) {
     let (ipc_tx, mut ipc_rx) = tokio::sync::mpsc::unbounded_channel::<()>();
 
     let windows: Arc<Mutex<HashMap<u64, IpcWindow>>> = Arc::new(Mutex::new(HashMap::new()));
@@ -205,7 +211,7 @@ pub async fn global_menu_service(tx: Sender<Option<GlobalMenuSnapshot>>) {
 
     tokio::spawn(async move {
         let result = tokio::task::spawn_blocking(move || {
-            run_ipc_stream(windows_ipc, focused_ipc, ipc_notify);
+            run_ipc_stream(windows_ipc, focused_ipc, ipc_notify, dock);
         })
         .await;
         if let Err(err) = result {
@@ -279,7 +285,9 @@ fn run_ipc_stream(
     windows: Arc<Mutex<HashMap<u64, IpcWindow>>>,
     focused_id: Arc<Mutex<Option<u64>>>,
     notify: tokio::sync::mpsc::UnboundedSender<()>,
+    dock: Sender<Windows>,
 ) {
+    let mut last = Windows::default();
     loop {
         let Some(path) = env::var_os("NIRI_SOCKET") else {
             std::thread::sleep(std::time::Duration::from_secs(2));
@@ -349,6 +357,14 @@ fn run_ipc_stream(
                     IpcEvent::Other => {}
                 }
                 if changed {
+                    let mut apps: Vec<_> = windows.lock().unwrap().values()
+                        .filter_map(|w| Some((w.id, w.app_id.clone()?))).collect();
+                    apps.sort_unstable_by_key(|w| w.0);
+                    let next = Windows { apps, focused: *focused_id.lock().unwrap() };
+                    if last != next {
+                        last = next;
+                        let _ = dock.send(last.clone());
+                    }
                     let _ = notify.send(());
                 }
             }
@@ -569,7 +585,7 @@ fn parse_dbus_item(raw: &OwnedVariant, service: &str, path: &str) -> Option<Menu
     })
 }
 
-fn clean_mnemonic(s: &str) -> String {
+pub(super) fn clean_mnemonic(s: &str) -> String {
     s.replace("__", "\u{1}")
         .replace('_', "")
         .replace('\u{1}', "_")
