@@ -17,9 +17,10 @@ another app to choose its position. Drag a pinned row to reorder it, or focus
 the row and press Alt + ↑ or Alt + ↓. Use the minus button to unpin an app.
 You can also right-click a dock icon to pin or unpin it.
 
-Adjust the dock size from 60% to 140% or enable auto-hide. Move the pointer
-to the bottom edge to reveal the dock. It overlays tiled and floating windows
-without resizing them. Changes apply to every display and are saved in
+Adjust the dock size from 60% to 140%. An always-visible dock reserves space
+at the bottom of each display. With auto-hide enabled, move the pointer to the
+bottom edge to reveal the dock over windows without resizing them. Changes
+apply to every display and are saved in
 `~/.config/ferron/dock.conf` (or `$XDG_CONFIG_HOME/ferron/dock.conf`).
 
 ## System tray

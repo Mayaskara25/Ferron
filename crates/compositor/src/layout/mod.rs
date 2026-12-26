@@ -1221,10 +1221,19 @@ impl<W: LayoutElement> Layout<W> {
         if self.interactive_move.is_some() {
             return;
         }
-        let Some(ws) = self
-            .workspaces()
-            .find(|(_, _, w)| w.has_window(id))
-            .map(|(_, _, w)| w.id())
+        let Some((ws, origin)) =
+            self.workspaces()
+                .find(|(_, _, w)| w.has_window(id))
+                .map(|(mon, idx, w)| {
+                    let origin = mon
+                        .filter(|m| m.active_workspace_idx() == idx && !self.overview_open)
+                        .and_then(|m| {
+                            w.tiles_with_render_positions()
+                                .find(|(tile, _, visible)| *visible && tile.window().id() == id)
+                                .map(|(_, pos, _)| (m.output().clone(), pos))
+                        });
+                    (w.id(), origin)
+                })
         else {
             return;
         };
@@ -1233,6 +1242,9 @@ impl<W: LayoutElement> Layout<W> {
             window.set_activated(false);
             window.set_active_in_column(false);
             window.send_pending_configure();
+            if let Some(origin) = origin {
+                removed.tile.animate_dock(Some(origin));
+            }
             self.minimized.push((ws, removed));
         }
     }
@@ -1259,7 +1271,8 @@ impl<W: LayoutElement> Layout<W> {
         else {
             return;
         };
-        let (ws, t) = self.minimized.remove(idx);
+        let (ws, mut t) = self.minimized.remove(idx);
+        t.tile.animate_dock(None);
         // Empty dynamic workspaces may have been collected while minimized.
         let (idx, target) = match monitors.iter().position(|m| m.has_ws(ws)) {
             Some(i) => (
@@ -2809,6 +2822,12 @@ impl<W: LayoutElement> Layout<W> {
     pub fn advance_animations(&mut self) {
         let _span = tracy_client::span!("Layout::advance_animations");
 
+        for (_, removed) in &mut self.minimized {
+            if removed.tile.minimizing().is_some() {
+                removed.tile.advance_animations();
+            }
+        }
+
         let mut dnd_scroll = None;
         let mut is_dnd = false;
         if let Some(dnd) = &self.dnd {
@@ -2945,6 +2964,15 @@ impl<W: LayoutElement> Layout<W> {
     }
 
     pub fn are_animations_ongoing(&self, output: Option<&Output>) -> bool {
+        if self.minimized.iter().any(|(_, removed)| {
+            removed
+                .tile
+                .minimizing()
+                .is_some_and(|(out, _)| output.is_none_or(|o| o == out))
+        }) {
+            return true;
+        }
+
         // Keep advancing animations if we might need to scroll the view.
         if let Some(dnd) = &self.dnd {
             if output.is_none_or(|output| *output == dnd.output) {
@@ -5072,14 +5100,33 @@ impl<W: LayoutElement> Layout<W> {
         }
     }
 
-    pub fn render_interactive_move_for_output<R: NiriRenderer>(
+    pub fn render_transient_tiles_for_output<R: NiriRenderer>(
         &self,
-        ctx: RenderCtx<R>,
+        mut ctx: RenderCtx<R>,
         output: &Output,
         push: &mut dyn FnMut(RescaleRenderElement<TileRenderElement<R>>),
     ) {
         if self.update_render_elements_time != self.clock.now() {
             error!("clock moved between updating render elements and rendering");
+        }
+
+        // The workspace has already reflowed and these tiles no longer take
+        // input. Draw only the departing tiles, above their former neighbors.
+        for (_, removed) in &self.minimized {
+            let Some((out, pos)) = removed.tile.minimizing() else {
+                continue;
+            };
+            if out == output {
+                removed
+                    .tile
+                    .render(ctx.r(), pos, XrayPos::new(pos, 1.), false, &mut |elem| {
+                        push(RescaleRenderElement::from_element(
+                            elem,
+                            Point::from((0, 0)),
+                            1.,
+                        ));
+                    });
+            }
         }
 
         let Some(InteractiveMoveState::Moving(move_)) = &self.interactive_move else {

@@ -9,6 +9,7 @@ use smithay::backend::renderer::element::utils::{
 use smithay::backend::renderer::element::{Element as _, Kind, RenderElement};
 use smithay::backend::renderer::gles::{GlesRenderer, Uniform};
 use smithay::backend::renderer::Texture;
+use smithay::output::Output;
 use smithay::utils::{Logical, Point, Rectangle, Scale, Size};
 
 use crate::animation::Animation;
@@ -18,7 +19,15 @@ use crate::render_helpers::shader_element::ShaderRenderElement;
 use crate::render_helpers::shaders::{mat3_uniform, ProgramType, Shaders};
 
 #[derive(Debug)]
+pub(super) enum Motion {
+    Open,
+    Minimize(Output, Point<f64, Logical>),
+    Restore,
+}
+
+#[derive(Debug)]
 pub struct OpenAnimation {
+    pub(super) motion: Motion,
     anim: Animation,
     random_seed: f32,
     buffer: OffscreenBuffer,
@@ -34,10 +43,15 @@ niri_render_elements! {
 impl OpenAnimation {
     pub fn new(anim: Animation) -> Self {
         Self {
+            motion: Motion::Open,
             anim,
             random_seed: fastrand::f32(),
             buffer: OffscreenBuffer::default(),
         }
+    }
+
+    pub(super) fn dock_fraction(&self) -> Option<f64> {
+        (!matches!(self.motion, Motion::Open)).then(|| self.anim.clamped_value().clamp(0., 1.))
     }
 
     pub fn is_done(&self) -> bool {
@@ -51,6 +65,7 @@ impl OpenAnimation {
         renderer: &mut GlesRenderer,
         elements: &[impl RenderElement<GlesRenderer>],
         geo_size: Size<f64, Logical>,
+        view_size: Size<f64, Logical>,
         location: Point<f64, Logical>,
         scale: Scale<f64>,
         alpha: f32,
@@ -62,6 +77,27 @@ impl OpenAnimation {
             .buffer
             .render(renderer, scale, elements)
             .context("error rendering to offscreen buffer")?;
+
+        if let Some(t) = self.dock_fraction() {
+            // Shrink around the window center while moving toward the bottom
+            // of its own display. Reverse the same path when restoring.
+            let center = geo_size.to_point().downscale(2.);
+            let target = Point::new(view_size.w * 0.5, view_size.h);
+            let delta = target - (location + center);
+            let pos = location + Point::new(delta.x * t, delta.y * t * t);
+            let elem = elem.with_alpha(alpha * (1. - t.powi(4)) as f32);
+            let elem = RescaleRenderElement::from_element(
+                elem,
+                center.to_physical_precise_round(scale),
+                1. - 0.9 * t,
+            );
+            let elem = RelocateRenderElement::from_element(
+                elem,
+                pos.to_physical_precise_round(scale),
+                Relocate::Relative,
+            );
+            return Ok((elem.into(), data));
+        }
 
         if Shaders::get(renderer).program(ProgramType::Open).is_some() {
             // OffscreenBuffer renders with Transform::Normal and the scale that we passed, so we

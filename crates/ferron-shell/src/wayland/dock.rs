@@ -15,6 +15,7 @@ use std::{
 };
 
 const TIP: i32 = 36;
+const PANEL_TOP: i32 = 16;
 const HEIGHT: i32 = 80 + TIP;
 const PAD: i32 = 12;
 const STEP: i32 = 58;
@@ -392,7 +393,7 @@ impl Layout {
             count,
             pad,
             tip: scale(TIP),
-            content_start: scale(TIP + 16),
+            content_start: scale(TIP + PANEL_TOP),
             height: scale(HEIGHT),
         }
     }
@@ -565,7 +566,7 @@ impl Dock {
             EDGE_REVEAL_HEIGHT
         };
         layer.set_margin(0, 0, 0, 0);
-        layer.set_exclusive_zone(-1);
+        layer.set_exclusive_zone(exclusive_zone(&settings));
         layer.set_size(0, surface_height as u32);
         layer.commit();
         Self {
@@ -602,7 +603,8 @@ impl Dock {
         }
         let visible = !settings.auto_hide || self.pointer_inside;
         self.layer.set_layer(layer_for(settings.auto_hide));
-        // Commit now: a redraw with unchanged pixels would skip the commit.
+        self.layer.set_exclusive_zone(exclusive_zone(&settings));
+        // The mode can change while the pointer keeps the same surface visible.
         self.layer.commit();
         self.settings = settings;
         self.visible = visible;
@@ -859,7 +861,6 @@ impl Dock {
             });
             self.layer
                 .set_size(surface_width as u32, surface_height as u32);
-            self.layer.set_exclusive_zone(-1);
             if let Some(v) = &self.viewport {
                 v.set_destination(
                     if self.visible { layout.width } else { output },
@@ -928,6 +929,16 @@ fn layer_for(auto_hide: bool) -> Layer {
     }
 }
 
+// Reserve only the panel and bottom margin, in logical pixels. The space
+// above the icons for hover labels and window menus must never resize tiles.
+fn exclusive_zone(settings: &DockSettings) -> i32 {
+    if settings.auto_hide {
+        return -1;
+    }
+    let scaled = |v: i32| (v as f32 * settings.scale()).round() as i32;
+    scaled(HEIGHT) - scaled(TIP) - scaled(PANEL_TOP) + scaled(BOTTOM_GAP)
+}
+
 fn should_hide(
     auto_hide: bool,
     visible: bool,
@@ -959,7 +970,7 @@ fn draw(
     let scaled_px = |v: f32| px(v * size_factor);
     let dark = theme == ThemeKind::Black;
     let offset = px(layout.tip as f32);
-    let top = offset + scaled_px(16.);
+    let top = offset + scaled_px(PANEL_TOP as f32);
     let panel = Rect::new(
         0,
         top,
@@ -1362,6 +1373,20 @@ mod tests {
     fn only_an_auto_hiding_dock_uses_the_overlay_layer() {
         assert_eq!(layer_for(true), Layer::Overlay);
         assert_eq!(layer_for(false), Layer::Top);
+    }
+
+    #[test]
+    fn only_fixed_docks_reserve_the_scaled_panel_and_margin() {
+        for (size_percent, expected) in [(60, 43), (65, 47), (100, 72), (140, 101)] {
+            let mut settings = DockSettings {
+                size_percent,
+                auto_hide: false,
+                ..Default::default()
+            };
+            assert_eq!(exclusive_zone(&settings), expected);
+            settings.auto_hide = true;
+            assert_eq!(exclusive_zone(&settings), -1);
+        }
     }
 
     #[test]

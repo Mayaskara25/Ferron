@@ -4128,10 +4128,19 @@ fn minimize_restore_and_close() {
         layout.minimize_window(&2);
         assert!(layout.is_minimized(&2));
         assert!(layout.has_window(&2));
+        assert!(layout.minimized[0].1.tile.minimizing().is_some());
+        assert!(layout.are_animations_ongoing(None));
+        let now = layout.clock.now_unadjusted();
+        layout.clock.set_unadjusted(now + Duration::from_millis(300));
+        layout.advance_animations();
+        assert!(layout.minimized[0].1.tile.minimizing().is_none());
         assert_eq!(*layout.focus().unwrap().id(), 1);
         layout.activate_window(&2);
         assert!(!layout.is_minimized(&2));
         assert_eq!(*layout.focus().unwrap().id(), 2);
+        assert!(layout.are_animations_ongoing(None));
+        layout.clock.set_unadjusted(now + Duration::from_millis(600));
+        layout.advance_animations();
         layout.verify_invariants();
     }
     layout.minimize_window(&2);

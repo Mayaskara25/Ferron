@@ -7,17 +7,18 @@ use niri_config::{Color, CornerRadius, GradientInterpolation};
 use niri_ipc::WindowLayout;
 use smithay::backend::renderer::element::{Element, Kind};
 use smithay::backend::renderer::gles::GlesRenderer;
+use smithay::output::Output;
 use smithay::utils::{Logical, Point, Rectangle, Scale, Size};
 
 use super::focus_ring::{FocusRing, FocusRingRenderElement};
-use super::opening_window::{OpenAnimation, OpeningWindowRenderElement};
+use super::opening_window::{Motion, OpenAnimation, OpeningWindowRenderElement};
 use super::shadow::Shadow;
 use super::titlebar::{self, TitleBar};
 use super::{
     HitType, LayoutElement, LayoutElementRenderElement, LayoutElementRenderSnapshot, Options,
     SizeFrac, RESIZE_ANIMATION_THRESHOLD,
 };
-use crate::animation::{Animation, Clock};
+use crate::animation::{Animation, Clock, Curve};
 use crate::layout::SizingMode;
 use crate::niri_render_elements;
 use crate::render_helpers::background_effect::BackgroundEffectElement;
@@ -442,6 +443,7 @@ impl<W: LayoutElement> Tile<W> {
         if let Some(open) = &mut self.open_animation {
             if open.is_done() {
                 self.open_animation = None;
+                self.window().set_offscreen_data(None);
             }
         }
 
@@ -595,6 +597,48 @@ impl<W: LayoutElement> Tile<W> {
         offset += self.interactive_move_offset;
 
         offset
+    }
+
+    pub(super) fn minimizing(&self) -> Option<(&Output, Point<f64, Logical>)> {
+        match &self.open_animation.as_ref()?.motion {
+            Motion::Minimize(output, pos) => Some((output, *pos)),
+            _ => None,
+        }
+    }
+
+    pub(super) fn animate_dock(&mut self, origin: Option<(Output, Point<f64, Logical>)>) {
+        let (motion, to, disabled) = match origin {
+            Some((output, pos)) => (
+                Motion::Minimize(output, pos),
+                1.,
+                self.options.animations.window_close.anim.off,
+            ),
+            None => (
+                Motion::Restore,
+                0.,
+                self.options.animations.window_open.anim.off,
+            ),
+        };
+        let from = self
+            .open_animation
+            .take()
+            .and_then(|a| a.dock_fraction())
+            .unwrap_or(1. - to);
+        self.window().set_offscreen_data(None);
+        if disabled || self.clock.should_complete_instantly() || from == to {
+            return;
+        }
+        let duration = (240. * (to - from).abs()).ceil() as u64;
+        let mut transition = OpenAnimation::new(Animation::ease(
+            self.clock.clone(),
+            from,
+            to,
+            0.,
+            duration,
+            Curve::EaseOutQuad,
+        ));
+        transition.motion = motion;
+        self.open_animation = Some(transition);
     }
 
     pub fn start_open_animation(&mut self) {
@@ -1471,6 +1515,7 @@ impl<W: LayoutElement> Tile<W> {
                 ctx.renderer,
                 &elements,
                 self.animated_tile_size(),
+                self.view_size,
                 location,
                 scale,
                 tile_alpha,
