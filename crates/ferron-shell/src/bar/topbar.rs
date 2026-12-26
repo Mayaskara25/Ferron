@@ -216,6 +216,7 @@ pub fn draw(
     fonts: &mut Fonts,
     svgs: &mut SvgCache,
     wifi_info: Option<&WifiInfo>,
+    ethernet: bool,
     battery_info: Option<&BatteryInfo>,
     menu: &GlobalMenuSnapshot,
     tray: &[super::tray::Item],
@@ -324,7 +325,7 @@ pub fn draw(
         }
         tray[idx].draw(cv, fonts, bounds, scale);
     }
-    wifi::draw(cv, svgs, wifi_right, cv.h, scale, wifi_info);
+    wifi::draw(cv, svgs, wifi_right, cv.h, scale, wifi_info, ethernet);
 
     // Battery
     battery::draw(cv, fonts, svgs, battery_info, battery_right, cv.h, scale);

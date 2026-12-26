@@ -6,6 +6,7 @@ use crate::{
     bar::{
         components::{
             battery::battery_service,
+            ethernet::ethernet_service,
             media::{MediaRequest, MediaUpdate, media_service},
             settings_control::{ControlRequest, ControlResult, control_service},
             wifi::{
@@ -24,6 +25,7 @@ use crate::{
 pub fn spawn_system_services(
     battery_tx: Sender<Option<BatteryInfo>>,
     wifi_tx: Sender<Option<WifiInfo>>,
+    ethernet_tx: Sender<bool>,
     wifi_toggle_result_tx: Sender<WifiToggleResult>,
     control_result_tx: Sender<ControlResult>,
     media_tx: Sender<MediaUpdate>,
@@ -59,6 +61,7 @@ pub fn spawn_system_services(
                 tokio::join!(
                     battery_service(battery_tx),
                     wifi_service(wifi_tx),
+                    ethernet_service(ethernet_tx),
                     wifi_toggle_service(wifi_toggle_rx, wifi_toggle_result_tx),
                     control_service(control_rx, control_result_tx),
                     media_service(media_tx, media_control_rx),

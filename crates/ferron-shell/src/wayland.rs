@@ -141,6 +141,7 @@ pub struct ShellApp {
     pub svgs: SvgCache,
     pub battery: Option<BatteryInfo>,
     pub wifi: Option<WifiInfo>,
+    ethernet: bool,
     wifi_toggle_tx: tokio::sync::mpsc::UnboundedSender<WifiToggleRequest>,
     wifi_toggle_generation: u64,
     wifi_enabled_override: Option<bool>,
@@ -691,6 +692,7 @@ impl ShellApp {
                 &mut self.fonts,
                 &mut self.svgs,
                 self.wifi.as_ref(),
+                self.ethernet,
                 self.battery.as_ref(),
                 &self.menu,
                 &self.tray,
@@ -914,6 +916,7 @@ pub fn run(
     tray_tx: tray::Tx,
     theme_rx: channel::Channel<Option<ThemeKind>>,
     wifi_rx: channel::Channel<Option<WifiInfo>>,
+    ethernet_rx: channel::Channel<bool>,
     wifi_toggle_tx: tokio::sync::mpsc::UnboundedSender<WifiToggleRequest>,
     wifi_toggle_result_rx: channel::Channel<WifiToggleResult>,
     control_tx: tokio::sync::mpsc::UnboundedSender<ControlRequest>,
@@ -970,6 +973,7 @@ pub fn run(
         svgs: SvgCache::default(),
         battery: None,
         wifi: None,
+        ethernet: false,
         wifi_toggle_tx,
         wifi_toggle_generation: 0,
         wifi_enabled_override: None,
@@ -1060,6 +1064,14 @@ pub fn run(
             }
         })
         .expect("failed to insert wifi channel into calloop");
+    loop_handle
+        .insert_source(ethernet_rx, |event, _, app| {
+            if let ChannelEvent::Msg(ethernet) = event {
+                app.ethernet = ethernet;
+                app.mark_all_dirty();
+            }
+        })
+        .expect("failed to insert ethernet channel into calloop");
     loop_handle
         .insert_source(wifi_toggle_result_rx, |event, _, app| {
             if let ChannelEvent::Msg(result) = event {

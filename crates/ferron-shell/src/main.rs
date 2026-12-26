@@ -24,6 +24,7 @@ fn main() {
     ferron_notifications::start();
     let (battery_tx, battery_rx) = calloop::channel::channel();
     let (wifi_tx, wifi_rx) = calloop::channel::channel();
+    let (ethernet_tx, ethernet_rx) = calloop::channel::channel();
     let (tray_tx, tray_rx) = calloop::channel::channel();
     let (actions, requests) = tokio::sync::mpsc::channel(32);
     let (windows_tx, windows_rx) = calloop::channel::channel();
@@ -38,6 +39,7 @@ fn main() {
     let (wifi_toggle_tx, control_tx, media_control_tx) = spawn_listener::spawn_system_services(
         battery_tx,
         wifi_tx,
+        ethernet_tx,
         wifi_toggle_result_tx,
         control_result_tx,
         media_tx,
@@ -56,6 +58,7 @@ fn main() {
         actions,
         theme_rx,
         wifi_rx,
+        ethernet_rx,
         wifi_toggle_tx,
         wifi_toggle_result_rx,
         control_tx,

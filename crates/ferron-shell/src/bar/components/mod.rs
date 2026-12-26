@@ -1,3 +1,4 @@
+pub mod ethernet;
 pub mod ferron;
 pub mod battery;
 pub mod clock;
