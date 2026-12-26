@@ -870,7 +870,7 @@ async fn discover_kwallet_keyrings() -> Result<(), Box<dyn std::error::Error>> {
 
     let kdewallet = discovered
         .iter()
-        .find(|dk| dk.label == "Kdewallet")
+        .find(|dk| dk.label == "Imported passwords")
         .unwrap();
     assert!(
         !kdewallet.keyring.is_locked(),
@@ -925,7 +925,7 @@ async fn discover_kwallet_keyrings() -> Result<(), Box<dyn std::error::Error>> {
     // Verify the pending migration has the correct type
     let pending = service.pending_migrations.lock().await;
     let migration = pending.get("kdewallet").unwrap();
-    assert_eq!(migration.label(), "Kdewallet");
+    assert_eq!(migration.label(), "Imported passwords");
     assert_eq!(migration.alias(), "kdewallet");
     Ok(())
 }

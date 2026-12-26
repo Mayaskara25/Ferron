@@ -59,10 +59,8 @@ fn volume(tx: Sender<Level>) -> Option<()> {
                             volume_percent: ((100 * n + norm / 2) / norm).min(255) as u8,
                             muted: sink.mute,
                         };
-                        if previous
-                            .replace(Some(audio))
-                            .is_some_and(|old| old != audio)
-                        {
+                        // Publish the first sample too. WirePlumber often starts after the shell.
+                        if previous.replace(Some(audio)) != Some(audio) {
                             let _ = tx.send(Level::Sound(audio));
                         }
                     }
@@ -153,6 +151,7 @@ pub(super) fn install(handle: calloop::LoopHandle<'_, ShellApp>) {
     handle
         .insert_source(rx, |event, _, app| {
             if let ChannelEvent::Msg(level) = event {
+                let initial = matches!(level, Level::Sound(_)) && app.audio_state.is_none();
                 match level {
                     Level::Display(n) => app.brightness_percent = Some(n),
                     Level::Sound(state) => app.audio_state = Some(state),
@@ -161,7 +160,7 @@ pub(super) fn install(handle: calloop::LoopHandle<'_, ShellApp>) {
                 if let Some(popup) = app.popup.as_mut() {
                     popup.dirty = true;
                 }
-                app.show_osd(level);
+                if !initial { app.show_osd(level); }
             }
         })
         .expect("register hardware indicator");

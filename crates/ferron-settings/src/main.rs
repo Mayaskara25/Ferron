@@ -8,6 +8,7 @@ mod gallery;
 mod keybinds;
 mod notifications;
 mod sidebar;
+mod sound;
 mod users;
 
 #[path = "../../ferron-themes/src/wallpaper.rs"]
@@ -19,6 +20,7 @@ use cpui::{App, Appearance, Color, Options, Style, Theme, Ui};
 use sidebar::Page;
 
 struct Settings {
+    sound: sound::Sound,
     credentials: credentials::Credentials,
     page: Page,
     search: String,
@@ -39,6 +41,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             page: Page::Wifi,
+            sound: Default::default(),
             credentials: Default::default(),
             search: String::new(),
             appearance: Default::default(),
@@ -157,7 +160,8 @@ impl Settings {
                 ui.text("Built with Rust and CPUI");
             }
 
-            Page::Ethernet | Page::Sound | Page::Power => {
+            Page::Sound => self.sound.show(ui),
+            Page::Ethernet | Page::Power => {
                 ui.text("Settings coming soon").muted();
             }
         }

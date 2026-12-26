@@ -20,7 +20,7 @@ release . target -p ferron-shell -p ferron-services --bins
 release . target -p bustd --features glob-ignore
 release crates/stasis crates/stasis/target --bin stasis
 release crates/ferron-settings crates/ferron-settings/target --bins
-release crates/oo7 target/oo7 -p oo7-daemon --bin oo7-daemon
+release crates/oo7 target/oo7 -p oo7-daemon --bin oo7-daemon --no-default-features --features native_crypto
 (
     if [[ $(uname -m) == x86_64 ]]; then
         export BINDGEN_EXTRA_CLANG_ARGS="${BINDGEN_EXTRA_CLANG_ARGS:---target=x86_64-unknown-linux-gnu}"

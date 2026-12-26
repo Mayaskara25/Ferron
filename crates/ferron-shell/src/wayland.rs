@@ -414,6 +414,11 @@ impl ShellApp {
 
     fn open_settings_popup(&mut self, bar_id: u32) {
         self.quick.refresh();
+        // Recover from a missing sink during login or a device reconnect.
+        let _ = self.control_tx.send(ControlRequest {
+            generation: self.control_generation,
+            change: ControlChange::ReadVolume,
+        });
         let media_available = self
             .media_info
             .as_ref()

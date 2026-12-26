@@ -9,6 +9,7 @@ use tokio::sync::mpsc::UnboundedReceiver;
 pub enum ControlChange {
     Brightness(u8),
     Volume(u8),
+    ReadVolume,
 }
 
 #[derive(Debug)]
@@ -59,6 +60,7 @@ pub async fn control_service(
             ControlChange::Brightness(percent) => {
                 BrightnessBackend::set(percent).map(|state| ControlValue::Brightness(state.percent))
             }
+            ControlChange::ReadVolume => AudioBackend::get().map(ControlValue::Volume),
             ControlChange::Volume(percent) => {
                 AudioBackend::set_volume(percent).map(ControlValue::Volume)
             }

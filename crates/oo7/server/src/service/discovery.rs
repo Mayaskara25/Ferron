@@ -21,6 +21,10 @@ pub(crate) struct LoadedKeyring {
 }
 
 fn capitalize(name: &str) -> String {
+    // Preserve the original collection path for clients with saved item references.
+    if name == "kdewallet" {
+        return "Imported passwords".into();
+    }
     let mut chars = name.chars();
     match chars.next() {
         None => String::new(),

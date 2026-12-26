@@ -1,13 +1,17 @@
 mod desktop;
 mod session;
 
+fn raster_icon(bytes: &'static [u8], size: i32) -> Pixbuf {
+    Pixbuf::from_read(std::io::Cursor::new(bytes))
+        .unwrap()
+        .scale_simple(size, size, gtk::gdk_pixbuf::InterpType::Bilinear)
+        .unwrap()
+}
+
 fn icon_button(label: &str, bytes: &'static [u8]) -> gtk::Button {
     let button = gtk::Button::new();
     let row = gtk::Box::new(Orientation::Horizontal, 8);
-    let source = Pixbuf::from_read(std::io::Cursor::new(bytes)).unwrap();
-    let icon = source
-        .scale_simple(20, 20, gtk::gdk_pixbuf::InterpType::Bilinear)
-        .unwrap();
+    let icon = raster_icon(bytes, 20);
     row.add(&gtk::Image::from_pixbuf(Some(&icon)));
     row.add(&gtk::Label::new(Some(label)));
     button.add(&row);
@@ -139,14 +143,13 @@ fn main() {
     picker.set_tooltip_text(Some("Choose a desktop session"));
     let row = gtk::Box::new(Orientation::Horizontal, 9);
     let display = gtk::Label::new(Some("Ferron"));
-    let monitor = Pixbuf::from_read(std::io::Cursor::new(icon!("session"))).unwrap();
-    row.add(&gtk::Image::from_pixbuf(
-        monitor
-            .scale_simple(19, 19, gtk::gdk_pixbuf::InterpType::Bilinear)
-            .as_ref(),
-    ));
+    let logo = gtk::Image::from_pixbuf(Some(&raster_icon(icon!("ferron"), 18)));
+    let arrow = gtk::Image::from_pixbuf(Some(&raster_icon(icon!("chevron"), 14)));
+    logo.set_valign(Align::Center);
+    arrow.set_valign(Align::Center);
+    row.add(&logo);
     row.add(&display);
-    row.add(&gtk::Label::new(Some("⌃")));
+    row.add(&arrow);
     picker.add(&row);
     let pop = gtk::Popover::new(Some(&picker));
     pop.set_position(gtk::PositionType::Top);
@@ -155,9 +158,16 @@ fn main() {
         let option = gtk::Button::with_label(&desktop.name);
         let selection = selected.clone();
         let label = display.clone();
+        let logo = logo.clone();
         let menu = pop.downgrade();
         option.connect_clicked(move |_| {
             label.set_text(&desktop.name);
+            let svg = if desktop.id == "ferron" {
+                icon!("ferron")
+            } else {
+                icon!("session")
+            };
+            logo.set_from_pixbuf(Some(&raster_icon(svg, 18)));
             *selection.lock().unwrap() = desktop.clone();
             if let Some(menu) = menu.upgrade() {
                 menu.popdown();
