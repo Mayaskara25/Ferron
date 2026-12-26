@@ -9146,7 +9146,7 @@ impl Workspace {
             .w_full()
             .min_w_0()
             .h(px(theme::address_row_h(explorer_look)))
-            .when(explorer_look, |d| d.bg(p.address_bg))
+            .when(cfg!(target_os = "linux") || explorer_look, |d| d.bg(p.address_bg))
             .border_b_1().border_color(p.divider)
             .px(px(chrome.pad_x_px))
             .gap(px(chrome.gap_px))
@@ -11599,7 +11599,7 @@ impl Workspace {
         v_flex()
             .w(px(if self.sidebar_rail { RAIL_W } else { self.sidebar_w }))
             .h_full()
-            .when(explorer_look, |d| d.bg(p.sidebar_bg))
+            .when(cfg!(target_os = "linux") || explorer_look, |d| d.bg(p.sidebar_bg))
             .child(
                 v_flex()
                     .relative()

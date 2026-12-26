@@ -419,8 +419,11 @@ impl Palette {
 #[cfg(target_os = "linux")]
 fn apply_ferron_surfaces(p: &mut Palette) {
     p.window_bg = hexa(0x000000, 0.0);
-    p.titlebar_bg = hexa(0x000000, 0.0);
-    p.sidebar_bg = hexa(0x000000, 0.0);
+    // Match Settings on separate surfaces so the content tint never stacks on the sidebar.
+    let chrome = if p.dark { hexa(0x000000, 0.55) } else { hexa(0xFFFFFF, 0.66) };
+    p.titlebar_bg = chrome;
+    p.sidebar_bg = chrome;
+    p.address_bg = chrome;
     p.content_bg = if p.dark {
         hexa(0x000000, 0.78)
     } else {
@@ -847,11 +850,14 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn linux_surfaces_match_the_settings_opacities() {
-        for (dark, alpha, colour) in [(true, 0.78, 0x000000), (false, 0.85, 0xFFFFFF)] {
+        for (dark, tint, alpha, colour) in [(true, 0.55, 0.78, 0x000000), (false, 0.66, 0.85, 0xFFFFFF)] {
             let mut palette = if dark { Palette::black() } else { Palette::light() };
             super::apply_ferron_surfaces(&mut palette);
             assert_eq!(palette.window_bg.a, 0.0);
-            assert_eq!(palette.sidebar_bg.a, 0.0);
+            let chrome = gpui::Hsla { a: tint, ..hex(colour) };
+            assert_eq!(palette.sidebar_bg, chrome);
+            assert_eq!(palette.titlebar_bg, chrome);
+            assert_eq!(palette.address_bg, chrome);
             assert_eq!(palette.content_bg.a, alpha);
             assert_eq!(palette.content_bg, gpui::Hsla { a: alpha, ..hex(colour) });
         }

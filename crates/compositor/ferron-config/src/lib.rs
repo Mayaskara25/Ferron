@@ -657,6 +657,25 @@ mod tests {
     }
 
     #[test]
+    fn default_config_enables_blur_for_ferron_files() {
+        let config = Config::load_default();
+        let rule = config
+            .window_rules
+            .iter()
+            .find(|rule| {
+                rule.matches.iter().any(|m| {
+                    m.app_id
+                        .as_ref()
+                        .is_some_and(|app_id| app_id.0.is_match("com.rustyfiles.linux"))
+                })
+            })
+            .expect("Ferron Files has a default blur rule");
+
+        assert_eq!(rule.background_effect.blur, Some(true));
+        assert_eq!(rule.background_effect.xray, Some(false));
+    }
+
+    #[test]
     fn parse_ferron_launcher_hotkey() {
         let config = do_parse(
             r#"

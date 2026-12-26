@@ -321,6 +321,16 @@ window-rule {
     }
 }
 
+// Keep Ferron Files' dark and light translucent surfaces blurred.
+window-rule {
+    match app-id="^com\\.rustyfiles\\.linux$"
+    draw-border-with-background false
+    background-effect {
+        blur true
+        xray false
+    }
+}
+
 // Keep the Ferron Shell bar, menu popup, and launcher translucent so their background can show blur.
 layer-rule {
     match namespace="^ferron-(shell(-menu)?|launcher|dock)$"
