@@ -1,9 +1,3 @@
-use std::borrow::Cow;
-
-use gpui_kit::{AssetSource, Result, SharedString, assets};
-
-assets::icon_assets!(AdditionalIcons, [Wifi, EthernetPort]);
-
 pub const FERRON: &str = "assets/icons/ferron.svg";
 pub const SIDEBAR_APPEARANCE: &str = "assets/icons/sidebar/appearance.svg";
 pub const SIDEBAR_DISPLAY: &str = "assets/icons/sidebar/display.svg";
@@ -83,139 +77,153 @@ pub fn svg_data(path: &str) -> &'static [u8] {
     }
 }
 
-pub struct FerronAssets;
+#[cfg(feature = "gpui")]
+pub use gpui_source::*;
 
-impl AssetSource for FerronAssets {
-    fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
-        let local_icon = match path {
-            SIDEBAR_APPEARANCE
-            | FERRON
-            | SIDEBAR_DISPLAY
-            | SIDEBAR_WIFI
-            | SIDEBAR_ETHERNET
-            | SIDEBAR_WIFI_MENU
-            | SIDEBAR_ETHERNET_MENU
-            | WIFI_FULL
-            | WIFI_HALF
-            | WIFI_LOW
-            | WIFI_QUARTER
-            | WIFI_BAR_CONNECTED
-            | WIFI_BAR_DISCONNECTED
-            | BATTERY_EMPTY
-            | BATTERY_LOW
-            | BATTERY_HALF
-            | BATTERY_75
-            | BATTERY_FULL
-            | BATTERY_CHARGING
-            | SETTINGS
-            | MENU_LABEL
-            | BRIGHTNESS
-            | VOLUME_FULL
-            | MUTE
-            | BLUETOOTH
-            | BLUETOOTH_OFF
-            | MEDIA_PLAY
-            | MEDIA_PAUSE
-            | MEDIA_FAST_FORWARD
-            | MEDIA_FAST_BACKWARD
-            | MEDIA_SEARCH
-            | MEDIA_FILE
-            | MEDIA_FOLDER
-            | MEDIA_COPY
-            | MEDIA_APPS
-            | MEDIA_FINGERPRINT => Some(svg_data(path)),
-            _ => None,
-        };
-        if let Some(icon) = local_icon {
-            return Ok(Some(Cow::Borrowed(icon)));
-        }
+#[cfg(feature = "gpui")]
+mod gpui_source {
+    use std::borrow::Cow;
 
-        if let Some(asset) = AdditionalIcons.load(path)? {
-            return Ok(Some(asset));
-        }
+    use gpui_kit::{AssetSource, Result, SharedString, assets};
 
-        assets::Assets.load(path)
-    }
-
-    fn list(&self, path: &str) -> Result<Vec<SharedString>> {
-        let mut paths = assets::Assets.list(path)?;
-        paths.extend(AdditionalIcons.list(path)?);
-        paths.sort();
-        paths.dedup();
-        Ok(paths)
-    }
-}
-
-#[cfg(test)]
-mod tests {
     use super::*;
 
-    #[test]
-    fn loads_bundled_svg_assets() {
-        let assets = FerronAssets;
-        let paths = [
-            FERRON,
-            SIDEBAR_APPEARANCE,
-            SIDEBAR_DISPLAY,
-            SIDEBAR_WIFI,
-            SIDEBAR_ETHERNET,
-            SIDEBAR_WIFI_MENU,
-            SIDEBAR_ETHERNET_MENU,
-            WIFI_FULL,
-            WIFI_HALF,
-            WIFI_LOW,
-            WIFI_QUARTER,
-            WIFI_BAR_CONNECTED,
-            WIFI_BAR_DISCONNECTED,
-            BATTERY_EMPTY,
-            BATTERY_LOW,
-            BATTERY_HALF,
-            BATTERY_75,
-            BATTERY_FULL,
-            BATTERY_CHARGING,
-            SETTINGS,
-            MENU_LABEL,
-            BRIGHTNESS,
-            VOLUME_FULL,
-            MUTE,
-            BLUETOOTH,
-            BLUETOOTH_OFF,
-            MEDIA_PLAY,
-            MEDIA_PAUSE,
-            MEDIA_FAST_FORWARD,
-            MEDIA_FAST_BACKWARD,
-            MEDIA_SEARCH,
-            MEDIA_FILE,
-            MEDIA_FOLDER,
-            MEDIA_COPY,
-            MEDIA_APPS,
-            MEDIA_FINGERPRINT,
-        ];
+    assets::icon_assets!(AdditionalIcons, [Wifi, EthernetPort]);
 
-        for path in paths {
-            let svg = std::str::from_utf8(svg_data(path)).unwrap();
-            assert!(svg.starts_with("<svg "), "invalid SVG asset: {path}");
-            assert!(
-                svg.contains("<path") || svg.contains("<rect"),
-                "SVG has no drawable shape data: {path}"
-            );
-            assert!(
-                assets.load(path).unwrap().is_some(),
-                "missing SVG asset: {path}"
-            );
+    pub struct FerronAssets;
+
+    impl AssetSource for FerronAssets {
+        fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
+            let local_icon = match path {
+                SIDEBAR_APPEARANCE
+                | FERRON
+                | SIDEBAR_DISPLAY
+                | SIDEBAR_WIFI
+                | SIDEBAR_ETHERNET
+                | SIDEBAR_WIFI_MENU
+                | SIDEBAR_ETHERNET_MENU
+                | WIFI_FULL
+                | WIFI_HALF
+                | WIFI_LOW
+                | WIFI_QUARTER
+                | WIFI_BAR_CONNECTED
+                | WIFI_BAR_DISCONNECTED
+                | BATTERY_EMPTY
+                | BATTERY_LOW
+                | BATTERY_HALF
+                | BATTERY_75
+                | BATTERY_FULL
+                | BATTERY_CHARGING
+                | SETTINGS
+                | MENU_LABEL
+                | BRIGHTNESS
+                | VOLUME_FULL
+                | MUTE
+                | BLUETOOTH
+                | BLUETOOTH_OFF
+                | MEDIA_PLAY
+                | MEDIA_PAUSE
+                | MEDIA_FAST_FORWARD
+                | MEDIA_FAST_BACKWARD
+                | MEDIA_SEARCH
+                | MEDIA_FILE
+                | MEDIA_FOLDER
+                | MEDIA_COPY
+                | MEDIA_APPS
+                | MEDIA_FINGERPRINT => Some(svg_data(path)),
+                _ => None,
+            };
+            if let Some(icon) = local_icon {
+                return Ok(Some(Cow::Borrowed(icon)));
+            }
+
+            if let Some(asset) = AdditionalIcons.load(path)? {
+                return Ok(Some(asset));
+            }
+
+            assets::Assets.load(path)
         }
 
-        for icon in [
-            assets::IconName::Wifi,
-            assets::IconName::EthernetPort,
-            assets::IconName::Search,
-            assets::IconName::Close,
-        ] {
-            assert!(
-                assets.load(&icon.path()).unwrap().is_some(),
-                "missing icon asset: {}",
-                icon.path()
-            );
+        fn list(&self, path: &str) -> Result<Vec<SharedString>> {
+            let mut paths = assets::Assets.list(path)?;
+            paths.extend(AdditionalIcons.list(path)?);
+            paths.sort();
+            paths.dedup();
+            Ok(paths)
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn loads_bundled_svg_assets() {
+            let assets = FerronAssets;
+            let paths = [
+                FERRON,
+                SIDEBAR_APPEARANCE,
+                SIDEBAR_DISPLAY,
+                SIDEBAR_WIFI,
+                SIDEBAR_ETHERNET,
+                SIDEBAR_WIFI_MENU,
+                SIDEBAR_ETHERNET_MENU,
+                WIFI_FULL,
+                WIFI_HALF,
+                WIFI_LOW,
+                WIFI_QUARTER,
+                WIFI_BAR_CONNECTED,
+                WIFI_BAR_DISCONNECTED,
+                BATTERY_EMPTY,
+                BATTERY_LOW,
+                BATTERY_HALF,
+                BATTERY_75,
+                BATTERY_FULL,
+                BATTERY_CHARGING,
+                SETTINGS,
+                MENU_LABEL,
+                BRIGHTNESS,
+                VOLUME_FULL,
+                MUTE,
+                BLUETOOTH,
+                BLUETOOTH_OFF,
+                MEDIA_PLAY,
+                MEDIA_PAUSE,
+                MEDIA_FAST_FORWARD,
+                MEDIA_FAST_BACKWARD,
+                MEDIA_SEARCH,
+                MEDIA_FILE,
+                MEDIA_FOLDER,
+                MEDIA_COPY,
+                MEDIA_APPS,
+                MEDIA_FINGERPRINT,
+            ];
+
+            for path in paths {
+                let svg = std::str::from_utf8(svg_data(path)).unwrap();
+                assert!(svg.starts_with("<svg "), "invalid SVG asset: {path}");
+                assert!(
+                    svg.contains("<path") || svg.contains("<rect"),
+                    "SVG has no drawable shape data: {path}"
+                );
+                assert!(
+                    assets.load(path).unwrap().is_some(),
+                    "missing SVG asset: {path}"
+                );
+            }
+
+            for icon in [
+                assets::IconName::Wifi,
+                assets::IconName::EthernetPort,
+                assets::IconName::Search,
+                assets::IconName::Close,
+            ] {
+                assert!(
+                    assets.load(&icon.path()).unwrap().is_some(),
+                    "missing icon asset: {}",
+                    icon.path()
+                );
+            }
         }
     }
 }
