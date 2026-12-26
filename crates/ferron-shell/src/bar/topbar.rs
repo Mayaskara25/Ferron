@@ -33,7 +33,11 @@ fn right_item_bounds(
     let settings_size = (18.0 * scale).round() as i32;
     let settings_right = bar_width - padding - clock_width - spacing;
     let battery_right = settings_right - settings_size - spacing;
-    let wifi_right = battery_right - battery_width - spacing;
+    let wifi_right = if battery_width > 0 {
+        battery_right - battery_width - spacing
+    } else {
+        battery_right
+    };
     let settings = Rect::new(settings_right - settings_size, 0, settings_size, bar_height);
     let battery = Rect::new(battery_right - battery_width, 0, battery_width, bar_height);
     let wifi = Rect::new(wifi_right - icon_size, 0, icon_size, bar_height);
@@ -370,6 +374,25 @@ mod tests {
                 );
             }
             assert!(tray_bounds(wifi, usize::MAX, scale).all(|r| r.x >= 0 && r.x + r.w < wifi.x));
+        }
+    }
+
+    #[test]
+    fn missing_battery_leaves_no_gap() {
+        let absent = BatteryInfo::default();
+        for scale in [1., 1.25, 2.] {
+            let mut fonts = Fonts::new();
+            let (w, h) = ((1000. * scale) as i32, (28. * scale) as i32);
+            let clock = clock::measure(&mut fonts, scale);
+            let spacing = (16. * scale).round() as i32;
+
+            let width = battery::content_width(&mut fonts, Some(&absent), scale);
+            let (wifi, battery, settings) = right_item_bounds(w, h, clock, width, scale);
+            assert_eq!(battery.w, 0);
+            assert_eq!(wifi.x + wifi.w + spacing, settings.x);
+
+            // Unknown is not the same as missing.
+            assert!(battery::content_width(&mut fonts, None, scale) > 0);
         }
     }
 

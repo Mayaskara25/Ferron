@@ -1,4 +1,4 @@
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct BatteryInfo {
     pub present: bool,
     pub percentage: f64,
@@ -17,8 +17,9 @@ pub struct BatteryInfo {
     pub technology: u32,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub enum BatteryState {
+    #[default]
     Unknown,
     Charging,
     Discharging,
