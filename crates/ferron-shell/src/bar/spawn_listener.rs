@@ -8,6 +8,7 @@ use crate::{
             battery::battery_service,
             ethernet::ethernet_service,
             media::{MediaRequest, MediaUpdate, media_service},
+            quick::{BluetoothCommand, BluetoothEvent, bluetooth_service},
             settings_control::{ControlRequest, ControlResult, control_service},
             wifi::{
                 WifiInfo, WifiToggleRequest, WifiToggleResult, wifi_service, wifi_toggle_service,
@@ -27,6 +28,7 @@ pub fn spawn_system_services(
     wifi_tx: Sender<Option<WifiInfo>>,
     ethernet_tx: Sender<bool>,
     wifi_toggle_result_tx: Sender<WifiToggleResult>,
+    bluetooth_result_tx: Sender<BluetoothEvent>,
     control_result_tx: Sender<ControlResult>,
     media_tx: Sender<MediaUpdate>,
     theme_tx: Sender<Option<ThemeKind>>,
@@ -36,11 +38,14 @@ pub fn spawn_system_services(
     requests: tokio::sync::mpsc::Receiver<super::tray::Request>,
 ) -> (
     tokio::sync::mpsc::UnboundedSender<WifiToggleRequest>,
+    tokio::sync::mpsc::UnboundedSender<BluetoothCommand>,
     tokio::sync::mpsc::UnboundedSender<ControlRequest>,
     tokio::sync::mpsc::UnboundedSender<MediaRequest>,
 ) {
     let (wifi_toggle_tx, wifi_toggle_rx) =
         tokio::sync::mpsc::unbounded_channel::<WifiToggleRequest>();
+    let (bluetooth_tx, bluetooth_rx) =
+        tokio::sync::mpsc::unbounded_channel::<BluetoothCommand>();
     let (control_tx, control_rx) = tokio::sync::mpsc::unbounded_channel::<ControlRequest>();
     let (media_control_tx, media_control_rx) =
         tokio::sync::mpsc::unbounded_channel::<MediaRequest>();
@@ -63,6 +68,7 @@ pub fn spawn_system_services(
                     wifi_service(wifi_tx),
                     ethernet_service(ethernet_tx),
                     wifi_toggle_service(wifi_toggle_rx, wifi_toggle_result_tx),
+                    bluetooth_service(bluetooth_rx, bluetooth_result_tx),
                     control_service(control_rx, control_result_tx),
                     media_service(media_tx, media_control_rx),
                     theme_service(theme_tx, initial_theme),
@@ -73,5 +79,5 @@ pub fn spawn_system_services(
         })
         .expect("failed to spawn Ferron services thread");
 
-    (wifi_toggle_tx, control_tx, media_control_tx)
+    (wifi_toggle_tx, bluetooth_tx, control_tx, media_control_tx)
 }

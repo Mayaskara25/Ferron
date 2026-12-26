@@ -9,7 +9,7 @@ use ferron_ui::{
 
 use crate::{
     bar::components::wifi::{self, WifiInfo},
-    clients::media::MediaInfo,
+    clients::{bluetooth::BluetoothState, media::MediaInfo},
 };
 
 const POPUP_OUTER_PAD: i32 = 4;
@@ -250,6 +250,17 @@ pub fn draw_popup(
     }
     draw_control_card(cv, theme, card(12, 12, 156, 156), scale);
     draw_control_card(cv, theme, card(176, 12, 156, 74), scale);
+    let bt = bluetooth_tile(state.bluetooth);
+    let dim_icon = if dark {
+        Color::rgba(255, 255, 255, 110)
+    } else {
+        Color::rgba(24, 27, 33, 100)
+    };
+    let dim_detail = if dark {
+        Color::rgba(255, 255, 255, 115)
+    } else {
+        Color::rgba(24, 27, 33, 105)
+    };
     let rows = [
         (
             12,
@@ -258,18 +269,16 @@ pub fn draw_popup(
             "Wi-Fi",
             if wifi_on { ssid } else { "Off" },
             wifi_on.then_some(blue),
+            false,
         ),
         (
             12,
             90,
-            assets::BLUETOOTH,
+            bt.icon,
             "Bluetooth",
-            match state.bluetooth {
-                Some(true) => "On",
-                Some(false) => "Off",
-                None => "Unavailable",
-            },
-            (state.bluetooth == Some(true)).then_some(blue),
+            bt.detail,
+            bt.active.then_some(blue),
+            bt.dimmed,
         ),
         (
             12,
@@ -284,6 +293,7 @@ pub fn draw_popup(
                 "Choose area"
             },
             state.recording.then_some(red),
+            false,
         ),
         (
             176,
@@ -292,27 +302,28 @@ pub fn draw_popup(
             "Do Not Disturb",
             if state.quiet { "On" } else { "Off" },
             state.quiet.then_some(purple),
+            false,
         ),
     ];
-    for (x, cy, icon, title, detail, accent) in rows {
+    for (x, cy, icon, title, detail, accent, dimmed) in rows {
         cv.fill_rounded_rect(
             card(x + 10, cy - 15, 30, 30),
             15. * scale,
             accent.unwrap_or(off),
         );
-        draw_tinted_svg(
-            cv,
-            svgs,
-            icon,
-            px(x + 16),
-            px(cy - 9),
-            px(18),
-            if accent.is_some() { Color::WHITE } else { text },
-        );
+        let icon_color = if accent.is_some() {
+            Color::WHITE
+        } else if dimmed {
+            dim_icon
+        } else {
+            text
+        };
+        let detail_color = if dimmed { dim_detail } else { muted };
+        draw_tinted_svg(cv, svgs, icon, px(x + 16), px(cy - 9), px(18), icon_color);
         let left = px(x + 48);
         let label = fit(fonts, detail, false, px(12) as u16, px(100));
         fonts.draw_styled(cv, left, px(cy - 2), true, px(13) as u16, text, title);
-        fonts.draw(cv, left, px(cy + 14), px(12) as u16, muted, &label);
+        fonts.draw(cv, left, px(cy + 14), px(12) as u16, detail_color, &label);
     }
     let (mode, _, window_icon) = window_control(state.floating);
     for (x, icon, title, label) in [
@@ -497,6 +508,49 @@ pub(crate) fn glass_mode(theme: ThemeKind) -> GlassMode {
     match theme {
         ThemeKind::Black => GlassMode::Dark,
         ThemeKind::White => GlassMode::Light,
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct BluetoothTile {
+    icon: &'static str,
+    detail: &'static str,
+    active: bool,
+    dimmed: bool,
+}
+
+fn bluetooth_tile(state: BluetoothState) -> BluetoothTile {
+    match state {
+        BluetoothState::On => BluetoothTile {
+            icon: assets::BLUETOOTH,
+            detail: "On",
+            active: true,
+            dimmed: false,
+        },
+        BluetoothState::Off => BluetoothTile {
+            icon: assets::BLUETOOTH_OFF,
+            detail: "Off",
+            active: false,
+            dimmed: false,
+        },
+        BluetoothState::NoAdapter => BluetoothTile {
+            icon: assets::BLUETOOTH_OFF,
+            detail: "No adapter",
+            active: false,
+            dimmed: true,
+        },
+        BluetoothState::Unavailable => BluetoothTile {
+            icon: assets::BLUETOOTH_OFF,
+            detail: "Unavailable",
+            active: false,
+            dimmed: true,
+        },
+        BluetoothState::Unknown => BluetoothTile {
+            icon: assets::BLUETOOTH_OFF,
+            detail: "Checking…",
+            active: false,
+            dimmed: true,
+        },
     }
 }
 
@@ -723,7 +777,7 @@ mod tests {
             let mut pixels = vec![0xff777777; (w * h) as usize];
             let state = super::super::quick::State {
                 quiet: true,
-                bluetooth: Some(true),
+                bluetooth: BluetoothState::On,
                 floating: Some(false),
                 recording: theme == ThemeKind::White,
                 record_options: false,
@@ -788,6 +842,103 @@ mod tests {
         assert!(cancel_record_at(172., 162.));
         assert!(!region_record_at(172., 97.));
         assert!(!full_screen_record_at(172., 97.));
+    }
+
+    #[test]
+    fn bluetooth_tile_reflects_each_adapter_state() {
+        assert_eq!(
+            bluetooth_tile(BluetoothState::On),
+            BluetoothTile {
+                icon: assets::BLUETOOTH,
+                detail: "On",
+                active: true,
+                dimmed: false,
+            }
+        );
+        assert_eq!(
+            bluetooth_tile(BluetoothState::Off),
+            BluetoothTile {
+                icon: assets::BLUETOOTH_OFF,
+                detail: "Off",
+                active: false,
+                dimmed: false,
+            }
+        );
+        assert_eq!(
+            bluetooth_tile(BluetoothState::NoAdapter),
+            BluetoothTile {
+                icon: assets::BLUETOOTH_OFF,
+                detail: "No adapter",
+                active: false,
+                dimmed: true,
+            }
+        );
+        assert_eq!(
+            bluetooth_tile(BluetoothState::Unavailable),
+            BluetoothTile {
+                icon: assets::BLUETOOTH_OFF,
+                detail: "Unavailable",
+                active: false,
+                dimmed: true,
+            }
+        );
+        assert_eq!(
+            bluetooth_tile(BluetoothState::Unknown),
+            BluetoothTile {
+                icon: assets::BLUETOOTH_OFF,
+                detail: "Checking…",
+                active: false,
+                dimmed: true,
+            }
+        );
+    }
+
+    #[test]
+    fn bluetooth_icons_render_non_empty_pixels() {
+        let mut svgs = SvgCache::default();
+        for icon in [assets::BLUETOOTH, assets::BLUETOOTH_OFF] {
+            let pixels = svgs
+                .get_or_render(icon, assets::svg_data(icon), 18, 18)
+                .expect("bluetooth icon should render");
+            assert!(
+                pixels.iter().any(|&pixel| ((pixel >> 24) & 0xFF) != 0),
+                "bluetooth icon should have visible pixels: {icon}"
+            );
+        }
+    }
+
+    #[test]
+    fn bluetooth_unavailable_states_render_distinctly_from_off() {
+        let (w, h) = popup_size(false);
+        let render = |bluetooth: BluetoothState| {
+            let mut pixels = vec![0xff202020; (w * h) as usize];
+            let state = super::super::quick::State {
+                bluetooth,
+                ..Default::default()
+            };
+            draw_popup(
+                &mut Canvas::new(&mut pixels, w, h),
+                &mut Fonts::new(),
+                &mut SvgCache::default(),
+                ThemeKind::Black,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                state,
+                1.0,
+            );
+            pixels
+        };
+
+        let off = render(BluetoothState::Off);
+        let no_adapter = render(BluetoothState::NoAdapter);
+        let unavailable = render(BluetoothState::Unavailable);
+        assert_ne!(off, no_adapter);
+        assert_ne!(off, unavailable);
+        assert_ne!(no_adapter, unavailable);
     }
 
     #[test]

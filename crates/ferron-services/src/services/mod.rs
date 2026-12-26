@@ -2,6 +2,7 @@ pub mod appearance;
 pub mod applications;
 pub mod audio;
 pub mod battery;
+pub mod bluetooth;
 pub mod display;
 pub mod hardware;
 pub mod media;

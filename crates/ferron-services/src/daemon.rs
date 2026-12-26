@@ -6,6 +6,7 @@ use ferron_services::services::{
     appearance::{dbus::AppearanceService, manager::ThemeManager},
     applications::ApplicationsService,
     battery::{dbus::BatteryService, manager::BatteryManager},
+    bluetooth::{dbus::BluetoothService, manager::BluetoothManager},
     media::{dbus::MediaService, manager::MediaManager},
     network::{
         ethernet::EthernetService,
@@ -27,6 +28,10 @@ pub async fn start() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     // Initialize Battery.
     let battery_manager = Arc::new(BatteryManager::new());
     let battery_service = BatteryService::new(battery_manager);
+
+    // Initialize Bluetooth.
+    let bluetooth_manager = Arc::new(BluetoothManager::new().await?);
+    let bluetooth_service = BluetoothService::new(bluetooth_manager);
 
     // Initialize applications.
     let applications_service = ApplicationsService;
@@ -52,6 +57,12 @@ pub async fn start() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     connection
         .object_server()
         .at("/org/ferron/Battery", battery_service)
+        .await?;
+
+    // Register Bluetooth.
+    connection
+        .object_server()
+        .at("/org/ferron/Bluetooth", bluetooth_service)
         .await?;
 
     // Register applications.
