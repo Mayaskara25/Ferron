@@ -75,7 +75,17 @@ fn battery_icons(info: Option<&BatteryInfo>) -> (&'static str, Option<&'static s
     }
 }
 
+/// Whether the machine is known to have no battery, as opposed to not known yet.
+fn is_absent(info: Option<&BatteryInfo>) -> bool {
+    info.is_some_and(|info| !info.present)
+}
+
+/// Width of the battery item, or 0 if there is no battery to show.
 pub fn content_width(fonts: &mut Fonts, info: Option<&BatteryInfo>, scale: f32) -> i32 {
+    if is_absent(info) {
+        return 0;
+    }
+
     let percentage = match info {
         Some(info) if info.present => format!("{:.0}%", info.percentage),
         _ => "--".to_string(),
@@ -96,6 +106,10 @@ pub fn draw(
     bar_h: i32,
     scale: f32,
 ) {
+    if is_absent(info) {
+        return;
+    }
+
     let (icon, charging_icon, percentage) = match info {
         Some(info) if info.present => {
             let (icon, charging_icon) = battery_icons(Some(info));
