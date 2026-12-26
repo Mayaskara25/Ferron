@@ -2,7 +2,7 @@
 export XDG_CURRENT_DESKTOP=ferron
 export XDG_SESSION_DESKTOP=ferron
 
-# SDDM has already sourced the user's login environment. Keep the compositor
+# The login manager has started the user session. Keep the compositor
 # in its logind session so a dead session cannot leave a detached compositor
 # blocking the next sign-in. Do not run another interactive login shell here.
 if command -v systemctl >/dev/null 2>&1; then

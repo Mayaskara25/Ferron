@@ -1,0 +1,19 @@
+window { background: #152437; }
+label, entry { font-family: sans-serif; color: white; font-size: 13px; text-shadow: 0 1px 4px rgba(0,0,0,0.4); }
+#date { font-size: 24px; font-weight: 600; }
+#clock { font-size: 110px; font-weight: 600; letter-spacing: -5px; color: rgba(255,255,255,.92); margin-top: -10px; }
+entry, button {
+  color: white; background-image: none; background-color: rgba(8,13,24,.3);
+  border: 1px solid rgba(255,255,255,.22); border-radius: 22px;
+  padding: 2px 14px; min-height: 27px; box-shadow: none;
+}
+entry { min-height: 34px; font-size: 14px; background-color: rgba(255,255,255,.21); caret-color: white; }
+entry:focus { border-color: rgba(255,255,255,.66); }
+entry placeholder, entry image { color: rgba(255,255,255,.94); }
+button:hover, button:focus { background-color: rgba(255,255,255,.22); }
+#account { background: transparent; border: none; padding: 0; }
+#account label { font-size: 16px; font-weight: 600; }
+popover { background-color: rgba(22,26,35,.96); border: 1px solid rgba(255,255,255,.18); border-radius: 16px; padding: 8px; }
+popover button { min-width: 120px; background: transparent; border: none; border-radius: 10px; }
+popover button:hover, popover button:focus { background: rgba(255,255,255,.18); }
+button {min-height: 34px;}

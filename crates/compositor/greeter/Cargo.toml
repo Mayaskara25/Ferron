@@ -1,0 +1,19 @@
+[package]
+name = "ferron-greeter"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+
+[workspace]
+
+[dependencies]
+gtk = "0.18"
+greetd_ipc = { version = "0.10.3", features = ["sync-codec"] }
+zeroize = "1"
+
+[profile.release]
+opt-level = 1
+strip = true
+
+[build-dependencies]
+resvg = { version = "0.45", default-features = false }
