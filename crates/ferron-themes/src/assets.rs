@@ -11,6 +11,7 @@ pub const WIFI_LOW: &str = "assets/icons/wifi/wifi-low.svg";
 pub const WIFI_QUARTER: &str = "assets/icons/wifi/wifi-quater.svg";
 pub const WIFI_BAR_CONNECTED: &str = "assets/icons/wifi/wifi-bar-connected.svg";
 pub const WIFI_BAR_DISCONNECTED: &str = "assets/icons/wifi/wifi-bar-disconnected.svg";
+pub const ETHERNET_BAR: &str = "assets/icons/ethernet/ethernet-bar.svg";
 pub const BATTERY_EMPTY: &str = "assets/icons/battery/battery-empty.svg";
 pub const BATTERY_LOW: &str = "assets/icons/battery/battery-low.svg";
 pub const BATTERY_HALF: &str = "assets/icons/battery/battery-half.svg";
@@ -50,6 +51,7 @@ pub fn svg_data(path: &str) -> &'static [u8] {
         WIFI_QUARTER => include_bytes!("../assets/icons/wifi/wifi-quater.svg"),
         WIFI_BAR_CONNECTED => include_bytes!("../assets/icons/wifi/wifi-bar-connected.svg"),
         WIFI_BAR_DISCONNECTED => include_bytes!("../assets/icons/wifi/wifi-bar-disconnected.svg"),
+        ETHERNET_BAR => include_bytes!("../assets/icons/ethernet/ethernet-bar.svg"),
         BATTERY_EMPTY => include_bytes!("../assets/icons/battery/battery-empty.svg"),
         BATTERY_LOW => include_bytes!("../assets/icons/battery/battery-low.svg"),
         BATTERY_HALF => include_bytes!("../assets/icons/battery/battery-half.svg"),
@@ -108,6 +110,7 @@ mod gpui_source {
                 | WIFI_QUARTER
                 | WIFI_BAR_CONNECTED
                 | WIFI_BAR_DISCONNECTED
+                | ETHERNET_BAR
                 | BATTERY_EMPTY
                 | BATTERY_LOW
                 | BATTERY_HALF
@@ -174,6 +177,7 @@ mod gpui_source {
                 WIFI_QUARTER,
                 WIFI_BAR_CONNECTED,
                 WIFI_BAR_DISCONNECTED,
+                ETHERNET_BAR,
                 BATTERY_EMPTY,
                 BATTERY_LOW,
                 BATTERY_HALF,

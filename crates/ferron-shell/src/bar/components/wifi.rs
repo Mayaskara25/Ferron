@@ -1,7 +1,7 @@
 use std::time::{Duration, Instant};
 
 use crate::clients::wifi::{ConnectedNetwork, WifiClient, WifiNetwork};
-use ferron_themes::assets::{self, WIFI_BAR_CONNECTED, WIFI_BAR_DISCONNECTED};
+use ferron_themes::assets::{self, ETHERNET_BAR, WIFI_BAR_CONNECTED, WIFI_BAR_DISCONNECTED};
 use ferron_ui::gfx::{Canvas, SvgCache};
 use calloop::channel::Sender;
 use tokio::sync::mpsc::UnboundedReceiver;
@@ -167,19 +167,24 @@ pub fn draw(
     bar_h: i32,
     scale: f32,
     wifi: Option<&WifiInfo>,
+    ethernet: bool,
 ) {
     let icon_sz = (18.0 * scale).round().max(1.0) as i32;
 
     let x = right_x - icon_sz;
     let y = (bar_h - icon_sz) / 2;
 
-    let icon = wifi_icon(wifi);
+    let icon = network_icon(wifi, ethernet);
 
     if let Some(pixels) =
         svgs.get_or_render(icon, assets::svg_data(icon), icon_sz as u32, icon_sz as u32)
     {
         cv.blit_premul(x, y, icon_sz, icon_sz, pixels);
     }
+}
+
+fn network_icon(wifi: Option<&WifiInfo>, ethernet: bool) -> &'static str {
+    if ethernet { ETHERNET_BAR } else { wifi_icon(wifi) }
 }
 
 pub fn wifi_icon(wifi: Option<&WifiInfo>) -> &'static str {
@@ -217,5 +222,10 @@ mod tests {
         assert_eq!(wifi_icon(Some(&connected)), WIFI_BAR_CONNECTED);
         assert_eq!(wifi_icon(Some(&disconnected)), WIFI_BAR_DISCONNECTED);
         assert_eq!(wifi_icon(None), WIFI_BAR_DISCONNECTED);
+
+        for wifi in [Some(&connected), Some(&disconnected), None] {
+            assert_eq!(network_icon(wifi, true), ETHERNET_BAR);
+            assert_eq!(network_icon(wifi, false), wifi_icon(wifi));
+        }
     }
 }

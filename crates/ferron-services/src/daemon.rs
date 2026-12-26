@@ -7,7 +7,10 @@ use ferron_services::services::{
     applications::ApplicationsService,
     battery::{dbus::BatteryService, manager::BatteryManager},
     media::{dbus::MediaService, manager::MediaManager},
-    network::wifi::{dbus::WifiService, manager::WifiManager},
+    network::{
+        ethernet::EthernetService,
+        wifi::{dbus::WifiService, manager::WifiManager},
+    },
 };
 
 pub async fn start() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
@@ -35,6 +38,9 @@ pub async fn start() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     // Initialize Wi-Fi.
     let wifi_manager = Arc::new(WifiManager::new().await?);
     let wifi_service = WifiService::new(wifi_manager);
+
+    // Initialize Ethernet.
+    let ethernet_service = EthernetService::new().await?;
 
     // Register Appearance.
     connection
@@ -64,6 +70,12 @@ pub async fn start() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     connection
         .object_server()
         .at("/org/ferron/Network/Wifi", wifi_service)
+        .await?;
+
+    // Register Ethernet.
+    connection
+        .object_server()
+        .at("/org/ferron/Network/Ethernet", ethernet_service)
         .await?;
 
     crate::alerts::start();
