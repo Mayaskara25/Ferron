@@ -11,6 +11,7 @@ fn set_up() -> (Fixture, ClientId, WlSurface) {
     let mut f = Fixture::new();
     f.add_output(1, (1920, 1080));
     f.add_output(2, (1280, 720));
+    f.ferron().layout.toggle_all_windows_floating();
 
     let id = f.add_client();
     let window = f.client(id).create_window();
@@ -45,7 +46,7 @@ fn windowed_fullscreen() {
     let window = f.client(id).window(&surface);
     assert_snapshot!(
         window.format_recent_configures(),
-        @"size: 936 × 1048, bounds: 1888 × 1048, states: [Activated, Fullscreen]"
+        @"size: 936 × 1064, bounds: 1888 × 1064, states: [Activated, Fullscreen]"
     );
 
     let mapped = f.ferron().layout.windows().next().unwrap().1;
@@ -69,7 +70,7 @@ fn windowed_fullscreen() {
     let window = f.client(id).window(&surface);
     assert_snapshot!(
         window.format_recent_configures(),
-        @"size: 936 × 1048, bounds: 1888 × 1048, states: [Activated]"
+        @"size: 936 × 1064, bounds: 1888 × 1064, states: [Activated]"
     );
 
     let mapped = f.ferron().layout.windows().next().unwrap().1;
@@ -109,10 +110,10 @@ fn windowed_fullscreen_chain() {
     assert_snapshot!(
         window.format_recent_configures(),
         @r"
-    size: 936 × 1048, bounds: 1888 × 1048, states: [Activated, Fullscreen]
-    size: 936 × 1048, bounds: 1888 × 1048, states: [Activated]
-    size: 936 × 1048, bounds: 1888 × 1048, states: [Activated, Fullscreen]
-    size: 936 × 1048, bounds: 1888 × 1048, states: [Activated]
+    size: 936 × 1064, bounds: 1888 × 1064, states: [Activated, Fullscreen]
+    size: 936 × 1064, bounds: 1888 × 1064, states: [Activated]
+    size: 936 × 1064, bounds: 1888 × 1064, states: [Activated, Fullscreen]
+    size: 936 × 1064, bounds: 1888 × 1064, states: [Activated]
     "
     );
 
@@ -190,7 +191,7 @@ fn unfullscreen_before_fullscreen_ack_doesnt_prevent_view_offset_save_restore() 
     let window2 = f.client(id).window(&surface2);
     assert_snapshot!(
         window2.format_recent_configures(),
-        @"size: 1920 × 1080, bounds: 1888 × 1048, states: [Activated, Fullscreen]"
+        @"size: 1920 × 1080, bounds: 1888 × 1064, states: [Activated, Fullscreen]"
     );
     let (_, configure) = window2.configures_received.last().unwrap();
     window2.set_size(configure.size.0 as u16, configure.size.1 as u16);
@@ -205,7 +206,7 @@ fn unfullscreen_before_fullscreen_ack_doesnt_prevent_view_offset_save_restore() 
     let window2 = f.client(id).window(&surface2);
     assert_snapshot!(
         window2.format_recent_configures(),
-        @"size: 936 × 1048, bounds: 1888 × 1048, states: [Activated]"
+        @"size: 936 × 1064, bounds: 1888 × 1064, states: [Activated]"
     );
     window2.set_size(200, 200);
     window2.ack_last_and_commit();
@@ -231,7 +232,7 @@ fn interactive_move_unfullscreen_to_scrolling_restores_size() {
     // This should request a fullscreen size.
     assert_snapshot!(
         f.client(id).window(&surface).format_recent_configures(),
-        @"size: 1920 × 1080, bounds: 1888 × 1048, states: [Activated, Fullscreen]"
+        @"size: 1920 × 1080, bounds: 1888 × 1064, states: [Activated, Fullscreen]"
     );
 
     // Start an interactive move which causes an unfullscreen.
@@ -252,7 +253,7 @@ fn interactive_move_unfullscreen_to_scrolling_restores_size() {
     // This should request the tiled size.
     assert_snapshot!(
         f.client(id).window(&surface).format_recent_configures(),
-        @"size: 936 × 1048, bounds: 1920 × 1080, states: [Activated]"
+        @"size: 936 × 1064, bounds: 1920 × 1080, states: [Activated]"
     );
 }
 
@@ -271,7 +272,7 @@ fn interactive_move_unmaximize_to_scrolling_restores_size() {
     // This should request a maximized size.
     assert_snapshot!(
         f.client(id).window(&surface).format_recent_configures(),
-        @"size: 1920 × 1080, bounds: 1888 × 1048, states: [Activated, Maximized]"
+        @"size: 1920 × 1080, bounds: 1888 × 1064, states: [Activated, Maximized]"
     );
 
     // Start an interactive move which causes an unmaximize.
@@ -292,6 +293,6 @@ fn interactive_move_unmaximize_to_scrolling_restores_size() {
     // This should request the tiled size.
     assert_snapshot!(
         f.client(id).window(&surface).format_recent_configures(),
-        @"size: 936 × 1048, bounds: 1920 × 1080, states: [Activated]"
+        @"size: 936 × 1064, bounds: 1920 × 1080, states: [Activated]"
     );
 }

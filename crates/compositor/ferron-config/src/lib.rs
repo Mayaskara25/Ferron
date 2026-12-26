@@ -3087,9 +3087,10 @@ mod tests {
         let mut default_config = Config::load_default();
         let empty_config = Config::parse_mem("").unwrap();
 
-        // Some notable omissions: the default config has some window rules, and an empty config
-        // will not have any binds. Clear them out so they don't spam the diff.
+        // Some notable omissions: the default config has some window and layer rules, and an empty
+        // config will not have any binds. Clear them out so they don't spam the diff.
         default_config.window_rules.clear();
+        default_config.layer_rules.clear();
         default_config.binds.0.clear();
 
         assert_snapshot!(
@@ -3107,20 +3108,17 @@ mod tests {
         -            natural_scroll: false,
         +            natural_scroll: true,
 
-        -    spawn_at_startup: [],
-        +    spawn_at_startup: [
-        +        SpawnAtStartup {
-        +            command: [
-        +                "waybar",
-        +            ],
-        +        },
-        +    ],
-
         -                0.3333333333333333,
         +                0.33333,
 
         -                0.6666666666666666,
         +                0.66667,
+
+        -    prefer_no_csd: false,
+        +    prefer_no_csd: true,
+
+        -        skip_at_startup: false,
+        +        skip_at_startup: true,
         "#,
         );
     }

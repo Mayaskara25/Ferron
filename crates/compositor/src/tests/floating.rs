@@ -18,6 +18,7 @@ fn set_up_with_config(config: Config) -> (Fixture, ClientId, WlSurface) {
     let mut f = Fixture::with_config(config);
     f.add_output(1, (1920, 1080));
     f.add_output(2, (1280, 720));
+    f.ferron().layout.toggle_all_windows_floating();
 
     let id = f.add_client();
     let window = f.client(id).create_window();
@@ -358,7 +359,7 @@ fn restore_floating_size() {
     // We should get a tiling size configure.
     assert_snapshot!(
         f.client(id).window(&surface).format_recent_configures(),
-        @"size: 200 × 1048, bounds: 1888 × 1048, states: [Activated]"
+        @"size: 200 × 1064, bounds: 1888 × 1064, states: [Activated]"
     );
 
     // Resize as requested.
@@ -448,7 +449,7 @@ fn moving_to_floating_doesnt_cancel_resize() {
     // This should request the new size (500 ×).
     assert_snapshot!(
         f.client(id).window(&surface).format_recent_configures(),
-        @"size: 500 × 1048, bounds: 1888 × 1048, states: [Activated]"
+        @"size: 500 × 1064, bounds: 1888 × 1064, states: [Activated]"
     );
 
     // Before the window has a chance to respond, make it floating.
@@ -458,7 +459,7 @@ fn moving_to_floating_doesnt_cancel_resize() {
     // This should keep requesting the new size (500 ×).
     assert_snapshot!(
         f.client(id).window(&surface).format_recent_configures(),
-        @"size: 500 × 1048, bounds: 1920 × 1080, states: [Activated]"
+        @"size: 500 × 1064, bounds: 1920 × 1080, states: [Activated]"
     );
 }
 
@@ -486,7 +487,7 @@ fn interactive_move_unfullscreen_to_floating_restores_size() {
     // This should request a fullscreen size.
     assert_snapshot!(
         f.client(id).window(&surface).format_recent_configures(),
-        @"size: 1920 × 1080, bounds: 1888 × 1048, states: [Activated, Fullscreen]"
+        @"size: 1920 × 1080, bounds: 1888 × 1064, states: [Activated, Fullscreen]"
     );
 
     // Start an interactive move which causes an unfullscreen into floating.
@@ -535,7 +536,7 @@ fn interactive_move_unmaximize_to_floating_restores_size() {
     // This should request a maximized size.
     assert_snapshot!(
         f.client(id).window(&surface).format_recent_configures(),
-        @"size: 1920 × 1080, bounds: 1888 × 1048, states: [Activated, Maximized]"
+        @"size: 1920 × 1080, bounds: 1888 × 1064, states: [Activated, Maximized]"
     );
 
     // Start an interactive move which causes an unmaximize into floating.
@@ -781,7 +782,7 @@ fn interactive_move_restores_floating_size_when_set_to_floating() {
     // We should get a tiled size configure.
     assert_snapshot!(
         f.client(id).window(&surface).format_recent_configures(),
-        @"size: 200 × 1048, bounds: 1888 × 1048, states: [Activated]"
+        @"size: 200 × 1064, bounds: 1888 × 1064, states: [Activated]"
     );
 
     // Resize as requested.
@@ -809,7 +810,7 @@ fn interactive_move_restores_floating_size_when_set_to_floating() {
     // This shouldn't request any new size because interactive move targets tiling.
     assert_snapshot!(
         f.client(id).window(&surface).format_recent_configures(),
-        @"size: 200 × 1048, bounds: 1920 × 1080, states: [Activated]"
+        @"size: 200 × 1064, bounds: 1920 × 1080, states: [Activated]"
     );
 
     // Change interactive move to target floating.
@@ -838,6 +839,7 @@ fn floating_doesnt_store_fullscreen_size() {
     let mut f = Fixture::new();
     f.add_output(1, (1920, 1080));
     f.add_output(2, (1280, 720));
+    f.ferron().layout.toggle_all_windows_floating();
 
     // Open a window fullscreen.
     let id = f.add_client();
@@ -873,7 +875,7 @@ fn floating_doesnt_store_fullscreen_size() {
     // This should request the tiled size.
     assert_snapshot!(
         f.client(id).window(&surface).format_recent_configures(),
-        @"size: 1920 × 1048, bounds: 1888 × 1048, states: [Activated]"
+        @"size: 1920 × 1064, bounds: 1888 × 1064, states: [Activated]"
     );
 
     // Commit in response.
@@ -898,6 +900,7 @@ fn floating_doesnt_store_maximized_size() {
     let mut f = Fixture::new();
     f.add_output(1, (1920, 1080));
     f.add_output(2, (1280, 720));
+    f.ferron().layout.toggle_all_windows_floating();
 
     // Open a window maximized.
     let id = f.add_client();
@@ -933,7 +936,7 @@ fn floating_doesnt_store_maximized_size() {
     // This should request the tiled size.
     assert_snapshot!(
         f.client(id).window(&surface).format_recent_configures(),
-        @"size: 1920 × 1048, bounds: 1888 × 1048, states: [Activated]"
+        @"size: 1920 × 1064, bounds: 1888 × 1064, states: [Activated]"
     );
 
     // Commit in response.
@@ -1046,7 +1049,7 @@ fn unfullscreen_to_floating_doesnt_send_extra_configure() {
     // This should configure only once and not twice.
     assert_snapshot!(
         f.client(id).window(&surface).format_recent_configures(),
-        @"size: 936 × 1048, bounds: 1920 × 1080, states: [Activated]"
+        @"size: 936 × 1064, bounds: 1920 × 1080, states: [Activated]"
     );
 }
 
@@ -1073,7 +1076,7 @@ fn unmaximize_to_floating_doesnt_send_extra_configure() {
     // This should configure only once and not twice.
     assert_snapshot!(
         f.client(id).window(&surface).format_recent_configures(),
-        @"size: 936 × 1048, bounds: 1920 × 1080, states: [Activated]"
+        @"size: 936 × 1064, bounds: 1920 × 1080, states: [Activated]"
     );
 }
 
@@ -1101,7 +1104,7 @@ fn unfullscreen_to_same_size_floating() {
     // The fullscreen configure.
     assert_snapshot!(
         f.client(id).window(&surface).format_recent_configures(),
-        @"size: 1920 × 1080, bounds: 1888 × 1048, states: [Activated, Fullscreen]"
+        @"size: 1920 × 1080, bounds: 1888 × 1064, states: [Activated, Fullscreen]"
     );
 
     // Unfullscreen into floating.
@@ -1139,7 +1142,7 @@ fn unmaximize_to_same_size_floating() {
     // The maximize configure.
     assert_snapshot!(
         f.client(id).window(&surface).format_recent_configures(),
-        @"size: 1920 × 1080, bounds: 1888 × 1048, states: [Activated, Maximized]"
+        @"size: 1920 × 1080, bounds: 1888 × 1064, states: [Activated, Maximized]"
     );
 
     // Unmaximize into floating.
@@ -1180,7 +1183,7 @@ fn unfullscreen_to_same_size_windowed_fullscreen_floating() {
     // The fullscreen configure.
     assert_snapshot!(
         f.client(id).window(&surface).format_recent_configures(),
-        @"size: 1920 × 1080, bounds: 1888 × 1048, states: [Activated, Fullscreen]"
+        @"size: 1920 × 1080, bounds: 1888 × 1064, states: [Activated, Fullscreen]"
     );
 
     // Unfullscreen into windowed-fullscreen floating.
@@ -1221,7 +1224,7 @@ fn unmaximize_to_same_size_windowed_fullscreen_floating() {
     // The maximize configure.
     assert_snapshot!(
         f.client(id).window(&surface).format_recent_configures(),
-        @"size: 1920 × 1080, bounds: 1888 × 1048, states: [Activated, Maximized]"
+        @"size: 1920 × 1080, bounds: 1888 × 1064, states: [Activated, Maximized]"
     );
 
     // Enable windowed-fullscreen.
@@ -1231,7 +1234,7 @@ fn unmaximize_to_same_size_windowed_fullscreen_floating() {
     // The windowed-fullscreen configure.
     assert_snapshot!(
         f.client(id).window(&surface).format_recent_configures(),
-        @"size: 1920 × 1080, bounds: 1888 × 1048, states: [Activated, Fullscreen]"
+        @"size: 1920 × 1080, bounds: 1888 × 1064, states: [Activated, Fullscreen]"
     );
 
     // Go back to windowed-fullscreen floating.
@@ -1355,7 +1358,7 @@ fn repeated_size_request() {
     // The floating configure.
     assert_snapshot!(
         f.client(id).window(&surface).format_recent_configures(),
-        @"size: 936 × 1048, bounds: 1920 × 1080, states: [Activated]"
+        @"size: 936 × 1064, bounds: 1920 × 1080, states: [Activated]"
     );
 
     // Request a different width (200x100).

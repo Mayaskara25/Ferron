@@ -33,7 +33,7 @@ fn simple_no_workspaces() {
     let window = f.client(id).window(&surface);
     assert_snapshot!(
         window.format_recent_configures(),
-        @"size: 100 × 688, bounds: 1248 × 688, states: []"
+        @"size: 100 × 100, bounds: 1280 × 720, states: []"
     );
 }
 
@@ -51,7 +51,7 @@ fn simple() {
     let window = f.client(id).window(&surface);
     assert_snapshot!(
         window.format_recent_configures(),
-        @"size: 936 × 1048, bounds: 1888 × 1048, states: []"
+        @"size: 0 × 0, bounds: 1920 × 1080, states: []"
     );
 
     window.attach_new_buffer();
@@ -61,7 +61,36 @@ fn simple() {
     let window = f.client(id).window(&surface);
     assert_snapshot!(
         window.format_recent_configures(),
-        @"size: 936 × 1048, bounds: 1888 × 1048, states: [Activated]"
+        @"size: 1 × 1, bounds: 1920 × 1080, states: [Activated]"
+    );
+}
+
+#[test]
+fn simple_tiling() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    f.ferron().layout.toggle_all_windows_floating();
+
+    let id = f.add_client();
+    let window = f.client(id).create_window();
+    let surface = window.surface.clone();
+    window.commit();
+    f.roundtrip(id);
+
+    let window = f.client(id).window(&surface);
+    assert_snapshot!(
+        window.format_recent_configures(),
+        @"size: 936 × 1064, bounds: 1888 × 1064, states: []"
+    );
+
+    window.attach_new_buffer();
+    window.ack_last_and_commit();
+    f.double_roundtrip(id);
+
+    let window = f.client(id).window(&surface);
+    assert_snapshot!(
+        window.format_recent_configures(),
+        @"size: 936 × 1064, bounds: 1888 × 1064, states: [Activated]"
     );
 }
 
@@ -250,6 +279,10 @@ workspace "ws-2" {
             fixed 500
         }
     }
+}
+
+window-rule {
+    open-floating false
 }
 
 window-rule {
@@ -734,6 +767,10 @@ fn check_fullscreen_maximize(
 
     let mut config = String::from(
         r##"
+window-rule {
+    open-floating false
+}
+
 window-rule {
 "##,
     );

@@ -37,6 +37,7 @@ fn create_window(f: &mut Fixture, id: ClientId, w: u16, h: u16) -> WlSurface {
 fn column_resize_waits_for_both_windows() {
     let mut f = Fixture::new();
     f.add_output(1, (1920, 1080));
+    f.ferron().layout.toggle_all_windows_floating();
     let id = f.add_client();
 
     let surface1 = create_window(&mut f, id, 100, 100);
@@ -54,14 +55,14 @@ fn column_resize_waits_for_both_windows() {
     let window = f.client(id).window(&surface1);
     assert_snapshot!(
         window.format_recent_configures(),
-        @"size: 936 × 516, bounds: 1888 × 1048, states: []"
+        @"size: 936 × 524, bounds: 1888 × 1064, states: []"
     );
     window.ack_last_and_commit();
 
     let window = f.client(id).window(&surface2);
     assert_snapshot!(
         window.format_recent_configures(),
-        @"size: 936 × 516, bounds: 1888 × 1048, states: [Activated]"
+        @"size: 936 × 524, bounds: 1888 × 1064, states: [Activated]"
     );
     window.ack_last_and_commit();
 

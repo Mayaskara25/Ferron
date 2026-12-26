@@ -58,10 +58,6 @@ jobs:
       - name: Install Rust
         run: rustup toolchain install stable --profile minimal && rustup default stable
 
-      # known-test-failures.txt lists tests that already failed when this job was
-      # added. Remove a line once its test is fixed.
       # ferron-visual-tests is an interactive GTK app.
       - name: Test the compositor workspace
-        run: |
-          cargo test --workspace --exclude ferron-visual-tests --locked --no-fail-fast -- \
-            --exact $(sed 's/^/--skip /' known-test-failures.txt)
+        run: cargo test --workspace --exclude ferron-visual-tests --locked --no-fail-fast
