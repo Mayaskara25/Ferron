@@ -1,8 +1,9 @@
 pub mod appearance;
+pub mod applications;
 pub mod audio;
 pub mod battery;
 pub mod display;
+pub mod hardware;
 pub mod media;
 pub mod network;
-pub mod applications;
 pub mod notifications;

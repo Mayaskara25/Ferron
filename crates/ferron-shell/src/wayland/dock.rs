@@ -189,7 +189,6 @@ impl Catalog {
         if let Some(app) = lookup(&key) {
             return Some(app);
         }
-        // e.g. com.rustyfiles.linux is installed as rustyfiles.desktop.
         let lower = class.to_ascii_lowercase();
         let base = lower.strip_suffix(".linux").unwrap_or(&lower);
         let (_, leaf) = base.rsplit_once('.')?;

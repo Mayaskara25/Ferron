@@ -1667,6 +1667,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "ferron-files"
+version = "0.1.0"
+
+[[package]]
 name = "ferron-notifications"
 version = "0.1.0"
 dependencies = [
@@ -1695,6 +1699,7 @@ dependencies = [
  "gio",
  "image",
  "inotify",
+ "libc",
  "nmrs",
  "resvg 0.45.1",
  "serde",
@@ -1703,6 +1708,7 @@ dependencies = [
  "systemd",
  "tokio",
  "toml 0.8.23",
+ "udev",
  "wayland-client",
  "wayland-protocols",
  "zbus 6.4.0",
@@ -4058,9 +4064,9 @@ checksum = "7a79a3332a6609480d7d0c9eab957bca6b455b91bb84e66d19f5ff66294b85b8"
 
 [[package]]
 name = "libc"
-version = "0.2.191"
+version = "0.2.192"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
+checksum = "8cccbe505377e09edd634cc071be482879f2a2c6e8503a71693da34dba924308"
 
 [[package]]
 name = "libfuzzer-sys"
@@ -4132,6 +4138,16 @@ checksum = "4a685c42724c1b3f80ef38bcde1a3b63812cf3541ae16aa2fe689aba0f14f244"
 dependencies = [
  "build-env",
  "cfg-if",
+ "libc",
+ "pkg-config",
+]
+
+[[package]]
+name = "libudev-sys"
+version = "0.1.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3c8469b4a23b962c1396b9b451dda50ef5b283e8dd309d69033475fa9b334324"
+dependencies = [
  "libc",
  "pkg-config",
 ]
@@ -7750,6 +7766,18 @@ name = "typenum"
 version = "1.20.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
+
+[[package]]
+name = "udev"
+version = "0.9.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "af4e37e9ea4401fc841ff54b9ddfc9be1079b1e89434c1a6a865dd68980f7e9f"
+dependencies = [
+ "io-lifetimes",
+ "libc",
+ "libudev-sys",
+ "pkg-config",
+]
 
 [[package]]
 name = "uds_windows"

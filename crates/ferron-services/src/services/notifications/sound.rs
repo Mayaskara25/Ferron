@@ -34,10 +34,7 @@ pub fn play() {
     *last = Some(Instant::now());
     std::thread::spawn(|| {
         if let Ok(mut child) = Command::new("paplay")
-            .args([
-                "--file-format=wav",
-                "--client-name=ferron-notifications",
-            ])
+            .args(["--file-format=wav", "--client-name=ferron-notifications"])
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::null())

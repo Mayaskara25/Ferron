@@ -28,3 +28,5 @@ calloop = "0.14"
 calloop-wayland-source = "0.4"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 resvg = { version = "0.45", default-features = false }
+udev = "0.9.3"
+libc = "0.2.192"

@@ -1,19 +1,25 @@
 //! Event-driven desktop alerts. Only start a UI process during verification.
+use ferron_services::services::hardware;
 use futures_lite::StreamExt;
 use std::{process::Command, time::Duration};
 use tokio::process::{Child, Command as AsyncCommand};
 
 pub fn start() {
+    // Hardware connection and disconnection notifications.
+    hardware::start();
+
+    // Fingerprint verification events.
     tokio::spawn(async {
         loop {
             if let Err(e) = reader().await {
                 eprintln!("Fingerprint events: {e}");
             }
+
             tokio::time::sleep(Duration::from_secs(5)).await;
         }
     });
-    // A journal handle must stay on its creating thread. Wait in libsystemd
-    // instead of running a permanent journalctl process or polling files.
+
+    // Memory management notifications.
     if let Err(e) = std::thread::Builder::new()
         .name("bustd-events".into())
         .spawn(|| {
@@ -21,6 +27,7 @@ pub fn start() {
                 if let Err(e) = journal() {
                     eprintln!("Memory alerts: {e}");
                 }
+
                 std::thread::sleep(Duration::from_secs(10));
             }
         })

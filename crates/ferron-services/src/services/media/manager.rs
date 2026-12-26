@@ -1,6 +1,6 @@
 use std::{collections::HashMap, sync::Mutex};
 
-use zbus::{Connection, Proxy, OwnedVariant};
+use zbus::{Connection, OwnedVariant, Proxy};
 
 use super::model::{MediaInfo, PlaybackStatus};
 

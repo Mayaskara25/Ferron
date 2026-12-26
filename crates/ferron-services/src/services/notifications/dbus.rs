@@ -11,11 +11,11 @@ use tokio::sync::mpsc;
 use zbus::object_server::SignalEmitter;
 
 use super::{
-    hints::{icon_from, Hints},
+    hints::{Hints, icon_from},
     icon,
     model::{
-        CloseRequest, Dismiss, Notification, Shared, DEFAULT_TIMEOUT, REASON_CLOSE_CALL,
-        REASON_DISMISSED,
+        CloseRequest, DEFAULT_TIMEOUT, Dismiss, Notification, REASON_CLOSE_CALL, REASON_DISMISSED,
+        Shared,
     },
     sound,
 };
@@ -137,8 +137,7 @@ impl Notifications {
             .get("suppress-sound")
             .and_then(|v| bool::try_from(v).ok())
             .unwrap_or(false);
-        let resolved_icon =
-            icon_from(&hints).or_else(|| Some(icon::resolve(&app_icon, &app_name)));
+        let resolved_icon = icon_from(&hints).or_else(|| Some(icon::resolve(&app_icon, &app_name)));
 
         let id = {
             let mut store = self.store.lock().unwrap();
@@ -353,8 +352,7 @@ mod tests {
         channels: i32,
         data: Vec<u8>,
     ) -> Hints {
-        let structure =
-            Structure::from((width, height, stride, has_alpha, bits, channels, data));
+        let structure = Structure::from((width, height, stride, has_alpha, bits, channels, data));
         hints("image-data", Variant::Structure(structure))
     }
 
@@ -426,19 +424,28 @@ mod tests {
                 let structure = Structure::from((1, 1, 4, true, 8, 4, vec![1i32, 2, 3, 4]));
                 hints("image-data", Variant::Structure(structure))
             }),
-            ("16 bits per sample", image_data(1, 1, 8, true, 16, 4, good())),
+            (
+                "16 bits per sample",
+                image_data(1, 1, 8, true, 16, 4, good()),
+            ),
             ("one channel", image_data(1, 1, 1, false, 8, 1, vec![1])),
             (
                 "five channels",
                 image_data(1, 1, 5, true, 8, 5, vec![1, 2, 3, 4, 5]),
             ),
             ("no width", image_data(0, 1, 4, true, 8, 4, good())),
-            ("a negative height", image_data(1, -1, 4, true, 8, 4, good())),
+            (
+                "a negative height",
+                image_data(1, -1, 4, true, 8, 4, good()),
+            ),
             (
                 "a stride narrower than a row",
                 image_data(2, 1, 4, true, 8, 4, good()),
             ),
-            ("a negative stride", image_data(2, 1, -8, true, 8, 4, good())),
+            (
+                "a negative stride",
+                image_data(2, 1, -8, true, 8, 4, good()),
+            ),
             (
                 "less data than it claims",
                 image_data(4, 4, 16, true, 8, 4, good()),
@@ -485,7 +492,11 @@ mod tests {
 
         let items = store.lock().unwrap();
         let with_icon = items.items.iter().find(|n| n.id == id).unwrap();
-        let without = items.items.iter().find(|n| n.id == id_without_icon).unwrap();
+        let without = items
+            .items
+            .iter()
+            .find(|n| n.id == id_without_icon)
+            .unwrap();
         assert_eq!(
             with_icon.icon.as_ref().map(|icon| icon.rgba.clone()),
             Some(vec![3, 2, 1, 4])

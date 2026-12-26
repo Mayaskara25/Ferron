@@ -295,7 +295,8 @@ fn load_icon_from_path(path: &Path) -> Option<Icon> {
         let scale = sx.min(sy);
         let tx = (48.0 - size.width() * scale) * 0.5;
         let ty = (48.0 - size.height() * scale) * 0.5;
-        let transform = resvg::tiny_skia::Transform::from_scale(scale, scale).post_translate(tx, ty);
+        let transform =
+            resvg::tiny_skia::Transform::from_scale(scale, scale).post_translate(tx, ty);
         resvg::render(&tree, transform, &mut pixmap.as_mut());
         return Some(Icon {
             width: 48,
