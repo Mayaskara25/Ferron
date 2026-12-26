@@ -19,7 +19,7 @@ use rf_ui::{Icon, IconName as L, tokens::icon};
 use gpui::*;
 use rf_core::format;
 use rf_ui::{FluentBuilder as _, h_flex, v_flex};
-use rf_win::hash::{Cancelled, Hashes};
+use rf_linux::hash::{Cancelled, Hashes};
 
 use crate::theme::{self, Palette};
 
@@ -104,7 +104,7 @@ impl HashPanel {
                 let last = std::cell::Cell::new(Instant::now() - Duration::from_secs(1));
                 let ptx = tx.clone();
                 let c2 = cancel.clone();
-                let r = rf_win::hash::compute(
+                let r = rf_linux::hash::compute(
                     &path,
                     &mut |d, t| {
                         if last.get().elapsed() >= Duration::from_millis(80) || d >= t {

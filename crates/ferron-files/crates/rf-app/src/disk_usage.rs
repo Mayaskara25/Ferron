@@ -1,5 +1,5 @@
 //! Disk usage page (Location::DiskUsage): where the space under a folder or drive goes.
-//! The walk is [`rf_win::diskusage`] (below-normal priority, closing the tab stops it); this
+//! The walk is [`rf_linux::diskusage`] (below-normal priority, closing the tab stops it); this
 //! file draws the result: the current folder's children as a list, biggest first, and as a
 //! squarified treemap (folders show their own children inside them, one level deep). A second tab finds duplicate files under the
 //! folder shown (`disk_dupes`, issue 1378).
@@ -12,7 +12,7 @@ use gpui::*;
 use rf_core::format;
 use rf_core::treemap::{Rect, squarify};
 use rf_ui::{FluentBuilder as _, h_flex, v_flex};
-use rf_win::diskusage::{DiskScan, DiskTree, Metric};
+use rf_linux::diskusage::{DiskScan, DiskTree, Metric};
 
 use crate::fluent_menu::{self, Item, Menu, MenuIcon};
 use crate::icons;

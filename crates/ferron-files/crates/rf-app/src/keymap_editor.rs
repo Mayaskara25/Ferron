@@ -325,7 +325,7 @@ pub fn conflicts(entries: &[(&'static str, &'static str, String)], custom: &dyn 
     // (one moved in settings.toml by hand has freed its built-in keys, as `custom` says; one cleared there has no keys at all)
     let unlisted = UNLISTED_KEYS.iter().filter(|(_, _, a)| !custom(a).is_some_and(|k| is_cleared(&k)));
     all.extend(unlisted.map(|&(label, keys, action)| (crate::i18n::t(label), keys, action.to_string())));
-    conflicts_on(&all, custom, &|digit| rf_win::keys::shifted_char(0x30 + digit as u16))
+    conflicts_on(&all, custom, &|digit| rf_linux::keys::shifted_char(0x30 + digit as u16))
 }
 
 /// A shortcut with Shift and a digit, in the form the keyboard gives it: "ctrl+shift+2" is "ctrl+@" on a US layout (GPUI reports
@@ -348,7 +348,7 @@ fn typed_form(canon: &str, shifted: &dyn Fn(u8) -> Option<String>) -> String {
 /// The keys of a command as people may type them to find it, beside the way the list shows them: [`canon`], and for a recorded
 /// "Ctrl+@" the "ctrl+shift+2" that was pressed (see [`typed_form`]).
 pub fn typed_names(shown: &str) -> String {
-    typed_names_on(shown, &|digit| rf_win::keys::shifted_char(0x30 + digit as u16))
+    typed_names_on(shown, &|digit| rf_linux::keys::shifted_char(0x30 + digit as u16))
 }
 
 fn typed_names_on(shown: &str, shifted: &dyn Fn(u8) -> Option<String>) -> String {

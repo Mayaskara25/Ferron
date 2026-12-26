@@ -74,20 +74,20 @@ fn hexa(c: u32, a: f32) -> Hsla {
 }
 
 /// Windows' accent palette as last read (`None`: not read yet). Read again when Windows says it changed ([`follow_system_accent`]).
-static WINDOWS_ACCENT: std::sync::Mutex<Option<Option<rf_win::accent::AccentPalette>>> = std::sync::Mutex::new(None);
+static WINDOWS_ACCENT: std::sync::Mutex<Option<Option<rf_linux::accent::AccentPalette>>> = std::sync::Mutex::new(None);
 
 /// The accent palette the app wears: the colour the user chose for rustyfiles (Settings > Appearance), else the user's Windows
 /// accent palette.
-fn system_accent() -> Option<rf_win::accent::AccentPalette> {
-    match rf_win::accent::override_color() {
-        Some(c) => Some(rf_win::accent::from_color(c)),
-        None => *WINDOWS_ACCENT.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(rf_win::accent::system_palette),
+fn system_accent() -> Option<rf_linux::accent::AccentPalette> {
+    match rf_linux::accent::override_color() {
+        Some(c) => Some(rf_linux::accent::from_color(c)),
+        None => *WINDOWS_ACCENT.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(rf_linux::accent::system_palette),
     }
 }
 
 /// Reads Windows' accent palette again; true when it is not the one the app wore.
 fn reread_system_accent() -> bool {
-    let now = rf_win::accent::system_palette();
+    let now = rf_linux::accent::system_palette();
     let mut seen = WINDOWS_ACCENT.lock().unwrap_or_else(|e| e.into_inner());
     let changed = *seen != Some(now);
     *seen = Some(now);
@@ -104,7 +104,7 @@ pub fn follow_system_accent(cx: &mut App) {
     let (tx, mut rx) = futures::channel::mpsc::unbounded::<()>();
     #[cfg(target_os = "linux")]
     let wal_tx = tx.clone();
-    let watch = rf_win::desktop::regnotify::watch_keys_with(
+    let watch = rf_linux::desktop::regnotify::watch_keys_with(
         &[r"Software\Microsoft\Windows\CurrentVersion\Explorer\Accent"],
         false,
         std::sync::Arc::new(move |_| {
@@ -119,8 +119,8 @@ pub fn follow_system_accent(cx: &mut App) {
         std::env::var_os("HOME")
             .map(|h| std::path::PathBuf::from(h).join(".cache/wal"))
             .filter(|d| d.is_dir())
-            .and_then(|d| rf_win::watch::watch_dir(&d, std::time::Duration::from_millis(100), move || {
-                rf_win::accent::forget();
+            .and_then(|d| rf_linux::watch::watch_dir(&d, std::time::Duration::from_millis(100), move || {
+                rf_linux::accent::forget();
                 let _ = tx.unbounded_send(());
             }).ok())
     };
@@ -296,10 +296,10 @@ impl Palette {
             crate::settings::ThemePref::Light => Self::light(),
             crate::settings::ThemePref::Dark => Self::dark(),
             crate::settings::ThemePref::Black => Self::black(),
-            // Linux: the desktop's own setting (KDE, pywal, GNOME: rf_win::accent), since without a settings portal GPUI says light
+            // Linux: the desktop's own setting (KDE, pywal, GNOME: rf_linux::accent), since without a settings portal GPUI says light
             #[cfg(target_os = "linux")]
             crate::settings::ThemePref::System => {
-                if rf_win::accent::apps_use_dark() { Self::dark() } else { Self::light() }
+                if rf_linux::accent::apps_use_dark() { Self::dark() } else { Self::light() }
             }
             #[cfg(not(target_os = "linux"))]
             crate::settings::ThemePref::System => {
@@ -437,7 +437,7 @@ fn apply_explorer_light(p: &mut Palette, window_active: bool, material: bool) {
     p.tab_active = if window_active { hex(0xF0F5F9) } else { hex(0xF8F8F8) };
 }
 
-/// The material a window asks Windows for: the wanted one where Windows has materials, none where it has not (`rf_win::osver`,
+/// The material a window asks Windows for: the wanted one where Windows has materials, none where it has not (`rf_linux::osver`,
 /// issue 24). There the palette paints the window itself (`settings::solid_backdrop`), and asking for "none" also switches off a
 /// blur-behind that an earlier choice may have left on the window. A see-through window (glass, an overlay) stays what it is.
 pub fn window_material(wanted: WindowBackgroundAppearance) -> WindowBackgroundAppearance {
@@ -593,19 +593,19 @@ pub fn style_popup(window: &Window, cx: &mut App, dark: bool, small_corners: boo
     #[cfg(not(windows))]
     let _ = (cx, small_corners);
     let hwnd = crate::look::window::hwnd_of(window);
-    rf_win::window::set_dark_mode(hwnd, dark);
+    rf_linux::window::set_dark_mode(hwnd, dark);
     #[cfg(windows)]
     if hwnd != 0 {
         use rf_ui::winapi::{PopupFrame, popup_frame};
-        match popup_frame(rf_win::osver::build(), small_corners) {
+        match popup_frame(rf_linux::osver::build(), small_corners) {
             PopupFrame::Unchanged => {}
-            PopupFrame::SystemBorder => rf_win::window::set_border_color(hwnd, 0xFFFF_FFFF),
+            PopupFrame::SystemBorder => rf_linux::window::set_border_color(hwnd, 0xFFFF_FFFF),
             PopupFrame::Fit { radius_dip } => {
                 let handle = window.window_handle();
                 // A frame change can call back into GPUI. Only fit the same, still open popup.
                 cx.spawn(async move |cx| {
                     if handle.update(cx, |_, w, _| crate::look::window::hwnd_of(w)).ok() == Some(hwnd) {
-                        if let Err(e) = rf_win::window::fit_popup_frame(hwnd, radius_dip) {
+                        if let Err(e) = rf_linux::window::fit_popup_frame(hwnd, radius_dip) {
                             log::warn!("popup frame: {e}");
                         }
                     }

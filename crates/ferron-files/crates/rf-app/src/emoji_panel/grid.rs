@@ -1,8 +1,8 @@
 //! A section heading takes less room than a row. The viewport and the keyboard share these offsets.
 
-use rf_win::cliphist::caret;
-use rf_win::dock::layout::Rect;
-use rf_win::winkey::ClipKey;
+use rf_linux::cliphist::caret;
+use rf_linux::dock::layout::Rect;
+use rf_linux::winkey::ClipKey;
 
 pub const CELL: f32 = 40.;
 pub const PAD: f32 = 8.;

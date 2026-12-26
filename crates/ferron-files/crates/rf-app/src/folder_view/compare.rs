@@ -131,7 +131,7 @@ impl TreeSource for DiskTree {
         let dir = if rel.is_empty() { root.clone() } else { root.join(rel) };
         let mut items = Vec::new();
         let cancel = &self.cancel;
-        rf_win::listing::list_dir(&dir, 4096, &|| cancel.load(Ordering::Relaxed), &mut |batch| {
+        rf_linux::listing::list_dir(&dir, 4096, &|| cancel.load(Ordering::Relaxed), &mut |batch| {
             items.extend(batch.into_iter().map(|e| TreeItem { name: e.name.to_string(), dir: e.is_dir(), size: e.size, modified_ms: e.modified_ms, link: e.link }))
         })
         .map_err(|e| std::io::Error::other(e.to_string()))?;

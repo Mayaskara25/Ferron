@@ -502,7 +502,7 @@ impl Workspace {
                 let probe = path.clone();
                 let opened = cx.background_spawn(async move {
                     if probe.is_file() {
-                        if let Err(e) = rf_win::shell::open(&probe) {
+                        if let Err(e) = rf_linux::shell::open(&probe) {
                             log::warn!("bookmark: {e:#}");
                         }
                         true
@@ -531,7 +531,7 @@ impl Workspace {
             None => {
                 let url = PathBuf::from(target);
                 cx.background_spawn(async move {
-                    if let Err(e) = rf_win::shell::open(&url) {
+                    if let Err(e) = rf_linux::shell::open(&url) {
                         log::warn!("bookmark: {e:#}");
                     }
                 })
@@ -678,9 +678,9 @@ impl Workspace {
     /// Reads a browser's bookmark file into the bar: its bookmarks become the bar when the bar is empty, else a folder of it.
     fn import_bookmarks(&mut self, cx: &mut Context<Self>) {
         let (tx, rx) = futures::channel::oneshot::channel::<Option<PathBuf>>();
-        rf_win::sta::run(move |owner| {
+        rf_linux::sta::run(move |owner| {
             let filters = [(t!("Yer imleri (HTML)"), "*.html;*.htm")];
-            let _ = tx.send(rf_win::dialogs::pick(owner, t!("Yer imlerini içe aktar"), rf_win::dialogs::Pick::File { filters: &filters }));
+            let _ = tx.send(rf_linux::dialogs::pick(owner, t!("Yer imlerini içe aktar"), rf_linux::dialogs::Pick::File { filters: &filters }));
         });
         cx.spawn(async move |_, cx| {
             let Ok(Some(path)) = rx.await else { return };
@@ -717,12 +717,12 @@ impl Workspace {
     /// Writes the bar as a browser's bookmark file.
     fn export_bookmarks(&mut self, cx: &mut Context<Self>) {
         let html = bookmarks::to_html(&bookmarks::items(cx));
-        rf_win::sta::run(move |owner| {
+        rf_linux::sta::run(move |owner| {
             let filters = [(t!("Yer imleri (HTML)"), "*.html")];
-            let picked = rf_win::dialogs::pick(
+            let picked = rf_linux::dialogs::pick(
                 owner,
                 t!("Yer imlerini dışa aktar"),
-                rf_win::dialogs::Pick::Save { filters: &filters, default_name: "rustyfiles-bookmarks.html" },
+                rf_linux::dialogs::Pick::Save { filters: &filters, default_name: "rustyfiles-bookmarks.html" },
             );
             if let Some(path) = picked
                 && let Err(e) = std::fs::write(&path, html)

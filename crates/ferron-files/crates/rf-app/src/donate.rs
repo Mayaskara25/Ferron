@@ -6,7 +6,7 @@
 
 use std::sync::Mutex;
 
-use rf_win::bench::AppKind;
+use rf_linux::bench::AppKind;
 
 use crate::bench::{OpenTest, Results, Versus};
 use crate::t;

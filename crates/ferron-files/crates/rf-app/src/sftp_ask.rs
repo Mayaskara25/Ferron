@@ -2,7 +2,7 @@
 //! and a password when none of the user's keys was taken. Answered, the folder is listed again.
 
 use gpui::*;
-use rf_win::sftp::Question;
+use rf_linux::sftp::Question;
 
 use crate::folder_view::FolderView;
 use crate::t;
@@ -24,7 +24,7 @@ pub fn ask(q: Question, view: WeakEntity<FolderView>, window: &mut Window, cx: &
                     return;
                 }
                 // (with the fingerprint shown: a key met meanwhile by another listing of the same server is not the one answered for)
-                let trusted = cx.background_spawn(async move { rf_win::sftp::trust(&target, &fingerprint) }).await;
+                let trusted = cx.background_spawn(async move { rf_linux::sftp::trust(&target, &fingerprint) }).await;
                 let _ = view.update(cx, |v, cx| match trusted {
                     Ok(()) => v.refresh(cx),
                     Err(e) => v.show_error(format!("known_hosts: {e}"), cx),
@@ -60,7 +60,7 @@ pub fn ask(q: Question, view: WeakEntity<FolderView>, window: &mut Window, cx: &
                         if let Some(tx) = tx.take() {
                             let _ = tx.send(());
                         }
-                        rf_win::sftp::set_password(&target, pw);
+                        rf_linux::sftp::set_password(&target, pw);
                         let _ = on_ok.update(cx, |v, cx| v.refresh(cx));
                         Ok(())
                     }),

@@ -22,7 +22,7 @@ const START_WAIT: Duration = Duration::from_secs(6);
 
 fn pipe() -> Option<&'static str> {
     static PIPE: OnceLock<Option<String>> = OnceLock::new();
-    PIPE.get_or_init(|| rf_win::dock::startuser::current_sid().map(|sid| format!(r"\\.\pipe\QuickLook.App.Pipe.{sid}"))).as_deref()
+    PIPE.get_or_init(|| rf_linux::dock::startuser::current_sid().map(|sid| format!(r"\\.\pipe\QuickLook.App.Pipe.{sid}"))).as_deref()
 }
 
 /// The line QuickLook reads: the message, the path, no options.
@@ -57,7 +57,7 @@ fn desktop_exe() -> Option<PathBuf> {
             places.push(PathBuf::from(d).join(r"QuickLook\QuickLook.exe"));
         }
     }
-    places.into_iter().find(|p| p.is_file()).or_else(|| rf_win::editors::registered_program("QuickLook", "QuickLook.exe"))
+    places.into_iter().find(|p| p.is_file()).or_else(|| rf_linux::editors::registered_program("QuickLook", "QuickLook.exe"))
 }
 
 /// A chosen executable must be an absolute path to classic QuickLook, since the preview uses its pipe.
@@ -68,7 +68,7 @@ pub fn valid_override(exe: &Path) -> bool {
 }
 
 /// Starts QuickLook; false when it is not installed (or would not start). The Store package is started the way the Start menu
-/// does it, through Explorer: started by the activation manager (`rf_win::activate`) it ran but never opened its pipe (tried
+/// does it, through Explorer: started by the activation manager (`rf_linux::activate`) it ran but never opened its pipe (tried
 /// 2026-11-19 with 4.5.0; through Explorer the pipe was there within a second).
 fn start(exe: &Path) -> bool {
     if !exe.as_os_str().is_empty() {

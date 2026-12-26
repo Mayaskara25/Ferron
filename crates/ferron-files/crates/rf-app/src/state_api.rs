@@ -1,5 +1,5 @@
 //! Settings › Advanced › "Let scripts read the open folders" (issue 690): the open windows, their tabs, each tab's folder and selection,
-//! for the user's own scripts and launchers, read-only and off by default. The pipe is `rf_win::statepipe`; `rustyfiles --state` asks
+//! for the user's own scripts and launchers, read-only and off by default. The pipe is `rf_linux::statepipe`; `rustyfiles --state` asks
 //! it and prints the answer:
 //!
 //! ```json
@@ -32,7 +32,7 @@ pub fn apply(on: bool, cx: &mut App) {
     }
     // the pipe's thread asks the interface's thread for each answer, and waits for it at most a moment
     let (tx, mut rx) = futures::channel::mpsc::unbounded::<std::sync::mpsc::Sender<String>>();
-    let served = rf_win::statepipe::serve(move || {
+    let served = rf_linux::statepipe::serve(move || {
         if !ON.load(Ordering::Relaxed) {
             return "{\"version\":1,\"enabled\":false}".to_string();
         }
@@ -137,7 +137,7 @@ pub fn json(cx: &mut App) -> String {
 
 /// `rustyfiles --state`: prints the running rustyfiles' state and returns the exit code (0: printed; 1: none answered).
 pub fn cli_main() -> i32 {
-    match rf_win::statepipe::ask(Duration::from_secs(2)) {
+    match rf_linux::statepipe::ask(Duration::from_secs(2)) {
         Some(text) => {
             write_out(&text);
             0

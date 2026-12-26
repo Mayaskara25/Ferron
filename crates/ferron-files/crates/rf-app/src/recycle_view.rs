@@ -19,7 +19,7 @@ use rf_ui::{Icon, IconName as L, tokens::icon};
 use gpui::*;
 use rf_core::format;
 use rf_ui::{FluentBuilder as _, h_flex, v_flex};
-use rf_win::recycle::RecycleItem;
+use rf_linux::recycle::RecycleItem;
 
 use crate::actions::{CutItems, DeleteItems, DeletePermanently, ExtendFirst, ExtendLast, ExtendLeft, ExtendNext, ExtendPageDown, ExtendPageUp, ExtendPrev, ExtendRight, InvertSelection, PageDown, PageUp, SelectAll, SelectFirst, SelectLast, SelectLeft, SelectNext, SelectPrev, SelectRight};
 use crate::fluent_menu::{self, Item, Menu, MenuIcon};
@@ -147,7 +147,7 @@ pub struct RecycleView {
     _images_sub: Subscription,
     /// Watches on the bin's folders while this page lives, so that a bin emptied or filled from anywhere (the Dock's menu, the desktop
     /// icon, Explorer, another program) shows here at once (issue 3193).
-    _bin_watches: Vec<rf_win::watch::DirWatch>,
+    _bin_watches: Vec<rf_linux::watch::DirWatch>,
     _bin_task: Option<Task<()>>,
 }
 
@@ -324,12 +324,12 @@ impl RecycleView {
         let (tx, mut pokes) = futures::channel::mpsc::unbounded::<()>();
         self._bin_task = Some(cx.spawn(async move |this, cx| {
             // (looking at the drives is not for the interface thread)
-            let dirs = cx.background_spawn(async { rf_win::desktop::binwatch::existing_bin_dirs() }).await;
-            let watches: Vec<rf_win::watch::DirWatch> = dirs
+            let dirs = cx.background_spawn(async { rf_linux::desktop::binwatch::existing_bin_dirs() }).await;
+            let watches: Vec<rf_linux::watch::DirWatch> = dirs
                 .iter()
                 .filter_map(|dir| {
                     let poke = tx.clone();
-                    rf_win::watch::watch_dir(dir, std::time::Duration::from_millis(400), move || {
+                    rf_linux::watch::watch_dir(dir, std::time::Duration::from_millis(400), move || {
                         let _ = poke.unbounded_send(());
                     })
                     .map_err(|e| log::warn!("recycle bin: {} not watched: {e}", dir.display()))
@@ -372,7 +372,7 @@ impl RecycleView {
         // Bound the queue when disk reads run ahead of painting. Closing the receiver releases a blocked send.
         let (mut tx, mut rx) = futures::channel::mpsc::channel(3);
         let work = cx.background_spawn(async move {
-            rf_win::recycle::load_records(BATCH, &|| cancel.load(Ordering::Relaxed), &mut |batch| {
+            rf_linux::recycle::load_records(BATCH, &|| cancel.load(Ordering::Relaxed), &mut |batch| {
                 if futures::executor::block_on(tx.send(batch)).is_err() {
                     cancel.store(true, Ordering::Relaxed);
                 }
@@ -728,7 +728,7 @@ impl RecycleView {
     fn run(&mut self, cx: &mut Context<Self>, f: impl FnOnce() -> anyhow::Result<()> + Send + 'static) {
         self.activity.busy = true;
         let work = cx.background_spawn(async move {
-            rf_win::shell::ensure_com();
+            rf_linux::shell::ensure_com();
             f()
         });
         cx.spawn(async move |this, cx| {
@@ -754,7 +754,7 @@ impl RecycleView {
         let items: Vec<RecycleItem> = rf_core::recycle_bin::command_targets(&self.order, &self.selected).into_iter().filter_map(|i| self.items.get(i).cloned()).collect();
         if !items.is_empty() {
             self.status = None;
-            self.run(cx, move || rf_win::recycle::restore(&items));
+            self.run(cx, move || rf_linux::recycle::restore(&items));
         }
     }
 
@@ -783,10 +783,10 @@ impl RecycleView {
         let ui_thread = 0u32;
         self.activity.busy = true;
         cx.notify();
-        rf_win::dnd::drag_asked();
+        rf_linux::dnd::drag_asked();
         let (tx, rx) = futures::channel::oneshot::channel::<()>();
-        rf_win::sta::run_drag(move |owner| {
-            if let Err(e) = rf_win::recycle::drag_out(owner, ui_thread, &keys) {
+        rf_linux::sta::run_drag(move |owner| {
+            if let Err(e) = rf_linux::recycle::drag_out(owner, ui_thread, &keys) {
                 log::warn!("recycle bin: drag: {e:#}");
             }
             let _ = tx.send(());
@@ -810,7 +810,7 @@ impl RecycleView {
         .detach();
     }
 
-    /// Ctrl+X: the selected items go to the clipboard to be pasted into another folder (`rf_win::recycle::cut`).
+    /// Ctrl+X: the selected items go to the clipboard to be pasted into another folder (`rf_linux::recycle::cut`).
     fn cut_selected(&mut self, cx: &mut Context<Self>) {
         if self.activity.blocked() {
             return;
@@ -822,8 +822,8 @@ impl RecycleView {
         self.status = None;
         self.activity.busy = true;
         let (tx, rx) = futures::channel::oneshot::channel();
-        rf_win::sta::run(move |_| {
-            let _ = tx.send(rf_win::recycle::cut(&items));
+        rf_linux::sta::run(move |_| {
+            let _ = tx.send(rf_linux::recycle::cut(&items));
         });
         cx.spawn(async move |this, cx| {
             let result = rx.await;
@@ -853,8 +853,8 @@ impl RecycleView {
                 v.activity.busy = true;
                 // (asked already: no Windows dialog, no progress window; verify counts before/after off the UI thread, issue 5160)
                 let work = cx.background_spawn(async move {
-                    rf_win::shell::ensure_com();
-                    rf_win::recycle::empty_verified(false)
+                    rf_linux::shell::ensure_com();
+                    rf_linux::recycle::empty_verified(false)
                 });
                 let me = cx.entity().downgrade();
                 cx.spawn(async move |_, cx| {
@@ -930,7 +930,7 @@ impl RecycleView {
         // Issue 5976: the shell's engine shows no window here (issue 870), and tens of thousands of items take minutes: the page says
         // that it is at work, until the answer takes this line's place.
         self.status = Some((format!("{} {}", t!("Kalıcı olarak siliniyor:"), crate::i18n::items(keys.len())), false));
-        let work = cx.background_spawn(async move { rf_core::recycle_bin::delete_through(&rf_win::recycle::ShellBin::new(&keys), &keys) });
+        let work = cx.background_spawn(async move { rf_core::recycle_bin::delete_through(&rf_linux::recycle::ShellBin::new(&keys), &keys) });
         cx.spawn(async move |this, cx| {
             let report = work.await;
             if report.error.is_some() || report.collateral > 0 {
@@ -950,7 +950,7 @@ impl RecycleView {
         if self.settings.is_some() {
             return;
         }
-        let store: Store = std::sync::Arc::new(rf_win::recycle_settings::SystemBinSettings);
+        let store: Store = std::sync::Arc::new(rf_linux::recycle_settings::SystemBinSettings);
         let dlg = cx.new(|cx| BinSettingsDialog::new(store, window, cx));
         self._settings_sub = Some(cx.subscribe_in(&dlg, window, |this, _, ev: &BinDialogEvent, window, cx| {
             let BinDialogEvent::Closed(saved) = ev;
@@ -1676,7 +1676,7 @@ impl Render for RecycleView {
 #[cfg(test)]
 mod tests {
     use super::{Col, arrange};
-    use rf_win::recycle::RecycleItem;
+    use rf_linux::recycle::RecycleItem;
 
     fn item(name: &str, from: &str, deleted_ms: i64, size: u64) -> RecycleItem {
         RecycleItem { name: name.into(), original_location: from.into(), deleted_ms, size, parsing_path: String::new(), is_dir: false }

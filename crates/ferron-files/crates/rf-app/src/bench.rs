@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use rf_win::bench::{App, AppKind, Machine, OpenResult};
+use rf_linux::bench::{App, AppKind, Machine, OpenResult};
 
 /// Each app opens each folder this many times (after one warm-up run that isn't counted).
 pub const RUNS: usize = 3;
@@ -183,7 +183,7 @@ struct WarmCopy {
 
 impl Drop for WarmCopy {
     fn drop(&mut self) {
-        if rf_win::bench::end_process(self.pid, &self.exe) {
+        if rf_linux::bench::end_process(self.pid, &self.exe) {
             // its files (the test's settings folder) are let go before the folder is removed
             std::thread::sleep(Duration::from_millis(300));
         }
@@ -367,13 +367,13 @@ fn median(mut v: Vec<f64>) -> Option<f64> {
 
 /// Our engine exactly as a paste uses it (thread count chosen for the disks).
 fn our_copy(sources: &[PathBuf], dest: &Path) -> anyhow::Result<()> {
-    let tracker = Arc::new(rf_win::fileops::Tracker::new(Box::new(|_, _, _| {}), Arc::new(AtomicBool::new(false))));
-    anyhow::ensure!(rf_win::fastcopy::transfer(rf_win::fileops::Transfer::Copy, sources, dest, tracker)?, "the copy stopped");
+    let tracker = Arc::new(rf_linux::fileops::Tracker::new(Box::new(|_, _, _| {}), Arc::new(AtomicBool::new(false))));
+    anyhow::ensure!(rf_linux::fastcopy::transfer(rf_linux::fileops::Transfer::Copy, sources, dest, tracker)?, "the copy stopped");
     Ok(())
 }
 
-fn quiet_tracker() -> Arc<rf_win::fileops::Tracker> {
-    Arc::new(rf_win::fileops::Tracker::new(Box::new(|_, _, _| {}), Arc::new(AtomicBool::new(false))))
+fn quiet_tracker() -> Arc<rf_linux::fileops::Tracker> {
+    Arc::new(rf_linux::fileops::Tracker::new(Box::new(|_, _, _| {}), Arc::new(AtomicBool::new(false))))
 }
 
 /// The bin's own entries of items a test sent to the Recycle Bin: each `$R…` place and the `$I…` record beside it, so the test
@@ -394,19 +394,19 @@ fn bin_leftovers(pairs: &[(PathBuf, PathBuf)]) -> Vec<PathBuf> {
 /// Our Recycle Bin exactly as a delete uses it (the fast one; what it would leave to Windows makes the run fail, as it is not ours).
 fn our_recycle(items: &[PathBuf]) -> anyhow::Result<Vec<PathBuf>> {
     let t = quiet_tracker();
-    let rest = rf_win::fastrecycle::recycle(items, &t);
+    let rest = rf_linux::fastrecycle::recycle(items, &t);
     let left = bin_leftovers(&t.results.lock().unwrap());
     anyhow::ensure!(rest.is_empty(), "our Recycle Bin left {} item(s) to Windows (not a fixed NTFS drive?)", rest.len());
     Ok(left)
 }
 
 fn our_delete(items: &[PathBuf]) -> anyhow::Result<Vec<PathBuf>> {
-    anyhow::ensure!(rf_win::fastdelete::delete_permanent(items, quiet_tracker(), rf_win::fastdelete::threads_for(items))?, "the delete stopped");
+    anyhow::ensure!(rf_linux::fastdelete::delete_permanent(items, quiet_tracker(), rf_linux::fastdelete::threads_for(items))?, "the delete stopped");
     Ok(Vec::new())
 }
 
 fn our_move(items: &[PathBuf], dest: &Path) -> anyhow::Result<Vec<PathBuf>> {
-    anyhow::ensure!(rf_win::fastcopy::transfer(rf_win::fileops::Transfer::Move, items, dest, quiet_tracker())?, "the move stopped");
+    anyhow::ensure!(rf_linux::fastcopy::transfer(rf_linux::fileops::Transfer::Move, items, dest, quiet_tracker())?, "the move stopped");
     Ok(Vec::new())
 }
 
@@ -437,7 +437,7 @@ fn versus_prepared(
                     continue;
                 }
             };
-            match rf_win::bench::measure_in_process(|| f(&items, &dir)) {
+            match rf_linux::bench::measure_in_process(|| f(&items, &dir)) {
                 (Ok(left), cost) => {
                     [&mut a, &mut b][which].push(cost.ms);
                     [&mut ac, &mut bc][which].push(cost.cpu_ms);
@@ -470,7 +470,7 @@ fn versus(runs: usize, scratch: &Path, ours: &dyn Fn(&Path) -> anyhow::Result<()
             if std::fs::create_dir_all(&dest).is_err() {
                 continue;
             }
-            match rf_win::bench::measure_in_process(|| f(&dest)) {
+            match rf_linux::bench::measure_in_process(|| f(&dest)) {
                 (Ok(()), cost) => {
                     [&mut a, &mut b][which].push(cost.ms);
                     [&mut ac, &mut bc][which].push(cost.cpu_ms);
@@ -582,7 +582,7 @@ pub fn run(plan: &Plan, progress: &dyn Fn(Progress), cancel: &AtomicBool) -> any
     let root = bench_dir();
     std::fs::create_dir_all(&root)?;
     prepare_rustyfiles_settings()?;
-    let machine = rf_win::bench::machine(&root);
+    let machine = rf_linux::bench::machine(&root);
 
     // test folders
     for t in &plan.open {
@@ -629,7 +629,7 @@ pub fn run(plan: &Plan, progress: &dyn Fn(Progress), cancel: &AtomicBool) -> any
                     per_app[k].error = Some("opens no folder given on the command line".into());
                     continue;
                 }
-                match rf_win::bench::measure_open(app, &dir, OPEN_TIMEOUT, cancel) {
+                match rf_linux::bench::measure_open(app, &dir, OPEN_TIMEOUT, cancel) {
                     Ok(res) => {
                         if is_warm_copy(app) && warm.as_ref().is_none_or(|w| w.pid != res.pid) {
                             warm = Some(WarmCopy { pid: res.pid, exe: app.exe.clone() });
@@ -652,7 +652,7 @@ pub fn run(plan: &Plan, progress: &dyn Fn(Progress), cancel: &AtomicBool) -> any
     drop(warm);
     // a window an app opened after its measurement gave up on it is asked to close too
     if !plan.open.is_empty() {
-        let left = rf_win::bench::close_test_windows();
+        let left = rf_linux::bench::close_test_windows();
         if left > 0 {
             log::info!("bench: closed {left} test window(s) left open");
         }
@@ -665,13 +665,13 @@ pub fn run(plan: &Plan, progress: &dyn Fn(Progress), cancel: &AtomicBool) -> any
     if let (true, Some((small, big))) = (copy_ok, &copy_src) {
         step("copy: 10 000 small files".into());
         let s = [small.clone()];
-        let mut v = versus(2, &scratch, &|d| our_copy(&s, d), &|d| rf_win::bench::shell_copy_quiet(&s, d), cancel);
+        let mut v = versus(2, &scratch, &|d| our_copy(&s, d), &|d| rf_linux::bench::shell_copy_quiet(&s, d), cancel);
         v.files = 10_000;
         v.bytes = 10_000 * 4096;
         engines.copy_small = Some(v);
         step("copy: one 1 GB file".into());
         let b = [big.clone()];
-        let mut v = versus(2, &scratch, &|d| our_copy(&b, d), &|d| rf_win::bench::shell_copy_quiet(&b, d), cancel);
+        let mut v = versus(2, &scratch, &|d| our_copy(&b, d), &|d| rf_linux::bench::shell_copy_quiet(&b, d), cancel);
         v.files = 1;
         v.bytes = 1 << 30;
         engines.copy_big = Some(v);
@@ -690,15 +690,15 @@ pub fn run(plan: &Plan, progress: &dyn Fn(Progress), cancel: &AtomicBool) -> any
                 2,
                 &scratch,
                 &|d| rf_archive::extract(&zip, d, &mut |_| {}, &|| false).map(|_| ()).map_err(|e| anyhow::anyhow!("{e}")),
-                &|d| rf_win::bench::shell_copy_quiet(std::slice::from_ref(&inner), d),
+                &|d| rf_linux::bench::shell_copy_quiet(std::slice::from_ref(&inner), d),
                 cancel,
             );
             v.files = 10_000;
             engines.unzip = Some(v);
         }
         step("search".into());
-        let q = rf_win::search::SearchQuery { root: root.clone(), pattern: "file 0999".into(), include_hidden: false, max_results: 50_000 };
-        if let (Ok(s), cost) = rf_win::bench::measure_in_process(|| rf_win::search::search(&q, &|| false, &mut |_| {})) {
+        let q = rf_linux::search::SearchQuery { root: root.clone(), pattern: "file 0999".into(), include_hidden: false, max_results: 50_000 };
+        if let (Ok(s), cost) = rf_linux::bench::measure_in_process(|| rf_linux::search::search(&q, &|| false, &mut |_| {})) {
             engines.search_ms = Some(cost.ms);
             engines.search_cpu_ms = Some(cost.cpu_ms);
             engines.search_mb = Some(cost.extra_mb);
@@ -714,13 +714,13 @@ pub fn run(plan: &Plan, progress: &dyn Fn(Progress), cancel: &AtomicBool) -> any
         };
         step("Recycle Bin: a folder of 10 000 files".into());
         let mut v = versus_prepared(2, &scratch, &folder, &|items, _| our_recycle(items), &|items, _| {
-            rf_win::bench::shell_delete_quiet(items, true).map(|pairs| bin_leftovers(&pairs))
+            rf_linux::bench::shell_delete_quiet(items, true).map(|pairs| bin_leftovers(&pairs))
         }, cancel);
         v.files = 10_000;
         engines.recycle = Some(v);
         step("delete for good: a folder of 10 000 files".into());
         let mut v = versus_prepared(2, &scratch, &folder, &|items, _| our_delete(items), &|items, _| {
-            rf_win::bench::shell_delete_quiet(items, false).map(|_| Vec::new())
+            rf_linux::bench::shell_delete_quiet(items, false).map(|_| Vec::new())
         }, cancel);
         v.files = 10_000;
         engines.delete = Some(v);
@@ -740,7 +740,7 @@ pub fn run(plan: &Plan, progress: &dyn Fn(Progress), cancel: &AtomicBool) -> any
             Ok(v)
         };
         let mut v = versus_prepared(2, &scratch, &files, &|items, d| our_move(items, &d.join("to")), &|items, d| {
-            rf_win::bench::shell_move_quiet(items, &d.join("to")).map(|_| Vec::new())
+            rf_linux::bench::shell_move_quiet(items, &d.join("to")).map(|_| Vec::new())
         }, cancel);
         v.files = 10_000;
         engines.move_files = Some(v);
@@ -766,7 +766,7 @@ fn app_version(app: &App) -> Option<String> {
     match app.kind {
         AppKind::Rustyfiles => Some(crate::installer::version()),
         AppKind::Explorer => None,
-        _ => rf_win::bench::exe_version(&app.exe),
+        _ => rf_linux::bench::exe_version(&app.exe),
     }
 }
 
@@ -794,7 +794,7 @@ mod tests {
     #[test]
     fn engine_comparison_reports_cpu_and_memory() {
         // (Windows' engine is one of the two compared)
-        if rf_win::engine_guard::not_run_without_shell("engine_comparison_reports_cpu_and_memory") {
+        if rf_linux::engine_guard::not_run_without_shell("engine_comparison_reports_cpu_and_memory") {
             return;
         }
         let root = std::env::temp_dir().join(format!("rf-bench-cost-{}", std::process::id()));
@@ -806,7 +806,7 @@ mod tests {
         let scratch = root.join("scratch");
         std::fs::create_dir_all(&scratch).unwrap();
         let s = [src.clone()];
-        let v = versus(1, &scratch, &|d| our_copy(&s, d), &|d| rf_win::bench::shell_copy_quiet(&s, d), &AtomicBool::new(false));
+        let v = versus(1, &scratch, &|d| our_copy(&s, d), &|d| rf_linux::bench::shell_copy_quiet(&s, d), &AtomicBool::new(false));
         assert!(v.ours_ms.is_some() && v.windows_ms.is_some(), "{v:?}");
         assert!(v.ours_cpu_ms.is_some_and(|c| c >= 0.0) && v.windows_cpu_ms.is_some_and(|c| c > 0.0), "{v:?}");
         assert!(v.ours_mb.is_some_and(|m| m >= 0.0) && v.windows_mb.is_some_and(|m| m >= 0.0), "{v:?}");
@@ -856,7 +856,7 @@ mod files_live {
     #[test]
     #[ignore]
     fn files_session_survives_a_real_test() {
-        let Some(files) = rf_win::bench::detect().into_iter().find(|a| a.kind == rf_win::bench::AppKind::Files) else { return };
+        let Some(files) = rf_linux::bench::detect().into_iter().find(|a| a.kind == rf_linux::bench::AppKind::Files) else { return };
         let path = super::FilesSession::settings_path().unwrap();
         let before = super::FilesSession::read(&path).unwrap();
         let plan = super::Plan { apps: vec![files], open: vec![super::OpenTest::Files1k], copy: false, engines: false };
@@ -881,7 +881,7 @@ mod live_100k {
     #[test]
     #[ignore]
     fn open_100k() {
-        use rf_win::bench::{App, AppKind};
+        use rf_linux::bench::{App, AppKind};
         let fresh = super::rustyfiles_app();
         let others = std::process::Command::new("tasklist").args(["/FI", "IMAGENAME eq rustyfiles.exe", "/NH"]).output().map(|o| String::from_utf8_lossy(&o.stdout).contains("rustyfiles.exe")).unwrap_or(true);
         assert!(!others, "a rustyfiles is running: the warm runs would go to it");
@@ -902,7 +902,7 @@ directlook_enabled = false
             env: vec![("RUSTYFILES_CONFIG_DIR".into(), cfg.to_string_lossy().into_owned()), ("RUSTYFILES_MUTE".into(), "1".into())],
         };
         let mut apps = vec![fresh, warm];
-        apps.extend(rf_win::bench::detect().into_iter().filter(|a| matches!(a.kind, AppKind::Explorer | AppKind::Files)));
+        apps.extend(rf_linux::bench::detect().into_iter().filter(|a| matches!(a.kind, AppKind::Explorer | AppKind::Files)));
         let names = ["rustyfiles, from scratch", "rustyfiles, already running", "File Explorer", "Files"];
         let plan = super::Plan { apps, open: vec![super::OpenTest::Files100k], copy: false, engines: false };
         let r = super::run(&plan, &|_| {}, &std::sync::atomic::AtomicBool::new(false)).unwrap();
@@ -924,7 +924,7 @@ mod live_arke {
     #[test]
     #[ignore]
     fn against_arke() {
-        use rf_win::bench::{App, AppKind, measure_open};
+        use rf_linux::bench::{App, AppKind, measure_open};
         use std::path::PathBuf;
         use std::time::Duration;
         let cancel = std::sync::atomic::AtomicBool::new(false);
@@ -934,10 +934,10 @@ mod live_arke {
         }
         let arke_exe = std::env::var_os("RF_BENCH_ARKE")
             .map(PathBuf::from)
-            .or_else(|| rf_win::bench::detect().into_iter().find(|a| a.kind == AppKind::Arke).map(|a| a.exe))
+            .or_else(|| rf_linux::bench::detect().into_iter().find(|a| a.kind == AppKind::Arke).map(|a| a.exe))
             .expect("no Arke: set RF_BENCH_ARKE");
         let arke = App { kind: AppKind::Arke, exe: arke_exe.clone(), env: Vec::new() };
-        let explorer = rf_win::bench::detect().into_iter().find(|a| a.kind == AppKind::Explorer).unwrap();
+        let explorer = rf_linux::bench::detect().into_iter().find(|a| a.kind == AppKind::Explorer).unwrap();
         super::prepare_rustyfiles_settings().unwrap();
         // rustyfiles kept running in the background with settings of its own (its pipe is named after its settings folder, so a
         // start hands the folder to this copy, never to the user's), as `live_100k`
@@ -983,7 +983,7 @@ directlook_enabled = false
             if !dir.is_dir() {
                 super::make_open_folder(&dir, t, &|_| {}).unwrap();
             }
-            let mut runs: Vec<Vec<rf_win::bench::OpenResult>> = vec![Vec::new(); names.len()];
+            let mut runs: Vec<Vec<rf_linux::bench::OpenResult>> = vec![Vec::new(); names.len()];
             for round in 0..=super::RUNS {
                 for (k, app) in [&ours, &warm, &explorer, &arke, &arke].into_iter().enumerate() {
                     if k == 3 {
@@ -1029,7 +1029,7 @@ mod live_all {
     #[test]
     #[ignore]
     fn against_everyone() {
-        use rf_win::bench::{App, AppKind, OpenResult, measure_open};
+        use rf_linux::bench::{App, AppKind, OpenResult, measure_open};
         use std::path::{Path, PathBuf};
         use std::time::Duration;
         let cancel = std::sync::atomic::AtomicBool::new(false);
@@ -1052,7 +1052,7 @@ mod live_all {
             exe: ours.exe.clone(),
             env: vec![("RUSTYFILES_CONFIG_DIR".into(), cfg.to_string_lossy().into_owned()), ("RUSTYFILES_MUTE".into(), "1".into())],
         };
-        let mut found = rf_win::bench::detect();
+        let mut found = rf_linux::bench::detect();
         if let Some(exe) = std::env::var_os("RF_BENCH_ARKE").map(PathBuf::from)
             && !found.iter().any(|a| a.kind == AppKind::Arke)
         {
@@ -1160,7 +1160,7 @@ mod live_all {
             out.insert(t.folder().to_string(), serde_json::Value::Object(row));
         }
         // and any window still showing a test folder is asked to close (Files kept one open after a run)
-        let left = rf_win::bench::close_test_windows();
+        let left = rf_linux::bench::close_test_windows();
         if left > 0 {
             eprintln!("closed {left} test window(s) left open");
         }

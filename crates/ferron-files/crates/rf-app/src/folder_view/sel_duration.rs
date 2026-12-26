@@ -9,7 +9,7 @@
 //! 1. A minimal header-only pass (`rf_core::media_duration::duration_100ns`) for ISO BMFF (MP4/MOV)
 //!    and Matroska/WebM (MKV/WebM) that avoids queueing hundreds of sequential COM calls on
 //!    `rf-shell-sta`.
-//! 2. A bounded Windows `SystemSource` fallback via `rf_win::propcols::read_batch` for every other
+//! 2. A bounded Windows `SystemSource` fallback via `rf_linux::propcols::read_batch` for every other
 //!    format (MP3, WAV, FLAC, OGG, AVI, WMV, TS, …) and any file Phase 1 skips.
 
 use std::sync::OnceLock;
@@ -17,7 +17,7 @@ use std::sync::atomic::{AtomicU64, AtomicUsize};
 
 use parking_lot::Mutex;
 use rf_core::propcols::{PropCache, PropCell, PropValue};
-use rf_win::propcols as wp;
+use rf_linux::propcols as wp;
 
 use super::*;
 
@@ -35,7 +35,7 @@ const MAX_SHELL_FALLBACK: usize = 500;
 /// Maximum parallel worker threads used during Phase 1 header reading on non-spinning drives (SSD/NVMe).
 const MAX_FAST_WORKERS: usize = 8;
 
-/// Per-drive-letter cache of `rf_win::drives::seek_penalty` so `DeviceIoControl` runs at most once per drive.
+/// Per-drive-letter cache of `rf_linux::drives::seek_penalty` so `DeviceIoControl` runs at most once per drive.
 static SPINNING_DRIVES: OnceLock<Mutex<HashMap<u8, bool>>> = OnceLock::new();
 
 fn is_spinning_drive(path: &Path) -> bool {
@@ -49,13 +49,13 @@ fn is_spinning_drive(path: &Path) -> bool {
     if let Some(&spinning) = map.lock().get(&letter) {
         return spinning;
     }
-    let spinning = rf_win::drives::seek_penalty(path) == Some(true);
+    let spinning = rf_linux::drives::seek_penalty(path) == Some(true);
     map.lock().insert(letter, spinning);
     spinning
 }
 
 /// Pure Phase 1 worker count: spinning HDDs use 1 sequential thread (avoiding disk-head thrashing
-/// and thumbnail starvation, matching `rf_win::nameindex`), while SSDs/NVMe fan out up to `MAX_FAST_WORKERS`.
+/// and thumbnail starvation, matching `rf_linux::nameindex`), while SSDs/NVMe fan out up to `MAX_FAST_WORKERS`.
 fn fast_worker_count(eligible_len: usize, spinning: bool, available_cores: usize) -> usize {
     if eligible_len <= 2 || spinning {
         1
@@ -284,7 +284,7 @@ fn gather_durations(
             let is_net = if let Some(&net) = net_cache.get(parent) {
                 net
             } else {
-                let net = rf_win::localized::is_network(parent);
+                let net = rf_linux::localized::is_network(parent);
                 net_cache.insert(parent.to_path_buf(), net);
                 net
             };
@@ -429,7 +429,7 @@ impl FolderView {
                 continue;
             }
             let Some(path) = self.path_of(ei) else { continue };
-            if check_network && (crate::archive_view::is_browsable_path_by_name(&path) || rf_win::ftp::is_remote(&path)) {
+            if check_network && (crate::archive_view::is_browsable_path_by_name(&path) || rf_linux::ftp::is_remote(&path)) {
                 continue;
             }
             candidates.push(MediaCandidate { path, size: e.size, modified_ms: e.modified_ms });
@@ -587,7 +587,7 @@ mod tests {
         std::sync::atomic::{AtomicBool, Ordering},
         parking_lot::Mutex,
         rf_core::propcols::{PropCache, PropCell, PropValue},
-        rf_win::propcols::{BatchEnd, FakeSource, ReadFail},
+        rf_linux::propcols::{BatchEnd, FakeSource, ReadFail},
         super::{DURATION_PROP, MAX_SHELL_FALLBACK, MediaCandidate, gather_durations, hms_text, read_fast_local_100ns, ticks_of},
     };
 

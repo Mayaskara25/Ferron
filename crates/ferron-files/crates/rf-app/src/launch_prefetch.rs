@@ -40,7 +40,7 @@ fn eligible(path: &Path) -> bool {
     let s = path.as_os_str().to_string_lossy();
     let b = s.as_bytes();
     let drive_letter = b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && (b[2] == b'\\' || b[2] == b'/');
-    drive_letter && !rf_win::ftp::is_ftp(path) && !rf_win::sftp::is_sftp(path) && crate::archive_view::split(path).is_none()
+    drive_letter && !rf_linux::ftp::is_ftp(path) && !rf_linux::sftp::is_sftp(path) && crate::archive_view::split(path).is_none()
 }
 
 /// Starts reading `path` for the window about to be made. A reading still waiting from before is stopped and let go.
@@ -53,7 +53,7 @@ pub fn start(path: &Path) {
     let stop = cancel.clone();
     let dir = path.to_path_buf();
     let spawned = std::thread::Builder::new().name("rf-list-ahead".into()).spawn(move || {
-        let r = rf_win::list_dir(&dir, 512, &|| stop.load(Ordering::Relaxed), &mut |b| {
+        let r = rf_linux::list_dir(&dir, 512, &|| stop.load(Ordering::Relaxed), &mut |b| {
             let _ = tx.send(Piece::Batch(b));
         })
         .map_err(|e| e.to_string());

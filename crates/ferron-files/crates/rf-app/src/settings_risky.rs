@@ -127,7 +127,7 @@ pub(crate) fn ask(what: &str, undo: impl Fn(&mut App) + 'static, window: &mut Wi
         .detach();
 }
 
-/// A write of the default file manager's registry keys (`rf_win::default_fm`).
+/// A write of the default file manager's registry keys (`rf_linux::default_fm`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Fm {
     On,
@@ -161,16 +161,16 @@ pub(crate) fn default_fm(job: Fm) -> std::sync::mpsc::Receiver<()> {
 }
 
 fn write_default_fm(job: Fm) {
-    let classes = rf_win::default_fm::CLASSES;
+    let classes = rf_linux::default_fm::CLASSES;
     let r = match job {
-        Fm::Off => rf_win::default_fm::disable(classes),
+        Fm::Off => rf_linux::default_fm::disable(classes),
         Fm::On | Fm::TakeOver => match std::env::current_exe() {
             Ok(e) => {
-                let exe = rf_win::package::launch_path(&e).display().to_string();
+                let exe = rf_linux::package::launch_path(&e).display().to_string();
                 // (the other program's values are kept and put back when the default file manager is turned off)
-                rf_win::default_fm::enable(&exe, classes).and_then(|_| if job == Fm::TakeOver { rf_win::default_fm::take_over_folders(&exe, classes) } else { Ok(()) }).map(|_| {
+                rf_linux::default_fm::enable(&exe, classes).and_then(|_| if job == Fm::TakeOver { rf_linux::default_fm::take_over_folders(&exe, classes) } else { Ok(()) }).map(|_| {
                     // (a new entry under "Open with" starts with the program's own icon: the chosen one goes on it, issue 5789)
-                    rf_win::default_fm::set_app_icon(crate::settings::Settings::load_readonly().and_then(|s| s.app_icon).as_deref(), classes);
+                    rf_linux::default_fm::set_app_icon(crate::settings::Settings::load_readonly().and_then(|s| s.app_icon).as_deref(), classes);
                 })
             }
             Err(e) => Err(e.into()),
@@ -179,7 +179,7 @@ fn write_default_fm(job: Fm) {
     if let Err(e) = r {
         log::warn!("default file manager, {job:?}: {e:#}");
     }
-    crate::DEFAULT_FM.store(rf_win::default_fm::is_enabled(classes), std::sync::atomic::Ordering::Relaxed);
+    crate::DEFAULT_FM.store(rf_linux::default_fm::is_enabled(classes), std::sync::atomic::Ordering::Relaxed);
 }
 
 /// Draws the windows again once a queued write is done (the switches read `DEFAULT_FM`).

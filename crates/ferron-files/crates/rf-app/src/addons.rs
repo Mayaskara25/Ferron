@@ -189,7 +189,7 @@ fn root_for(base: &Path, own_folder: bool) -> PathBuf {
 
 /// Whether this copy keeps everything in its own data folder (a test copy, the portable copy).
 fn keeps_own_folder() -> bool {
-    std::env::var_os("RUSTYFILES_CONFIG_DIR").is_some_and(|d| !d.is_empty()) || rf_win::portable::data_dir().is_some()
+    std::env::var_os("RUSTYFILES_CONFIG_DIR").is_some_and(|d| !d.is_empty()) || rf_linux::portable::data_dir().is_some()
 }
 
 /// Where add-ons were installed up to 1.3.0-beta.1: inside rustyfiles' own folder. What is still there is moved out by
@@ -212,7 +212,7 @@ fn point_current(dir: &Path, version: &str) {
         return;
     }
     #[cfg(windows)]
-    if let Err(e) = rf_win::junction::point(&link, &target) {
+    if let Err(e) = rf_linux::junction::point(&link, &target) {
         log::warn!("add-ons: {} does not lead to {version}: {e}", link.display());
     }
 }
@@ -285,7 +285,7 @@ pub fn can_add_desktop_link(id: &str) -> bool {
 pub fn add_desktop_link(id: &str) -> Result<(), String> {
     let link = desktop_link(id).ok_or("no desktop shortcut for this add-on")?;
     let exe = program(id).ok_or("the add-on is not installed")?;
-    rf_win::shortcut::create(&link, &exe).map_err(|e| e.to_string())
+    rf_linux::shortcut::create(&link, &exe).map_err(|e| e.to_string())
 }
 
 /// Brings the Start menu entries of the windowed add-ons ([`IN_START`]) in line with what is installed, and their desktop
@@ -310,7 +310,7 @@ pub fn sync_start_entries_with(in_start: bool) {
         let steady = steady_program(id);
         let places = [start.as_ref().map(|d| (d.join(format!("{name}.lnk")), true)), desktop_link(id).map(|l| (l, false))];
         for (link, create) in places.into_iter().flatten() {
-            let existing = link.is_file().then(|| rf_win::shortcut::resolve(&link).map(|i| i.target).unwrap_or_default());
+            let existing = link.is_file().then(|| rf_linux::shortcut::resolve(&link).map(|i| i.target).unwrap_or_default());
             // (one that goes through `current` is right after every update: the user's own)
             if existing.is_some() && existing == steady {
                 continue;
@@ -319,7 +319,7 @@ pub fn sync_start_entries_with(in_start: bool) {
             match start_entry_action(existing.as_deref(), wanted, create, in_our_folders) {
                 Some(true) => {
                     if let Some(p) = &program
-                        && let Err(e) = rf_win::shortcut::create(&link, p)
+                        && let Err(e) = rf_linux::shortcut::create(&link, p)
                     {
                         log::warn!("add-on {id}: {} was not written: {e}", link.display());
                     }
@@ -1177,7 +1177,7 @@ mod tests {
         let outside = root.join("outside");
         std::fs::create_dir_all(&outside).unwrap();
         std::fs::write(outside.join("a.txt"), "a").unwrap();
-        rf_win::junction::point(&dir.join(super::CURRENT), &outside).unwrap();
+        rf_linux::junction::point(&dir.join(super::CURRENT), &outside).unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
         assert!(!dir.exists() && outside.join("a.txt").is_file());
         std::fs::remove_dir_all(&root).unwrap();

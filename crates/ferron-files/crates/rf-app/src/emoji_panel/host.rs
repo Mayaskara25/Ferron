@@ -6,11 +6,11 @@ use std::time::{Duration, Instant};
 
 use futures::{StreamExt as _, channel::mpsc};
 use gpui::*;
-use rf_win::inputlang::search as keyboard;
-use rf_win::cliphist::{caret, paste};
-use rf_win::dock::panel;
-use rf_win::shellhost::input_panel::{self, View};
-use rf_win::winkey::{EmojiEdit, EmojiKey, Shared};
+use rf_linux::inputlang::search as keyboard;
+use rf_linux::cliphist::{caret, paste};
+use rf_linux::dock::panel;
+use rf_linux::shellhost::input_panel::{self, View};
+use rf_linux::winkey::{EmojiEdit, EmojiKey, Shared};
 
 use super::data;
 use super::grid::{Grid, Layout};
@@ -67,7 +67,7 @@ fn valid(s: &Session, cx: &App) -> bool {
         View::Clipboard => clip_panel::status(cx) == clip_panel::Status::Ready,
     };
     enabled && s.language == rf_i18n::active().code() && !s.shared.standing_down()
-        && rf_win::window::foreground() == s.target
+        && rf_linux::window::foreground() == s.target
         && (s.shown.is_none() || s.shared.emoji_session() == s.route)
 }
 
@@ -120,15 +120,15 @@ pub(crate) fn toggle(view: View, ours: bool, shared: Arc<Shared>, cx: &mut App) 
         }
         Press::Windows => {
             cancel(cx);
-            windows(view, GENERATION.load(Ordering::Acquire), rf_win::window::foreground(), shared, cx);
+            windows(view, GENERATION.load(Ordering::Acquire), rf_linux::window::foreground(), shared, cx);
             return;
         }
         Press::Open => {}
     }
     cancel(cx);
     let generation = GENERATION.load(Ordering::Acquire);
-    let target = rf_win::window::foreground();
-    let (input, mut keys) = mpsc::channel(rf_win::winkey::queue::CAPACITY);
+    let target = rf_linux::window::foreground();
+    let (input, mut keys) = mpsc::channel(rf_linux::winkey::queue::CAPACITY);
     cx.set_global(Session { generation, target, shared, shown: None, input, pending_edits: 0,
         origin: view, tab, route: next_route(), emoji_ready: false, waiting_for_emoji: false, language: rf_i18n::active().code() });
     if target == 0 {
@@ -216,7 +216,7 @@ pub(crate) fn toggle(view: View, ours: bool, shared: Arc<Shared>, cx: &mut App) 
 
 fn open(layout: Layout, ready: Option<Ready>, generation: u64, target: isize, cx: &mut App) -> bool {
     if !current(generation, cx) { return false; }
-    if target != rf_win::window::foreground() {
+    if target != rf_linux::window::foreground() {
         cancel(cx);
         return false;
     }
@@ -252,7 +252,7 @@ fn fallback(generation: u64, target: isize, cx: &mut App) {
 
 fn windows(view: View, generation: u64, target: isize, shared: Arc<Shared>, cx: &mut App) {
     cx.background_executor().spawn(async move {
-        let current_target = || request_windows(generation, GENERATION.load(Ordering::Acquire), target, rf_win::window::foreground());
+        let current_target = || request_windows(generation, GENERATION.load(Ordering::Acquire), target, rf_linux::window::foreground());
         if current_target() && let Err(e) = input_panel::show_after_capture(view, current_target) && current_target() {
             shared.panel_failed(view);
             log::warn!("{}: Windows could not open its input panel: {e}", view.shortcut());
@@ -296,7 +296,7 @@ fn window_for(layout: Layout, cx: &mut App) -> Option<(WindowHandle<Panel>, isiz
     let hwnd = handle.update(cx, |_, window, cx| {
         crate::theme::style_popup(window, cx, crate::theme::Palette::for_window(window).dark, false)
     }).ok()?;
-    if hwnd == 0 || !rf_win::cliphist::make_no_activate(hwnd) {
+    if hwnd == 0 || !rf_linux::cliphist::make_no_activate(hwnd) {
         let _ = handle.update(cx, |_, window, _| window.remove_window());
         return None;
     }
@@ -311,7 +311,7 @@ fn show(layout: Layout, ready: Option<Ready>, generation: u64, cx: &mut App) -> 
     if !valid(cx.global::<Session>(), cx) || !panel::show_at(hwnd, layout.rect) {
         return false;
     }
-    if !rf_win::cliphist::panel_visible(hwnd) || rf_win::window::foreground() != cx.global::<Session>().target {
+    if !rf_linux::cliphist::panel_visible(hwnd) || rf_linux::window::foreground() != cx.global::<Session>().target {
         panel::hide(hwnd);
         return false;
     }
@@ -349,7 +349,7 @@ fn show(layout: Layout, ready: Option<Ready>, generation: u64, cx: &mut App) -> 
                 }).unwrap_or(false);
                 let s = cx.global::<Session>();
                 let outside = !dragging && button_down && panel::cursor().is_some_and(|(x, y)| !layout.rect.contains(x, y));
-                if outside || !valid(s, cx) || !rf_win::cliphist::panel_visible(hwnd) {
+                if outside || !valid(s, cx) || !rf_linux::cliphist::panel_visible(hwnd) {
                     cancel(cx);
                     return false;
                 }
@@ -405,7 +405,7 @@ pub(crate) fn cancel(cx: &mut App) {
 fn hide(cx: &mut App) {
     let Some(w) = cx.try_global::<Popup>() else { return };
     let (hwnd, handle) = (w.hwnd, w.handle);
-    if rf_win::cliphist::panel_visible(hwnd) {
+    if rf_linux::cliphist::panel_visible(hwnd) {
         panel::hide(hwnd);
     }
     let _ = handle.update(cx, |v, _, cx| v.hide(cx));

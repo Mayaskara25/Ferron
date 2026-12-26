@@ -818,10 +818,10 @@ fn remove(id: String, cx: &mut App) {
             }
             if let Some(dir) = addons::dir_of(&id) {
                 let until = std::time::Instant::now() + std::time::Duration::from_secs(3);
-                while std::time::Instant::now() < until && !rf_win::folder_procs::running_in(&dir).is_empty() {
+                while std::time::Instant::now() < until && !rf_linux::folder_procs::running_in(&dir).is_empty() {
                     std::thread::sleep(std::time::Duration::from_millis(100));
                 }
-                rf_win::folder_procs::end_in(&dir, std::time::Duration::from_secs(3));
+                rf_linux::folder_procs::end_in(&dir, std::time::Duration::from_secs(3));
             }
             addons::remove(&id)
         }
@@ -848,7 +848,7 @@ fn remove(id: String, cx: &mut App) {
                 }
             }
             // (a terminal that is gone is not left as the one chosen: back to the automatic choice)
-            if gone && rf_win::shell::is_inalterm(&cx.global::<crate::settings::Settings>().terminal_path) {
+            if gone && rf_linux::shell::is_inalterm(&cx.global::<crate::settings::Settings>().terminal_path) {
                 crate::settings::update(cx, |s| s.choose_terminal(String::new()));
             }
             cx.refresh_windows();
@@ -891,7 +891,7 @@ pub(crate) fn start_program_with(exe: std::path::PathBuf, extra: Vec<String>, cx
 
 fn open_url(url: String) {
     std::thread::spawn(move || {
-        let _ = rf_win::shell::open(std::path::Path::new(&url));
+        let _ = rf_linux::shell::open(std::path::Path::new(&url));
     });
 }
 
@@ -919,8 +919,8 @@ fn download_folder_card(p: &Palette, cx: &mut App) -> AnyElement {
             .child(button("hd-downloads", p, t!("Değiştir…"), |_, cx| {
                 let (tx, rx) = futures::channel::oneshot::channel::<Option<std::path::PathBuf>>();
                 let title = t!("İndirmelerin klasörünü seçin");
-                rf_win::sta::run(move |owner| {
-                    let _ = tx.send(rf_win::dialogs::pick(owner, title, rf_win::dialogs::Pick::Folder));
+                rf_linux::sta::run(move |owner| {
+                    let _ = tx.send(rf_linux::dialogs::pick(owner, title, rf_linux::dialogs::Pick::Folder));
                 });
                 cx.spawn(async move |cx| {
                     if let Ok(Some(path)) = rx.await {
@@ -1316,7 +1316,7 @@ fn addon_settings(id: &str, info: Option<&AddonInfo>, p: &Palette, cx: &mut App)
             }
         }
         crate::ctx_menu::INALTERM => {
-            let on = rf_win::shell::is_inalterm(&cx.global::<crate::settings::Settings>().terminal_path);
+            let on = rf_linux::shell::is_inalterm(&cx.global::<crate::settings::Settings>().terminal_path);
             out.push(card(
                 p,
                 L::SquareTerminal,

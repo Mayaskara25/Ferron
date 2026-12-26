@@ -11,7 +11,7 @@ use std::time::SystemTime;
 use rf_ui::{Icon, IconName as L, tokens::icon};
 use gpui::*;
 use rf_ui::{FluentBuilder as _, h_flex, v_flex};
-use rf_win::fastcopy::{Conflict, Resolve};
+use rf_linux::fastcopy::{Conflict, Resolve};
 
 use crate::select_box::{Choice, select_box};
 use crate::t;
@@ -93,9 +93,9 @@ pub fn show_shared(list: Vec<Conflict>, reply: Rc<RefCell<Option<Reply>>>, windo
         let view = cx.new(|cx| ConflictView { list, choice: vec![Resolve::KeepBoth; n], each: false, hl, reply: r2, focus: cx.focus_handle(), windowed: false });
         window.focus(&view.read(cx).focus.clone(), cx);
         let hwnd = crate::look::window::hwnd_of(window);
-        let cover = rf_win::desktop::cover::is_cover(hwnd);
+        let cover = rf_linux::desktop::cover::is_cover(hwnd);
         if cover {
-            rf_win::desktop::cover::activate(hwnd);
+            rf_linux::desktop::cover::activate(hwnd);
         } else {
             window.activate_window();
         }
@@ -133,7 +133,7 @@ fn show_windowed(view: &Entity<ConflictView>, owner_hwnd: isize, window: &mut Wi
     let root = view.clone();
     let opened = cx.open_window_sync(opts, move |w, cx| {
         let hwnd = theme::style_popup(w, cx, dark, false);
-        rf_win::window::set_owner(hwnd, owner_hwnd);
+        rf_linux::window::set_owner(hwnd, owner_hwnd);
         crate::glass::keep_out_of_capture(hwnd);
         // (Alt+F4 is "cancel": the copy waits for an answer. Not now: Windows is still asking this window whether it may close)
         let me = root.downgrade();
@@ -145,9 +145,9 @@ fn show_windowed(view: &Entity<ConflictView>, owner_hwnd: isize, window: &mut Wi
             false
         });
         w.focus(&root.read(cx).focus.clone(), cx);
-        rf_win::window::bring_to_front(hwnd);
-        if rf_win::window::is_topmost(owner_hwnd) {
-            let _ = rf_win::window::set_topmost(hwnd, true);
+        rf_linux::window::bring_to_front(hwnd);
+        if rf_linux::window::is_topmost(owner_hwnd) {
+            let _ = rf_linux::window::set_topmost(hwnd, true);
         }
         root.update(cx, |v, _| v.windowed = true);
         root
@@ -637,7 +637,7 @@ impl Render for ConflictView {
 mod tests {
     use super::{BIG, first_highlight};
     use crate::settings::ConflictPrimary as C;
-    use rf_win::fastcopy::Resolve as R;
+    use rf_linux::fastcopy::Resolve as R;
 
     #[test]
     fn enter_gives_the_answer_chosen_in_settings_when_every_question_is_asked_here() {

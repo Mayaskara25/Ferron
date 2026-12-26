@@ -7,7 +7,7 @@ use std::path::PathBuf;
 
 use gpui::*;
 use parking_lot::Mutex;
-use rf_win::fileops::{Names, Transfer};
+use rf_linux::fileops::{Names, Transfer};
 
 #[derive(Debug, Clone)]
 pub enum UndoOp {
@@ -294,7 +294,7 @@ fn undo_op(op: UndoOp, cx: &mut App) {
         UndoOp::Renamed { from, to } => {
             let name = from.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             crate::status_center::start(cx, format!("{} {name}", t!("Geri alınıyor: yeniden adlandırma →")), move |_| {
-                rf_win::fileops::rename(&to, &name)
+                rf_linux::fileops::rename(&to, &name)
             });
         }
         UndoOp::Created { path } => crate::status_center::delete_ex(cx, vec![path], false, DeleteHistory::Ignore),
@@ -314,7 +314,7 @@ fn undo_op(op: UndoOp, cx: &mut App) {
             crate::status_center::start(cx, format!("{} {}", t!("Geri dönüşüm kutusundan geri yükleniyor:"), crate::i18n::items(n)), move |t| {
                 // each item moved back by us, one at a time and cancellable (issue 571: the shell's verb could wait for ever)
                 let cancel = t.cancel.clone();
-                let r = rf_win::recycle::restore_moved(&pairs, &|| cancel.load(std::sync::atomic::Ordering::Relaxed));
+                let r = rf_linux::recycle::restore_moved(&pairs, &|| cancel.load(std::sync::atomic::Ordering::Relaxed));
                 // The shell can skip or rename a conflict without reporting the destination.
                 // Never redo a delete against the unrelated file occupying its old name.
                 let restored = !r.done.is_empty();
@@ -323,9 +323,9 @@ fn undo_op(op: UndoOp, cx: &mut App) {
                 if !r.taken.is_empty() {
                     let wanted: Vec<String> = r.taken.iter().map(|(_, bin)| bin.to_string_lossy().into_owned()).collect();
                     // (the items are found from the paths themselves; listing the whole bin asked the file system for every item, issue 2113)
-                    let items = rf_win::recycle::items_by_keys(&wanted)?;
+                    let items = rf_linux::recycle::items_by_keys(&wanted)?;
                     anyhow::ensure!(items.len() == wanted.len(), t!("öğeler geri dönüşüm kutusunda bulunamadı"));
-                    rf_win::recycle::restore(&items)?;
+                    rf_linux::recycle::restore(&items)?;
                 }
                 anyhow::ensure!(restored || !r.taken.is_empty() || r.gone == 0, t!("öğeler geri dönüşüm kutusunda bulunamadı"));
                 Ok(true)
@@ -347,7 +347,7 @@ pub fn redo(cx: &mut App) {
         UndoOp::Renamed { from, to } => {
             let name = to.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             crate::status_center::start(cx, format!("{} {name}", t!("Yineleniyor: yeniden adlandırma →")), move |_| {
-                rf_win::fileops::rename(&from, &name)
+                rf_linux::fileops::rename(&from, &name)
             });
         }
         UndoOp::Created { .. } | UndoOp::CreatedAll { .. } => {}

@@ -26,8 +26,8 @@ use rf_ui::input::InputState;
 use gpui::*;
 use rf_core::{Entry, EntryKind, format};
 use rf_ui::{FluentBuilder as _, h_flex, v_flex};
-use rf_win::compat::Compat;
-use rf_win::fileinfo::{ARCHIVE, COMPRESSED, ENCRYPTED, Info, NOT_INDEXED};
+use rf_linux::compat::Compat;
+use rf_linux::fileinfo::{ARCHIVE, COMPRESSED, ENCRYPTED, Info, NOT_INDEXED};
 
 use crate::image_cache::ImageCache;
 use crate::preview::group;
@@ -127,7 +127,7 @@ fn open_on_display(paths: Vec<PathBuf>, images: Entity<ImageCache>, locked: Lock
     }
     // An item on an SFTP server: the window reads and writes through Windows' own file calls, which take its `sftp://` address for a
     // bad name (os error 123) and would offer attribute boxes and Apply for a file they cannot reach (issue 1379)
-    if paths.iter().any(|p| rf_win::sftp::is_sftp(p)) {
+    if paths.iter().any(|p| rf_linux::sftp::is_sftp(p)) {
         crate::status_center::start(cx, t!("Özellikler").to_string(), |_| {
             Err(anyhow::anyhow!(t!("Properties are not shown for items on an SFTP server yet.")))
         });
@@ -406,12 +406,12 @@ struct Loaded {
     streams: Vec<(String, u64)>,
     /// The volume can compress / encrypt.
     caps: (bool, bool),
-    drive: Option<rf_win::drives::Drive>,
+    drive: Option<rf_linux::drives::Drive>,
     share: Option<String>,
-    pe: Option<rf_win::pe::PeInfo>,
-    signatures: Option<rf_win::signature::Signatures>,
-    link: Option<rf_win::shortcut::Details>,
-    web_shortcut: Option<Result<rf_win::internet_shortcut::InternetShortcut, String>>,
+    pe: Option<rf_linux::pe::PeInfo>,
+    signatures: Option<rf_linux::signature::Signatures>,
+    link: Option<rf_linux::shortcut::Details>,
+    web_shortcut: Option<Result<rf_linux::internet_shortcut::InternetShortcut, String>>,
     /// The program the Compatibility tab is about (the file, or the shortcut's target).
     compat_exe: Option<PathBuf>,
     compat: Compat,
@@ -419,7 +419,7 @@ struct Loaded {
     folder_icon: Option<(String, i32)>,
     folder_tags: Vec<String>,
     /// Title, tags and the like, when the file's type lets them be written.
-    desc: Option<rf_win::props::Editable>,
+    desc: Option<rf_linux::props::Editable>,
 }
 
 /// The shortcut tab's text fields.
@@ -444,7 +444,7 @@ pub struct PropsView {
     images: Entity<ImageCache>,
     page: Page,
     info: Option<Result<Info, String>>,
-    folder: Option<Option<rf_win::foldersize::FolderSize>>,
+    folder: Option<Option<rf_linux::foldersize::FolderSize>>,
     totals: Option<Totals>,
     media: Vec<(&'static str, String)>,
     name: Option<Entity<InputState>>,
@@ -459,17 +459,17 @@ pub struct PropsView {
     /// Named data streams (NTFS alternate data streams): (name, bytes).
     streams: Vec<(String, u64)>,
     unblock: bool,
-    drive: Option<rf_win::drives::Drive>,
+    drive: Option<rf_linux::drives::Drive>,
     share: Option<String>,
-    pe: Option<rf_win::pe::PeInfo>,
-    signatures: Option<rf_win::signature::Signatures>,
+    pe: Option<rf_linux::pe::PeInfo>,
+    signatures: Option<rf_linux::signature::Signatures>,
     sig_sel: usize,
-    security: Option<Result<rf_win::security::Security, String>>,
+    security: Option<Result<rf_linux::security::Security, String>>,
     sec_sel: usize,
-    link: Option<rf_win::shortcut::Details>,
-    link_loaded: Option<rf_win::shortcut::Details>,
+    link: Option<rf_linux::shortcut::Details>,
+    link_loaded: Option<rf_linux::shortcut::Details>,
     link_inputs: Option<LinkInputs>,
-    web_shortcut: Option<Result<rf_win::internet_shortcut::InternetShortcut, String>>,
+    web_shortcut: Option<Result<rf_linux::internet_shortcut::InternetShortcut, String>>,
     url_input: Option<Entity<InputState>>,
     web_icon: Option<(String, i32)>,
     web_icon_loaded: Option<(String, i32)>,
@@ -477,7 +477,7 @@ pub struct PropsView {
     hotkey: crate::hotkey_field::HotkeyState,
     /// The Details tab's writable fields as loaded, and their text boxes (title, subject, tags,
     /// comment, authors).
-    desc_loaded: Option<rf_win::props::Editable>,
+    desc_loaded: Option<rf_linux::props::Editable>,
     desc_inputs: Option<[Entity<InputState>; 5]>,
     /// A drive's label as loaded, and its text box.
     label_loaded: String,
@@ -644,7 +644,7 @@ impl PropsView {
         let cancel = self.cancel.clone();
         if let Some(path) = self.single().map(Path::to_path_buf) {
             let p = path.clone();
-            let task = cx.background_spawn(async move { rf_win::fileinfo::keeping_access_time(&p, || load_one(&p)) });
+            let task = cx.background_spawn(async move { rf_linux::fileinfo::keeping_access_time(&p, || load_one(&p)) });
             cx.spawn_in(window, async move |this, cx| {
                 let l = task.await;
                 let _ = this.update_in(cx, |v, window, cx| {
@@ -737,7 +737,7 @@ impl PropsView {
             self.totals = Some(Totals::default());
             let paths = self.paths.clone();
             if let Some(first) = paths.first().cloned() {
-                let task = cx.background_spawn(async move { rf_win::fileinfo::volume_caps(&first) });
+                let task = cx.background_spawn(async move { rf_linux::fileinfo::volume_caps(&first) });
                 cx.spawn(async move |this, cx| {
                     let caps = task.await;
                     let _ = this.update(cx, |v, cx| {
@@ -760,7 +760,7 @@ impl PropsView {
                         if cancel.load(Ordering::Relaxed) {
                             return;
                         }
-                        let Ok(info) = rf_win::fileinfo::info_for_totals(p) else { continue };
+                        let Ok(info) = rf_linux::fileinfo::info_for_totals(p) else { continue };
                         merge_attrs(&mut acc, info.attrs, i == 0);
                         if info.is_dir {
                             t.sel_dirs += 1;
@@ -782,7 +782,7 @@ impl PropsView {
                                 _ => Some(None),
                             };
                             first_file = false;
-                            if !blocked && rf_win::fileinfo::zone_blocked(p) {
+                            if !blocked && rf_linux::fileinfo::zone_blocked(p) {
                                 blocked = true;
                             }
                         }
@@ -840,7 +840,7 @@ impl PropsView {
             })
             .detach();
         } else {
-            let task = cx.background_spawn(async move { rf_win::fileinfo::keeping_access_time(&path, || rf_win::props::media_props(&path)) });
+            let task = cx.background_spawn(async move { rf_linux::fileinfo::keeping_access_time(&path, || rf_linux::props::media_props(&path)) });
             cx.spawn(async move |this, cx| {
                 let r = task.await;
                 let _ = this.update(cx, |v, cx| {
@@ -858,7 +858,7 @@ impl PropsView {
             return;
         }
         let p = self.paths[0].clone();
-        let task = cx.background_spawn(async move { rf_win::security::read(&p).map_err(|e| format!("{e:#}")) });
+        let task = cx.background_spawn(async move { rf_linux::security::read(&p).map_err(|e| format!("{e:#}")) });
         cx.spawn(async move |this, cx| {
             let r = task.await;
             let _ = this.update(cx, |v, cx| {
@@ -890,7 +890,7 @@ impl PropsView {
         cx.notify();
     }
 
-    fn link_now(&self, cx: &App) -> Option<rf_win::shortcut::Details> {
+    fn link_now(&self, cx: &App) -> Option<rf_linux::shortcut::Details> {
         let mut d = self.link.clone()?;
         if let Some(i) = &self.link_inputs {
             d.target = i.target.read(cx).value().trim().to_string();
@@ -908,10 +908,10 @@ impl PropsView {
     }
 
     /// The Details tab's writable fields as typed.
-    fn desc_now(&self, cx: &App) -> Option<rf_win::props::Editable> {
+    fn desc_now(&self, cx: &App) -> Option<rf_linux::props::Editable> {
         let i = self.desc_inputs.as_ref()?;
         let get = |n: usize| i[n].read(cx).value().trim().to_string();
-        Some(rf_win::props::Editable { title: get(0), subject: get(1), tags: get(2), comment: get(3), authors: get(4) })
+        Some(rf_linux::props::Editable { title: get(0), subject: get(1), tags: get(2), comment: get(3), authors: get(4) })
     }
 
     /// The folder's Windows tags as typed, when different from what was loaded (issue 6059).
@@ -1017,7 +1017,7 @@ impl PropsView {
         let label = self.label_now(cx);
         // a mapped network drive's share: its name is changed as Explorer's Rename does, not on the server (issue 729)
         let network_share =
-            self.drive.as_ref().filter(|d| d.kind == rf_win::drives::DriveKind::Network).and_then(|d| rf_win::drives::share_of(d.letter));
+            self.drive.as_ref().filter(|d| d.kind == rf_linux::drives::DriveKind::Network).and_then(|d| rf_linux::drives::share_of(d.letter));
         let cancel = self.cancel.clone();
         self.busy = true;
         self.error = None;
@@ -1036,7 +1036,7 @@ impl PropsView {
             if unblock {
                 for p in &paths {
                     if !p.is_dir() {
-                        rf_win::fileinfo::unblock(p).map_err(|e| named(p, &e))?;
+                        rf_linux::fileinfo::unblock(p).map_err(|e| named(p, &e))?;
                     }
                 }
             }
@@ -1044,9 +1044,9 @@ impl PropsView {
                 let tree = recurse && p.is_dir();
                 if set != 0 || clear != 0 {
                     if tree {
-                        rf_win::fileinfo::set_attrs_tree(p, set, clear, &|| cancel.load(Ordering::Relaxed)).map_err(|e| named(p, &e))?;
+                        rf_linux::fileinfo::set_attrs_tree(p, set, clear, &|| cancel.load(Ordering::Relaxed)).map_err(|e| named(p, &e))?;
                     } else {
-                        rf_win::fileinfo::set_attrs(p, set, clear).map_err(|e| named(p, &e))?;
+                        rf_linux::fileinfo::set_attrs(p, set, clear).map_err(|e| named(p, &e))?;
                     }
                 }
                 // (encryption and compression exclude each other: the one switched off first)
@@ -1060,7 +1060,7 @@ impl PropsView {
                 for (is_compress, on) in switches {
                     let items = if tree { walk(p, &cancel) } else { vec![p.clone()] };
                     for it in &items {
-                        let r = if is_compress { rf_win::fileinfo::set_compressed(it, on) } else { rf_win::fileinfo::set_encrypted(it, on) };
+                        let r = if is_compress { rf_linux::fileinfo::set_compressed(it, on) } else { rf_linux::fileinfo::set_encrypted(it, on) };
                         r.map_err(|e| named(it, &e))?;
                     }
                 }
@@ -1068,13 +1068,13 @@ impl PropsView {
             let mut saved_web = None;
             if let Some((shortcut, url, web_icon)) = &web_shortcut {
                 saved_web = Some(
-                    rf_win::internet_shortcut::save(&paths[0], shortcut, url, web_icon.as_ref().map(|(f, i)| (f.as_str(), *i)))
+                    rf_linux::internet_shortcut::save(&paths[0], shortcut, url, web_icon.as_ref().map(|(f, i)| (f.as_str(), *i)))
                         .map_err(|e| named(&paths[0], &e))?,
                 );
             }
             if let Some(d) = &link {
-                if let Err(e) = rf_win::shortcut::save(&paths[0], d) {
-                    if rf_win::shortcut::is_access_denied(&e) {
+                if let Err(e) = rf_linux::shortcut::save(&paths[0], d) {
+                    if rf_linux::shortcut::is_access_denied(&e) {
                         crate::admin_helper::save_shortcut(&paths[0], d)?;
                     } else {
                         return Err(named(&paths[0], &format!("{e:#}")));
@@ -1082,31 +1082,31 @@ impl PropsView {
                 }
             }
             if let Some((was, now)) = &desc {
-                rf_win::props::set_editable(&paths[0], was, now).map_err(|e| named(&paths[0], &format!("{e:#}")))?;
+                rf_linux::props::set_editable(&paths[0], was, now).map_err(|e| named(&paths[0], &format!("{e:#}")))?;
             }
             if let Some(l) = &label
                 && let Some(share) = &network_share
             {
-                rf_win::drives::set_mapped_label(share, l).map_err(|e| named(&paths[0], &e))?;
-                rf_win::shell::notify_updated(&paths[0]);
+                rf_linux::drives::set_mapped_label(share, l).map_err(|e| named(&paths[0], &e))?;
+                rf_linux::shell::notify_updated(&paths[0]);
             } else if let Some(l) = &label {
                 // (a fixed drive needs an administrator: Windows says "access denied", we never elevate)
-                rf_win::volume::set_label(&paths[0], l).map_err(|e| match e.kind() {
+                rf_linux::volume::set_label(&paths[0], l).map_err(|e| match e.kind() {
                     std::io::ErrorKind::PermissionDenied => t!("Bu sürücünün etiketini değiştirmek yönetici izni ister").to_string(),
                     _ => named(&paths[0], &e),
                 })?;
             }
             if let Some((Some(exe), c)) = &compat {
-                rf_win::compat::write(exe, c).map_err(|e| named(exe, &format!("{e:#}")))?;
+                rf_linux::compat::write(exe, c).map_err(|e| named(exe, &format!("{e:#}")))?;
             }
             if let Some(icon) = &icon {
-                rf_win::folder_custom::set_folder_icon(&paths[0], icon.as_ref().map(|(f, i)| (f.as_str(), *i))).map_err(|e| named(&paths[0], &format!("{e:#}")))?;
+                rf_linux::folder_custom::set_folder_icon(&paths[0], icon.as_ref().map(|(f, i)| (f.as_str(), *i))).map_err(|e| named(&paths[0], &format!("{e:#}")))?;
                 // the list and the tree show the new icon, not the one they kept (issues 65 and 349)
                 crate::image_cache::folder_icon_changed(&paths[0]);
             }
             let tags_changed = folder_tags_edit.is_some();
             if let Some((_, tags)) = &folder_tags_edit {
-                rf_win::folder_custom::set_folder_tags(&paths[0], tags).map_err(|e| named(&paths[0], &format!("{e:#}")))?;
+                rf_linux::folder_custom::set_folder_tags(&paths[0], tags).map_err(|e| named(&paths[0], &format!("{e:#}")))?;
             }
             let mut renamed = None;
             if let Some(n) = new_name {
@@ -1185,17 +1185,17 @@ impl PropsView {
 
     fn windows_properties(&self) {
         let paths = self.paths.clone();
-        rf_win::sta::run(move |hwnd| {
+        rf_linux::sta::run(move |hwnd| {
             // Several items: Windows' one dialog for all of them, through their shared menu's Properties, as File Explorer opens it.
             // WHY (issue 1137): the link opened only the first item's properties, so the Details tab's "(multiple values)" and
             // "Remove properties and personal information" could not be used on a selection.
             if paths.len() > 1 {
-                match rf_win::ctxmenu::invoke_verb(hwnd, &rf_win::ctxmenu::ShellTarget::Items(paths.clone()), "properties", (0, 0)) {
+                match rf_linux::ctxmenu::invoke_verb(hwnd, &rf_linux::ctxmenu::ShellTarget::Items(paths.clone()), "properties", (0, 0)) {
                     Ok(()) => return,
                     Err(e) => log::warn!("Windows properties of {} items: {e:#}; the first one's instead", paths.len()),
                 }
             }
-            let _ = rf_win::shell::properties(&paths[0]);
+            let _ = rf_linux::shell::properties(&paths[0]);
         });
     }
 
@@ -1213,12 +1213,12 @@ impl PropsView {
         let Some(p) = self.single().map(Path::to_path_buf) else { return };
         let owner = Self::hwnd(window);
         let (tx, rx) = futures::channel::oneshot::channel();
-        rf_win::sta::run(move |_| {
+        rf_linux::sta::run(move |_| {
             #[cfg(windows)]
-            let _ = rf_win::shell::open_with_dialog(windows::Win32::Foundation::HWND(owner as *mut _), &p);
+            let _ = rf_linux::shell::open_with_dialog(windows::Win32::Foundation::HWND(owner as *mut _), &p);
             #[cfg(not(windows))]
-            let _ = rf_win::shell::open_with_dialog(owner, &p);
-            let _ = tx.send(rf_win::fileinfo::opens_with(&p));
+            let _ = rf_linux::shell::open_with_dialog(owner, &p);
+            let _ = tx.send(rf_linux::fileinfo::opens_with(&p));
         });
         cx.spawn(async move |this, cx| {
             if let Ok(app) = rx.await {
@@ -1237,11 +1237,11 @@ impl PropsView {
     fn pick_icon(&mut self, start: (String, i32), target: IconTarget, window: &mut Window, cx: &mut Context<Self>) {
         let owner = Self::hwnd(window);
         let (tx, rx) = futures::channel::oneshot::channel();
-        rf_win::sta::run(move |_| {
+        rf_linux::sta::run(move |_| {
             #[cfg(windows)]
-            let res = rf_win::folder_custom::pick_icon(windows::Win32::Foundation::HWND(owner as *mut _), &start.0, start.1);
+            let res = rf_linux::folder_custom::pick_icon(windows::Win32::Foundation::HWND(owner as *mut _), &start.0, start.1);
             #[cfg(not(windows))]
-            let res = rf_win::folder_custom::pick_icon(owner, &start.0, start.1);
+            let res = rf_linux::folder_custom::pick_icon(owner, &start.0, start.1);
             let _ = tx.send(res);
         });
         cx.spawn(async move |this, cx| {
@@ -1495,8 +1495,8 @@ impl PropsView {
         card(p, rows)
     }
 
-    fn render_drive(&self, d: &rf_win::drives::Drive, p: &Palette, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        use rf_win::drives::DriveKind;
+    fn render_drive(&self, d: &rf_linux::drives::Drive, p: &Palette, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        use rf_linux::drives::DriveKind;
         let kind = match d.kind {
             DriveKind::Removable => t!("Çıkarılabilir disk"),
             DriveKind::Network => t!("Ağ sürücüsü"),
@@ -1614,7 +1614,7 @@ impl PropsView {
 
     fn render_shortcut(&self, p: &Palette, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let (Some(d), Some(inp)) = (&self.link, &self.link_inputs) else { return vec![] };
-        let target = PathBuf::from(rf_win::localized::expand_env(&d.target));
+        let target = PathBuf::from(rf_linux::localized::expand_env(&d.target));
         let target_type = if d.target.is_empty() {
             t!("Kabuk öğesi").to_string()
         } else if target.is_dir() {
@@ -1731,7 +1731,7 @@ impl PropsView {
     }
 
     fn render_compat(&self, p: &Palette, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        use rf_win::compat::{Color, Dpi, Mode};
+        use rf_linux::compat::{Color, Dpi, Mode};
         let Some(exe) = &self.compat_exe else { return vec![] };
         let c = &self.compat;
         let me = cx.entity().downgrade();
@@ -1835,7 +1835,7 @@ impl PropsView {
     }
 
     fn render_security(&self, p: &Palette, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        use rf_win::security::{RIGHTS, Right};
+        use rf_linux::security::{RIGHTS, Right};
         let s = match &self.security {
             None => return vec![note(p, t!("Yükleniyor…"))],
             Some(Err(e)) => return vec![card(p, vec![row(p, t!("Hata"), e.clone())]), self.win_props_link(p, cx)],
@@ -1886,8 +1886,8 @@ impl PropsView {
         }
         out.push(card(p, list));
         if let Some(e) = s.entries.get(sel) {
-            let allow = rf_win::security::ticks(e.allow, is_dir);
-            let deny = rf_win::security::ticks(e.deny, is_dir);
+            let allow = rf_linux::security::ticks(e.allow, is_dir);
+            let deny = rf_linux::security::ticks(e.deny, is_dir);
             let mark = |on: bool| {
                 div()
                     .w(px(70.))
@@ -2180,48 +2180,48 @@ fn load_one(p: &Path) -> Loaded {
         l.info = Some(archive_item_info(&archive, &inner));
         return l;
     }
-    let info = rf_win::fileinfo::info(p).map_err(|e| e.to_string());
+    let info = rf_linux::fileinfo::info(p).map_err(|e| e.to_string());
     let is_dir = info.as_ref().is_ok_and(|i| i.is_dir);
     let is_file = info.as_ref().is_ok_and(|i| !i.is_dir);
-    l.blocked = is_file && rf_win::fileinfo::zone_blocked(p);
-    l.streams = rf_win::fileinfo::streams(p);
+    l.blocked = is_file && rf_linux::fileinfo::zone_blocked(p);
+    l.streams = rf_linux::fileinfo::streams(p);
     if is_file {
-        l.desc = rf_win::props::editable(p);
+        l.desc = rf_linux::props::editable(p);
     }
-    l.caps = rf_win::fileinfo::volume_caps(p);
+    l.caps = rf_linux::fileinfo::volume_caps(p);
     if is_dir && is_root(p) {
         let letter = p.to_string_lossy().chars().next().unwrap_or('C').to_ascii_uppercase();
-        l.drive = rf_win::drives::list_drives().into_iter().find(|d| d.letter.to_ascii_uppercase() == letter);
+        l.drive = rf_linux::drives::list_drives().into_iter().find(|d| d.letter.to_ascii_uppercase() == letter);
     }
     if is_dir {
-        l.share = rf_win::fileinfo::share_of(p);
+        l.share = rf_linux::fileinfo::share_of(p);
         if l.drive.is_none() {
-            l.folder_icon = rf_win::folder_custom::folder_icon(p);
-            l.folder_tags = rf_win::folder_custom::folder_tags(p);
+            l.folder_icon = rf_linux::folder_custom::folder_icon(p);
+            l.folder_tags = rf_linux::folder_custom::folder_tags(p);
         }
     }
     if is_file {
         if is_pe(p) {
-            l.pe = rf_win::pe::info(p);
+            l.pe = rf_linux::pe::info(p);
         }
         if signable(p) {
-            l.signatures = rf_win::signature::read(p);
+            l.signatures = rf_linux::signature::read(p);
         }
         if ext_of(p) == "url" {
-            l.web_shortcut = Some(rf_win::internet_shortcut::read(p));
+            l.web_shortcut = Some(rf_linux::internet_shortcut::read(p));
         }
         if ext_of(p) == "lnk" {
-            l.link = rf_win::shortcut::details(p).ok();
+            l.link = rf_linux::shortcut::details(p).ok();
         }
         // the program the Compatibility tab is about
         let exe = match &l.link {
-            Some(d) => Some(PathBuf::from(rf_win::localized::expand_env(&d.target))),
+            Some(d) => Some(PathBuf::from(rf_linux::localized::expand_env(&d.target))),
             None => Some(p.to_path_buf()),
         };
         l.compat_exe = exe.filter(|e| ext_of(e) == "exe");
         if let Some(e) = &l.compat_exe {
-            l.compat = rf_win::compat::read(e);
-            l.compat_all_users = rf_win::compat::read_all_users(e);
+            l.compat = rf_linux::compat::read(e);
+            l.compat_all_users = rf_linux::compat::read_all_users(e);
         }
     }
     l.info = Some(info);
@@ -2247,7 +2247,7 @@ fn archive_item_info(archive: &Path, inner: &Path) -> Result<Info, String> {
     })
 }
 
-/// WinVerifyTrust's reason (English, from rf_win::signature) in the UI language.
+/// WinVerifyTrust's reason (English, from rf_linux::signature) in the UI language.
 fn verdict_reason(e: &str) -> String {
     let l = e.to_ascii_lowercase();
     let k = if l.contains("does not match") {
@@ -2308,20 +2308,20 @@ fn walk(dir: &Path, cancel: &AtomicBool) -> Vec<PathBuf> {
 /// The Security page of a file on Linux: its owner, its group and its permission bits as `ls -l` writes them. Windows' page of
 /// permission lists has nothing to show there (a Linux file has no such list), so the page was the owner and an empty list.
 #[cfg(target_os = "linux")]
-fn posix_security(p: &Palette, path: &std::path::Path, s: &rf_win::security::Security) -> Vec<AnyElement> {
+fn posix_security(p: &Palette, path: &std::path::Path, s: &rf_linux::security::Security) -> Vec<AnyElement> {
     vec![card(
         p,
         vec![
             row(p, t!("Nesne adı"), breakable(&path.to_string_lossy())),
             row(p, t!("Sahip"), s.owner.clone().unwrap_or_else(|| "—".into())),
             row(p, t!("Grup"), s.group.clone().unwrap_or_else(|| "—".into())),
-            row(p, t!("İzinler"), rf_win::security::format_mode(s.mode)),
+            row(p, t!("İzinler"), rf_linux::security::format_mode(s.mode)),
         ],
     )]
 }
 
 #[cfg(not(target_os = "linux"))]
-fn posix_security(_p: &Palette, _path: &std::path::Path, _s: &rf_win::security::Security) -> Vec<AnyElement> {
+fn posix_security(_p: &Palette, _path: &std::path::Path, _s: &rf_linux::security::Security) -> Vec<AnyElement> {
     Vec::new()
 }
 
@@ -2504,7 +2504,7 @@ impl Render for PropsView {
             self.frame_dark = Some(p.dark);
             let h = Self::hwnd(window);
             if h != 0 {
-                rf_win::window::set_dark_mode(h, p.dark);
+                rf_linux::window::set_dark_mode(h, p.dark);
             }
         }
         let acrylic = crate::theme::properties_acrylic();

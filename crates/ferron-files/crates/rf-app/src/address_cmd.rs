@@ -9,7 +9,7 @@
 //!    the typed name always wins over a program of that name. If a place exists the tab goes there.
 //!    A phone's folder has no path: its address is made of names (`This PC\Phone\DCIM`) and is looked for next (`shell_address`).
 //! 2. only when no such place exists is the text a COMMAND: the first word (or the quoted first part) is the program, the rest are
-//!    its arguments as typed. The program is looked for as the Run box would (`rf_win::runcmd`), and started through the shell with
+//!    its arguments as typed. The program is looked for as the Run box would (`rf_linux::runcmd`), and started through the shell with
 //!    the open folder as the working directory (the profile folder when the tab shows something that is not a folder on disk). The
 //!    tab stays, the field shows its path again. No elevation is asked for.
 //!    A full path to a program typed ALONE (no arguments) names a file that exists, so it is a place and the tab goes to that file,
@@ -34,7 +34,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use rf_core::addrcmd::{self, Intent};
-use rf_win::runcmd::{self, Started};
+use rf_linux::runcmd::{self, Started};
 
 use crate::shell_address::Open;
 
@@ -96,8 +96,8 @@ impl Workspace {
         let work = cx.background_spawn(async move {
             let limit = Duration::from_secs(30);
             match password {
-                Some(pw) => rf_win::gvfs::mount_with_password(&u, &pw, limit),
-                None => rf_win::gvfs::mount(&u, limit),
+                Some(pw) => rf_linux::gvfs::mount_with_password(&u, &pw, limit),
+                None => rf_linux::gvfs::mount(&u, limit),
             }
         });
         cx.spawn_in(window, async move |this, cx| {
@@ -107,7 +107,7 @@ impl Workspace {
                     ws.places.update(cx, |p, cx| p.refresh(cx));
                     ws.navigate(Location::Path(dir), window, cx);
                 }
-                Err(e) if rf_win::gvfs::wants_login(&e) => ws.ask_network_password(uri, rf_win::gvfs::login_refused(&e), window, cx),
+                Err(e) if rf_linux::gvfs::wants_login(&e) => ws.ask_network_password(uri, rf_linux::gvfs::login_refused(&e), window, cx),
                 Err(e) => crate::prompt::notice(crate::t!("Could not connect to the network place"), format!("{e:#}"), window, cx),
             });
         })
@@ -126,7 +126,7 @@ impl Workspace {
         };
         let me = cx.entity().downgrade();
         crate::prompt::show_secret(
-            format!("{} — {}", crate::t!("Parola"), rf_win::gvfs::login_target(&uri)),
+            format!("{} — {}", crate::t!("Parola"), rf_linux::gvfs::login_target(&uri)),
             Some(msg.to_string()),
             crate::t!("Parola").to_string(),
             vec![
@@ -150,7 +150,7 @@ impl Workspace {
     #[cfg(target_os = "linux")]
     pub(super) fn disconnect_network_place(&mut self, dir: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         let d = dir.clone();
-        let work = cx.background_spawn(async move { rf_win::gvfs::unmount(&d, Duration::from_secs(30)) });
+        let work = cx.background_spawn(async move { rf_linux::gvfs::unmount(&d, Duration::from_secs(30)) });
         cx.spawn_in(window, async move |this, cx| {
             let result = work.await;
             let _ = this.update_in(cx, |ws, window, cx| {
@@ -176,7 +176,7 @@ impl Workspace {
         // Linux: a network address (smb://server/share, dav://host/) is connected through GVfs first, off the UI thread, and
         // the folder GVfs shows it at is opened (sftp:// is rustyfiles' own, as on Windows)
         #[cfg(target_os = "linux")]
-        if rf_win::gvfs::is_uri(&text) {
+        if rf_linux::gvfs::is_uri(&text) {
             self.focus_active(window, cx);
             self.connect_network_place(text.trim().to_string(), None, window, cx);
             cx.notify();
@@ -218,7 +218,7 @@ impl Workspace {
             _ => PathBuf::new(),
         };
         let open_dir = match &asked.at {
-            Location::Path(p) if !rf_core::hyperdrive::is_cloud(p) && !rf_win::ftp::is_remote(p) && rf_win::network::server_root(p).is_none() && crate::archive_view::split(p).is_none() => Some(p.clone()),
+            Location::Path(p) if !rf_core::hyperdrive::is_cloud(p) && !rf_linux::ftp::is_remote(p) && rf_linux::network::server_root(p).is_none() && crate::archive_view::split(p).is_none() => Some(p.clone()),
             _ => None,
         };
         if self.picker.is_some() {
@@ -338,8 +338,8 @@ fn has_trailing_sep(raw: &str) -> bool {
 fn picker_file_check_possible(typed: &Path, candidate: &Path, raw_text: &str, from_completion: bool) -> bool {
     !from_completion
         && !has_trailing_sep(raw_text)
-        && !rf_win::ftp::is_remote(typed)
-        && rf_win::network::server_root(typed).is_none()
+        && !rf_linux::ftp::is_remote(typed)
+        && rf_linux::network::server_root(typed).is_none()
         && candidate.is_absolute()
         && candidate.parent().is_some()
 }
@@ -522,7 +522,7 @@ mod tests {
             if name == "address_cmd.rs" {
                 continue;
             }
-            assert!(!text.contains("runcmd::"), "{name} reaches rf_win::runcmd");
+            assert!(!text.contains("runcmd::"), "{name} reaches rf_linux::runcmd");
             // no module next to workspace.rs (they can all see a `pub(super)` method) may call the Enter handler's entry point
             if name != "workspace.rs" {
                 assert!(!text.contains("enter_address_text("), "{name} calls enter_address_text");
@@ -662,7 +662,7 @@ mod tests {
     #[cfg(windows)]
     fn an_address_by_names_is_a_place_unless_the_open_folder_has_one_of_that_name() {
         use super::Outcome as O;
-        let name = rf_win::shellfolder::display_name(rf_win::shellfolder::THIS_PC).expect("This PC has a name");
+        let name = rf_linux::shellfolder::display_name(rf_linux::shellfolder::THIS_PC).expect("This PC has a name");
         let d = scratch("by-names");
         assert!(matches!(run(&name, None, true), O::Shell(l) if l.is_this_pc()));
         assert!(matches!(run(&format!("{name}\\"), Some(&d), false), O::Shell(l) if l.is_this_pc()));
@@ -671,7 +671,7 @@ mod tests {
         std::fs::write(d.join("note.txt"), b"x").unwrap();
         let (drive, rest) = d.to_str().and_then(|s| s.split_once('\\')).expect("the temp folder is on a drive");
         let mut drives = Vec::new();
-        let _ = rf_win::shellfolder::list(rf_win::shellfolder::THIS_PC, &|| false, &mut |b| drives.extend(b));
+        let _ = rf_linux::shellfolder::list(rf_linux::shellfolder::THIS_PC, &|| false, &mut |b| drives.extend(b));
         let drive = drives.into_iter().find(|c| c.fs_path.as_deref() == Some(std::path::Path::new(&format!("{drive}\\"))));
         if let Some(drive) = drive {
             let file = format!("{name}\\{}\\{rest}\\note.txt", drive.name);

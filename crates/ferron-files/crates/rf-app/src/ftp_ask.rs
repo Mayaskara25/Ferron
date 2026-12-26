@@ -7,7 +7,7 @@ use std::rc::Rc;
 use rf_ui::input::{InputEvent, InputState};
 use rf_ui::v_flex;
 use gpui::*;
-use rf_win::ftp::Question;
+use rf_linux::ftp::Question;
 
 use crate::folder_view::FolderView;
 use crate::prompt::{Body, Button, Kind, text_box};
@@ -115,7 +115,7 @@ pub fn ask(q: Question, view: WeakEntity<FolderView>, window: &mut Window, cx: &
         if let Some(tx) = tx.take() {
             let _ = tx.send(());
         }
-        rf_win::ftp::set_login(&q.url, user, password);
+        rf_linux::ftp::set_login(&q.url, user, password);
         let _ = on_ok.update(cx, |v, cx| v.refresh(cx));
         Ok(())
     });

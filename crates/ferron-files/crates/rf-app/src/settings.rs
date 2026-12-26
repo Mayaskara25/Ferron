@@ -25,31 +25,31 @@ impl SettingsExt for Settings {
 
     fn apply_side_effects(&self) {
         rf_core::history::HOME_AS_THIS_PC.store(self.home_as_this_pc, Ordering::Relaxed);
-        rf_win::dock::layout::set_radius(self.dock_corner_radius as f32);
-        rf_win::dock::layout::set_edge_gap(self.dock_edge_gap as f32);
-        rf_win::dock::layout::set_icon_gap(self.dock_icon_gap as f32);
-        rf_win::dock::preview::set_size(self.dock_preview_size.max(1) as f32 / 100.0);
-        rf_win::dock::fullscreen::set_ignored_apps(&self.dock_fullscreen_ignored_apps);
+        rf_linux::dock::layout::set_radius(self.dock_corner_radius as f32);
+        rf_linux::dock::layout::set_edge_gap(self.dock_edge_gap as f32);
+        rf_linux::dock::layout::set_icon_gap(self.dock_icon_gap as f32);
+        rf_linux::dock::preview::set_size(self.dock_preview_size.max(1) as f32 / 100.0);
+        rf_linux::dock::fullscreen::set_ignored_apps(&self.dock_fullscreen_ignored_apps);
         sync_name_index(self.name_index, &self.index_excluded, &self.index_let_in, self.index_hard_drives, &self.index_drives, &self.index_clouds);
         crate::folder_history::set_excluded(&self.history_excluded);
         crate::i18n::set(self.language);
         crate::i18n::set_layout(self.layout_direction, self.language);
         crate::aliases::set(self.folder_aliases.clone());
         crate::quick_search::set_file_search_options(self.show_hidden, self.quick_search_file_limit());
-        rf_win::openrules::set(self.open_rules.clone());
-        rf_win::openrules::set_open_alone(self.open_packaged_alone);
-        rf_win::shell::set_terminal(&self.terminal_path, &self.terminal_profile, argument_list(&self.terminal_arguments));
-        rf_win::git_program::set(&self.git_path);
-        rf_win::drives::set_hidden(rf_win::drives::mask_of_letters(&self.hidden_drives));
+        rf_linux::openrules::set(self.open_rules.clone());
+        rf_linux::openrules::set_open_alone(self.open_packaged_alone);
+        rf_linux::shell::set_terminal(&self.terminal_path, &self.terminal_profile, argument_list(&self.terminal_arguments));
+        rf_linux::git_program::set(&self.git_path);
+        rf_linux::drives::set_hidden(rf_linux::drives::mask_of_letters(&self.hidden_drives));
         // (a text that is no colour is no colour: Windows' accent)
-        rf_win::accent::set_override(rf_win::accent::parse_hex(&self.accent_color));
+        rf_linux::accent::set_override(rf_linux::accent::parse_hex(&self.accent_color));
         // (before the tray icon is added at the start, so it is added with the chosen app icon and not swapped a moment later: issue 1721)
-        rf_win::tray::set_icon_file(self.app_icon.as_deref());
+        rf_linux::tray::set_icon_file(self.app_icon.as_deref());
         crate::background::sync_tray(self.run_in_background, self.hide_tray_icon);
         crate::background::sync_explorer_catch(self.catch_explorer_windows);
         crate::cursor_blur::sync(self);
         crate::themes::set(&self.theme_folder);
-        rf_win::thumb_disk::configure(
+        rf_linux::thumb_disk::configure(
             local_data_dir().map(|d| d.join("thumbcache")),
             self.thumb_disk_cache,
             rf_core::thumbcache::disk_limit_mb(self.thumb_disk_mb) as u64,
@@ -57,8 +57,8 @@ impl SettingsExt for Settings {
         crate::quick_search::sync(self);
         crate::usb_hotkey::sync(self);
         // (the system's own short date and time for the "System" style and older dates, issue 59; set once)
-        rf_core::format::set_system_format(rf_win::datefmt::short_date_time);
-        rf_core::format::set_system_date(rf_win::datefmt::short_date);
+        rf_core::format::set_system_format(rf_linux::datefmt::short_date_time);
+        rf_core::format::set_system_date(rf_linux::datefmt::short_date);
         rf_core::format::set_date_style(match self.date_format {
             DatePref::Application => rf_core::format::DateStyle::Relative,
             DatePref::System => rf_core::format::DateStyle::Local,
@@ -86,12 +86,12 @@ impl SettingsExt for Settings {
         TASK_MANAGER_PROGRAM.write().clone_from(&self.dock_task_manager_program);
         // HyperGlass: the engine redraws every glass window once when the look changes, and does nothing for the same look again
         HG_SURFACE.store(self.hg_surface.min(100), Ordering::Relaxed);
-        rf_win::glass::set_look(self.hyperglass_look());
-        rf_win::glass::set_flat_maximized(self.hg_flat_maximized);
+        rf_linux::glass::set_look(self.hyperglass_look());
+        rf_linux::glass::set_flat_maximized(self.hg_flat_maximized);
         if crate::background::DOCK_PROCESS.load(Ordering::Relaxed) {
-            rf_win::glass::set_tint_opacity_override(self.dock_opacity.map(|v| f32::from(v.min(100)) / 100.0));
+            rf_linux::glass::set_tint_opacity_override(self.dock_opacity.map(|v| f32::from(v.min(100)) / 100.0));
         }
-        rf_win::glass::set_freeze_when_behind(self.hg_freeze_behind);
+        rf_linux::glass::set_freeze_when_behind(self.hg_freeze_behind);
         gpui_platform_windows::SMOOTH_SCROLL.store(self.smooth_scroll, Ordering::Relaxed);
         WINDOWS_FILE_EXPLORER_THEME.store(self.windows_file_explorer_theme, Ordering::Relaxed);
         SHORTCUT_ARROWS_HIDDEN.store(self.hide_shortcut_arrows, Ordering::Relaxed);
@@ -103,19 +103,19 @@ impl SettingsExt for Settings {
         rf_core::sort::set_folders_first_by_name_only(self.folders_first_by_name_only);
         crate::archive_view::set_remember_passwords(self.archive_remember_passwords);
         crate::places::RECENT_ARRIVALS.store(self.recent_arrivals, Ordering::Relaxed);
-        rf_win::dnd::set_plain_drag(match self.plain_drag {
+        rf_linux::dnd::set_plain_drag(match self.plain_drag {
             PlainDrag::Auto => 0,
             PlainDrag::Move => 1,
             PlainDrag::Copy => 2,
         });
-        rf_win::embedded_thumb::set_enabled(self.own_thumbnails);
+        rf_linux::embedded_thumb::set_enabled(self.own_thumbnails);
         let wanted_dark = match self.theme {
             ThemePref::System => None,
             ThemePref::Light => Some(false),
             ThemePref::Dark | ThemePref::Black => Some(true),
         };
         // (Windows' own menus shown by this process: the classic context menu, issue 211)
-        rf_win::menu_theme::set_wanted(wanted_dark);
+        rf_linux::menu_theme::set_wanted(wanted_dark);
         // every GPUI window's frame and material from its first frame: a light app on a dark Windows opened its menus black and kept
         // them dark-tinted
         gpui_platform_windows::set_frame_dark(wanted_dark);
@@ -205,7 +205,7 @@ pub fn follow_system_appearance(cx: &mut App) {
 /// GPUI animations also run in windows that never open a tab, including DirectLook.
 #[cfg(windows)]
 pub(crate) fn follow_system_motion(cx: &mut App) {
-    cx.set_reduce_motion(!rf_win::sysparams::client_area_animation());
+    cx.set_reduce_motion(!rf_linux::sysparams::client_area_animation());
 }
 
 #[cfg(target_os = "linux")]
@@ -1164,7 +1164,7 @@ yeni_alan = 3").unwrap();
     #[test]
     fn hyperglass_defaults_match_the_engine_and_the_shipped_look() {
         let d = Settings::default();
-        let engine = rf_win::glass::LookParams::DEFAULT;
+        let engine = rf_linux::glass::LookParams::DEFAULT;
         assert_eq!(d.hyperglass_look(), engine, "the settings default is the engine's default");
         assert_eq!(super::HG_DEFAULT.map(f32::from)[..4], [engine.frost, engine.tint, engine.refraction, engine.saturation]);
         assert_eq!(d.hg_surface, 50);
@@ -1357,13 +1357,13 @@ fn sync_name_index(on: bool, excluded: &[String], let_in: &[String], hard_drives
         if excluded_changed || clouds_changed {
             let picked: Vec<String> = clouds.iter().map(|s| s.trim_end_matches('\\').to_lowercase()).collect();
             let mut skip: Vec<std::path::PathBuf> = excluded.iter().map(std::path::PathBuf::from).collect();
-            for r in rf_win::syncroots::list() {
+            for r in rf_linux::syncroots::list() {
                 let p = r.path.to_string_lossy().trim_end_matches('\\').to_lowercase();
                 if !picked.iter().any(|k| *k == p) {
                     skip.push(r.path.clone());
                 }
             }
-            rf_win::nameindex::set_excluded(&skip);
+            rf_linux::nameindex::set_excluded(&skip);
         }
         if excluded_changed {
             *e = Some(excluded.to_vec());
@@ -1378,7 +1378,7 @@ fn sync_name_index(on: bool, excluded: &[String], let_in: &[String], hard_drives
         }
         let mut l = LET_IN.lock();
         if l.as_deref() != Some(let_in) {
-            rf_win::nameindex::set_let_in(let_in);
+            rf_linux::nameindex::set_let_in(let_in);
             *l = Some(let_in.to_vec());
             changed = true;
         }
@@ -1399,7 +1399,7 @@ fn sync_name_index(on: bool, excluded: &[String], let_in: &[String], hard_drives
         std::thread::spawn(move || {
             let _turn = TURN.lock();
             if NEWEST.load(Ordering::Relaxed) == mine {
-                rf_win::indexer::stop();
+                rf_linux::indexer::stop();
             }
         });
         return;
@@ -1422,11 +1422,11 @@ fn sync_name_index(on: bool, excluded: &[String], let_in: &[String], hard_drives
             return;
         }
         // a copy with its own settings folder (tests, portable) keeps its index there too
-        let dir = match std::env::var_os("RUSTYFILES_CONFIG_DIR").map(std::path::PathBuf::from).or_else(rf_win::portable::data_dir) {
+        let dir = match std::env::var_os("RUSTYFILES_CONFIG_DIR").map(std::path::PathBuf::from).or_else(rf_linux::portable::data_dir) {
             Some(cfg) => cfg.join("index"),
             None => std::env::var_os("LOCALAPPDATA").map_or_else(std::env::temp_dir, std::path::PathBuf::from).join("rustyfiles").join("index"),
         };
-        rf_win::indexer::forget_made_otherwise(&dir, &choices);
+        rf_linux::indexer::forget_made_otherwise(&dir, &choices);
         // RUSTYFILES_INDEX_ROOTS="E:\;F:\" picks the roots (testing)
         let roots = match std::env::var("RUSTYFILES_INDEX_ROOTS") {
             Ok(v) => v.split(';').filter(|s| !s.is_empty()).map(std::path::PathBuf::from).collect(),
@@ -1434,12 +1434,12 @@ fn sync_name_index(on: bool, excluded: &[String], let_in: &[String], hard_drives
             // NTFS/ReFS drive, plus hard drives per the setting; network drives only when
             // picked) and the cloud folders picked on top (issue 885)
             Err(_) => {
-                let mut roots = if drives.is_empty() { rf_win::indexer::local_roots(HARD_DRIVES.load(Ordering::Relaxed)) } else { rf_win::indexer::roots_for_letters(&drives) };
+                let mut roots = if drives.is_empty() { rf_linux::indexer::local_roots(HARD_DRIVES.load(Ordering::Relaxed)) } else { rf_linux::indexer::roots_for_letters(&drives) };
                 roots.extend(clouds.iter().map(std::path::PathBuf::from));
                 roots
             }
         };
-        rf_win::indexer::start(roots, dir);
+        rf_linux::indexer::start(roots, dir);
     });
 }
 
@@ -1598,7 +1598,7 @@ dock_own_notifications = 3
         assert_eq!(back.dock_weather_city, "Erzincan");
         assert_eq!(back.dock_start_icon, "custom-start.png");
         assert_eq!(back.dock_position, DockPosition::Right);
-        assert_eq!(back.dock_position.edge(), rf_win::dock::layout::DockEdge::Right);
+        assert_eq!(back.dock_position.edge(), rf_linux::dock::layout::DockEdge::Right);
         // (issue 1996: the two newer edges round-trip the same way, and an unknown value still falls back to the bottom)
         for pos in [DockPosition::Left, DockPosition::Top] {
             let s = Settings { dock_position: pos, ..Default::default() };
@@ -1690,14 +1690,14 @@ dock_own_notifications = 3
     #[test]
     fn the_magnification_is_full_by_default_and_round_trips() {
         use super::DockMagnify;
-        use rf_win::dock::magnify::Strength;
+        use rf_linux::dock::magnify::Strength;
         assert_eq!(Settings::default().dock_magnify, DockMagnify::Full);
         // the user's own programs for a kind of file: none at first, and a list comes back from the file as it was written
         assert!(Settings::default().open_rules.is_empty());
         // the accent: Windows' own until the user writes a colour, and a text that is no colour is none
         assert!(Settings::default().accent_color.is_empty());
         assert_eq!(Settings::parse_lenient("accent_color = '#F7630C'\n").unwrap().accent_color, "#F7630C");
-        assert_eq!(rf_win::accent::parse_hex(&Settings::parse_lenient("accent_color = 'turuncu'\n").unwrap().accent_color), None);
+        assert_eq!(rf_linux::accent::parse_hex(&Settings::parse_lenient("accent_color = 'turuncu'\n").unwrap().accent_color), None);
         let rule = rf_core::openrules::OpenRule { exts: vec!["dll".into(), "sys".into()], programs: vec![r"C:\Araçlar\dnSpy.exe".into()], double_click: false, only_these: true };
         let text = toml::to_string_pretty(&Settings { open_rules: vec![rule.clone()], ..Default::default() }).unwrap();
         assert!(text.contains("[[open_rules]]"), "{text}");

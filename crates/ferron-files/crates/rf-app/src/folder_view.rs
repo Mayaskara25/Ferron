@@ -309,9 +309,9 @@ fn hover_media_pending() -> &'static parking_lot::Mutex<HashSet<PathBuf>> {
 /// Explorer's own tip does (issue 5490), any other file its media properties. Reads the disk: a background thread only.
 fn read_hover_media(path: &Path) -> HoverMedia {
     if !crate::look::viewers::info::is_pe_ext(path) {
-        return rf_win::props::media_props(path);
+        return rf_linux::props::media_props(path);
     }
-    rf_win::pe::info(path).and_then(|i| i.version).map(|v| ("Dosya sürümü", v)).into_iter().collect()
+    rf_linux::pe::info(path).and_then(|i| i.version).map(|v| ("Dosya sürümü", v)).into_iter().collect()
 }
 
 /// The width of the card's column of labels ("Type", "Date modified" ...): one width, so that the values stand in a line.
@@ -339,7 +339,7 @@ pub(crate) fn item_tip_card(
     path: Option<&PathBuf>,
     folder_size: Option<String>,
     media: &[(&'static str, String)],
-    git: Option<rf_win::git::FileState>,
+    git: Option<rf_linux::git::FileState>,
     p: &Palette,
     window: &Window,
     card_w: f32,
@@ -1008,7 +1008,7 @@ pub enum FolderEvent {
     BulkRename(Vec<PathBuf>),
     AddToShelf(Vec<PathBuf>),
     /// Dual pane: copy/move the items into the other pane's folder.
-    ToOtherPane(rf_win::fileops::Transfer, Vec<PathBuf>),
+    ToOtherPane(rf_linux::fileops::Transfer, Vec<PathBuf>),
     /// Dual pane: show a folder in the other pane.
     OpenInOtherPane(Location),
     /// Dual pane: show an archive in the second pane, splitting the tab for it when it has one pane (discussion 3003).
@@ -1030,9 +1030,9 @@ pub enum FolderEvent {
     /// Browsing into a protected archive: (archive, the given password was wrong).
     NeedPassword(PathBuf, bool),
     /// An SFTP server's listing waits for the user: its key to trust, or a password (issue 1379).
-    SftpQuestion(rf_win::sftp::Question),
+    SftpQuestion(rf_linux::sftp::Question),
     /// An FTP server's listing waits for a login (issues 2149, 4785).
-    FtpQuestion(rf_win::ftp::Question),
+    FtpQuestion(rf_linux::ftp::Question),
     /// Open/Save dialog: files were opened (double click, Enter): they are the answer.
     Picked(Vec<PathBuf>),
     /// Open/Save dialog: text was pasted over the list (a copied path or name): it belongs in the file name box (issue 3832).
@@ -1678,7 +1678,7 @@ fn view_of_kept(entries: &[Entry], sorted: Arc<Vec<u32>>, keep: Option<&dyn Fn(u
             if group == GroupBy::Name {
                 // The headers follow the language's order (issue 1372): "É" sits by "E" and "Ñ" after
                 // "N", where the key's String would put every accented initial after "Z".
-                a.0.cmp(&b.0).then_with(|| rf_win::collate::compare_strs(&a.1, &b.1))
+                a.0.cmp(&b.0).then_with(|| rf_linux::collate::compare_strs(&a.1, &b.1))
             } else {
                 a.cmp(b)
             }
@@ -1736,10 +1736,10 @@ enum Msg {
     /// Search hits: entries plus their parent folders.
     Hits(Vec<Entry>, Vec<Arc<std::path::Path>>),
     /// Shell folder items (a phone, Network…): entries plus what the shell knows about each.
-    Shell(Vec<Entry>, Vec<rf_win::shellfolder::ShellChild>),
+    Shell(Vec<Entry>, Vec<rf_linux::shellfolder::ShellChild>),
     /// The last list of a slow shell folder (Network), shown while it is listed again: items the new listing does not find go once it
     /// has ended (issue 468).
-    ShellKept(Vec<Entry>, Vec<rf_win::shellfolder::ShellChild>),
+    ShellKept(Vec<Entry>, Vec<rf_linux::shellfolder::ShellChild>),
     /// The shell's own name for the folder being listed.
     ShellName(String),
     /// The shell folders above the open one, outermost first (name, parsing name), for the address bar.
@@ -1783,19 +1783,19 @@ impl SearchStage {
 pub(crate) enum DirSize {
     /// Being measured: bytes counted so far.
     Partial(u64),
-    Done(rf_win::foldersize::FolderSize),
+    Done(rf_linux::foldersize::FolderSize),
     /// Sizes from Everything, which does not know this one (and the disk is not walked for it unless asked: "Calculate size" is
     /// offered again).
     Unknown,
 }
 
-impl From<rf_win::foldersize::SizeState> for DirSize {
-    fn from(s: rf_win::foldersize::SizeState) -> Self {
+impl From<rf_linux::foldersize::SizeState> for DirSize {
+    fn from(s: rf_linux::foldersize::SizeState) -> Self {
         match s {
-            rf_win::foldersize::SizeState::Partial(b) => DirSize::Partial(b),
+            rf_linux::foldersize::SizeState::Partial(b) => DirSize::Partial(b),
             // a size remembered from the last run stands in until the new measurement ends; the
             // fresh value then replaces it without any marking
-            rf_win::foldersize::SizeState::Provisional(s) | rf_win::foldersize::SizeState::Done(s) => DirSize::Done(s),
+            rf_linux::foldersize::SizeState::Provisional(s) | rf_linux::foldersize::SizeState::Done(s) => DirSize::Done(s),
         }
     }
 }
@@ -1829,7 +1829,7 @@ impl DirSize {
     }
 
     /// The size to show and sort by; without a known cluster size the logical size stands in.
-    fn bytes(s: rf_win::foldersize::FolderSize, on_disk: bool) -> u64 {
+    fn bytes(s: rf_linux::foldersize::FolderSize, on_disk: bool) -> u64 {
         if on_disk { s.allocated.unwrap_or(s.bytes) } else { s.bytes }
     }
 }
@@ -1840,7 +1840,7 @@ mod folder_tooltip_size_tests {
     use rf_core::format;
 
     fn done(bytes: u64, allocated: u64) -> DirSize {
-        DirSize::Done(rf_win::foldersize::FolderSize { bytes, allocated: Some(allocated), ..Default::default() })
+        DirSize::Done(rf_linux::foldersize::FolderSize { bytes, allocated: Some(allocated), ..Default::default() })
     }
 
     #[test]
@@ -1883,7 +1883,7 @@ mod folder_tooltip_size_tests {
     #[test]
     fn folder_tooltip_uses_completed_sizes_only() {
         assert_eq!(DirSize::Partial(1024).measured_text(false), None);
-        let known = DirSize::Done(rf_win::foldersize::FolderSize { bytes: 1000, allocated: Some(4096), ..Default::default() });
+        let known = DirSize::Done(rf_linux::foldersize::FolderSize { bytes: 1000, allocated: Some(4096), ..Default::default() });
         assert_eq!(known.measured_text(false), Some(format::size(1000)));
         assert_eq!(known.measured_text(true), Some(format::size(4096)));
     }
@@ -2171,7 +2171,7 @@ pub struct FolderView {
     /// Tag view only: the paths the open tag listing was made from, so a tag change elsewhere reloads it (tail of PR #470).
     tag_paths: Vec<PathBuf>,
     /// Shell folders only: what the shell knows about each entry (aligned with `entries`).
-    pub(crate) shell_items: Vec<rf_win::shellfolder::ShellChild>,
+    pub(crate) shell_items: Vec<rf_linux::shellfolder::ShellChild>,
     /// Parsing names of the items shown from a kept list that the listing now running has not found again (Msg::ShellKept).
     shell_kept: std::collections::HashSet<String>,
     /// Where each item shown from a kept list stands (`shell_items`), so the listing's fresher reading of it replaces it there.
@@ -2423,7 +2423,7 @@ pub struct FolderView {
     space_hold: Option<Instant>,
     /// When the current soft reload (watcher) started (for the live trace).
     soft_started: Instant,
-    _watch: Option<rf_win::watch::DirWatch>,
+    _watch: Option<rf_linux::watch::DirWatch>,
     _watch_task: Option<Task<()>>,
     pub renaming: Option<(u32, RenameInput)>,
     /// Several items renamed in place at once (`multi_rename.rs`); `renaming` is then the leading item's box.
@@ -2438,9 +2438,9 @@ pub struct FolderView {
     /// HyperDownload's page, while this view shows it.
     pub(crate) downloads: Option<Entity<crate::downloads_view::DownloadsView>>,
     /// Git status of the repository containing this folder (if any).
-    pub git: Option<Arc<rf_win::git::GitStatus>>,
+    pub git: Option<Arc<rf_linux::git::GitStatus>>,
     /// Last commit per child of the current folder (commit columns), keyed by name.
-    git_commits: Option<Arc<std::collections::HashMap<String, rf_win::git::Commit>>>,
+    git_commits: Option<Arc<std::collections::HashMap<String, rf_linux::git::Commit>>>,
     /// Columns view: listings of ancestor / next folders (sorted, filtered).
     column_cache: std::collections::HashMap<PathBuf, Arc<Vec<Entry>>>,
     /// What the side columns were listed with (the Open/Save window's type patterns, folders only, the sort): the cache is
@@ -2459,7 +2459,7 @@ pub struct FolderView {
     layout_dir: Option<PathBuf>,
     /// Requested this frame; started together as one batch.
     size_queue: Vec<PathBuf>,
-    size_batches: Vec<(Arc<rf_win::foldersize::SizeBatch>, Vec<PathBuf>)>,
+    size_batches: Vec<(Arc<rf_linux::foldersize::SizeBatch>, Vec<PathBuf>)>,
     size_polling: bool,
     /// Folders whose size was asked for by hand ("Calculate size"): walked on the disk even with Everything's sizes on.
     pub(crate) size_walk_only: std::collections::HashSet<PathBuf>,
@@ -2477,7 +2477,7 @@ pub struct FolderView {
     col_scrolls: std::collections::HashMap<PathBuf, UniformListScrollHandle>,
     col_scrolled: HashSet<(PathBuf, String)>,
     _git_task: Option<Task<()>>,
-    /// The overlays other programs put on the current folder's icons (Google Drive, TortoiseGit, ...; `rf_win::overlays`): item name →
+    /// The overlays other programs put on the current folder's icons (Google Drive, TortoiseGit, ...; `rf_linux::overlays`): item name →
     /// picture index. Settings > "show_overlays".
     overlays: Option<Arc<std::collections::HashMap<Arc<str>, i32>>>,
     /// Set to stop the questions of a folder left (a slow handler's folder must not hold up the next one).
@@ -2577,7 +2577,7 @@ impl Focusable for FolderView {
 
 // Two seconds between requests in one view does not bound the number of slow
 // git processes across views (#1944). Share only a running scan, never a cached result.
-type ScanResult = Option<Arc<rf_win::git::GitStatus>>;
+type ScanResult = Option<Arc<rf_linux::git::GitStatus>>;
 type ScanWaiters = HashMap<PathBuf, Vec<futures::channel::oneshot::Sender<ScanResult>>>;
 
 struct RunningScan(PathBuf);
@@ -2628,7 +2628,7 @@ mod running_scan_tests {
         let first = RunningScan::join(root).ok().unwrap();
         let mut other = RunningScan::join(root).err().unwrap();
         let independent = RunningScan::join(Path::new("scan-test-b")).ok().unwrap();
-        let result = Arc::new(rf_win::git::GitStatus::default());
+        let result = Arc::new(rf_linux::git::GitStatus::default());
         first.finish(Some(result.clone()));
         assert!(Arc::ptr_eq(&other.try_recv().unwrap().unwrap().unwrap(), &result));
         assert!(RunningScan::join(root).is_ok());
@@ -2657,13 +2657,13 @@ mod running_scan_tests {
 /// way and a place showing an error take the hard load, as before.
 fn refresh_keeps_place(location: &Location, loading: bool, has_error: bool) -> bool {
     !loading && !has_error && location.cloud_address().is_none()
-        && matches!(location, Location::Path(p) if !rf_win::ftp::is_remote(p) && !crate::archive_view::is_browsable_path(p))
+        && matches!(location, Location::Path(p) if !rf_linux::ftp::is_remote(p) && !crate::archive_view::is_browsable_path(p))
 }
 
 /// Whether reading a pane again after a transfer takes the hard load: a server's folder that shows an error. The soft swap leaves
 /// the error on the screen, over the list that is there again.
 fn reread_is_hard(location: &Location, has_error: bool) -> bool {
-    has_error && location.path().is_some_and(|p| rf_win::ftp::is_remote(p))
+    has_error && location.path().is_some_and(|p| rf_linux::ftp::is_remote(p))
 }
 
 impl FolderView {
@@ -3048,7 +3048,7 @@ impl FolderView {
             }
             // (the cache only: reading the folder's attributes here would hold the window on a place that has to wake up first;
             // `warm_labels` fills the cache from a worker)
-            if let Some(l) = rf_win::localized::label_if_known(p) {
+            if let Some(l) = rf_linux::localized::label_if_known(p) {
                 return l.to_string();
             }
         }
@@ -3067,13 +3067,13 @@ impl FolderView {
             Location::Search { .. } => L::Search,
             Location::Tag(_) => L::Tag,
             Location::Library { .. } => L::Library,
-            Location::Shell { parsing, .. } if parsing.eq_ignore_ascii_case(rf_win::shellfolder::THIS_PC) => L::Monitor,
+            Location::Shell { parsing, .. } if parsing.eq_ignore_ascii_case(rf_linux::shellfolder::THIS_PC) => L::Monitor,
             Location::Shell { .. } => L::Usb,
             Location::DiskUsage(_) => L::ChartPie,
             Location::Downloads => L::ArrowDownToLine,
             Location::WhatsNew => L::Sparkles,
             Location::Path(p) if rf_core::hyperdrive::is_cloud(p) => L::Cloud,
-            Location::Path(p) if rf_win::network::server_root(p).is_some() => L::Server,
+            Location::Path(p) if rf_linux::network::server_root(p).is_some() => L::Server,
             // the archive itself or a folder inside it (name check only: no disk access here, not even for a `.001` name)
             Location::Path(p) if crate::archive_view::is_browsable_path_by_name(p) => L::FileArchive,
             Location::Path(p) => {
@@ -3486,7 +3486,7 @@ impl FolderView {
                     }
                 }
                 None => {
-                    let _ = rf_win::list_dir(&d2, 4096, &|| false, &mut |b| v.extend(b));
+                    let _ = rf_linux::list_dir(&d2, 4096, &|| false, &mut |b| v.extend(b));
                 }
             }
             let shown = shown.prepare();
@@ -3872,7 +3872,7 @@ impl FolderView {
             return;
         };
         cx.spawn(async move |this, cx| {
-            let locked = cx.background_spawn(async move { rf_win::volume::bitlocker_locked(letter) }).await;
+            let locked = cx.background_spawn(async move { rf_linux::volume::bitlocker_locked(letter) }).await;
             if !locked {
                 return;
             }
@@ -3882,8 +3882,8 @@ impl FolderView {
             });
             let open = cx
                 .background_spawn(async move {
-                    let _ = rf_win::volume::bitlocker_unlock_prompt(letter);
-                    !rf_win::volume::bitlocker_locked(letter)
+                    let _ = rf_linux::volume::bitlocker_unlock_prompt(letter);
+                    !rf_linux::volume::bitlocker_locked(letter)
                 })
                 .await;
             if open {
@@ -3938,17 +3938,17 @@ impl FolderView {
         if self.granting {
             return;
         }
-        let Some(dir) = self.location().path().map(Path::to_path_buf).filter(|d| rf_win::grant_access::offered_for(d)) else { return };
+        let Some(dir) = self.location().path().map(Path::to_path_buf).filter(|d| rf_linux::grant_access::offered_for(d)) else { return };
         self.granting = true;
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let outcome = cx.background_spawn(async move { rf_win::grant_access::grant_read(&dir) }).await;
+            let outcome = cx.background_spawn(async move { rf_linux::grant_access::grant_read(&dir) }).await;
             let _ = this.update(cx, |v, cx| {
                 v.granting = false;
                 match outcome {
-                    rf_win::grant_access::Outcome::Done => v.refresh(cx),
-                    rf_win::grant_access::Outcome::Declined => cx.notify(),
-                    rf_win::grant_access::Outcome::Failed => v.show_error(t!("Bu klasöre erişim verilemedi").to_string(), cx),
+                    rf_linux::grant_access::Outcome::Done => v.refresh(cx),
+                    rf_linux::grant_access::Outcome::Declined => cx.notify(),
+                    rf_linux::grant_access::Outcome::Failed => v.show_error(t!("Bu klasöre erişim verilemedi").to_string(), cx),
                 }
             });
         })
@@ -3969,7 +3969,7 @@ impl FolderView {
         // are kept by keys of their own, which this does not move)
         crate::image_cache::refresh_folder_icons();
         if let Some(p) = self.location().path() {
-            rf_win::thumbs::refresh_pictures_of(p);
+            rf_linux::thumbs::refresh_pictures_of(p);
         }
         if self.shell_merge_applies() {
             self.shell_merge_soon(cx);
@@ -3982,8 +3982,8 @@ impl FolderView {
         self.invalidate_columns();
         // F5 measures folder sizes afresh (deep changes don't move a folder's own date)
         if let Some(p) = self.location().path() {
-            rf_win::foldersize::shared_cache().invalidate(p);
-            rf_win::everything::forget(p);
+            rf_linux::foldersize::shared_cache().invalidate(p);
+            rf_linux::everything::forget(p);
         }
         cx.emit(FolderEvent::Refreshed);
         if matches!(self.location(), Location::Home) {
@@ -4056,9 +4056,9 @@ impl FolderView {
         let commits = self.commit_cols_on(cx);
         let d = dir.clone();
         let work = cx.background_spawn(async move {
-            let root = rf_win::git::repo_root(&d)?;
+            let root = rf_linux::git::repo_root(&d)?;
             let status = match RunningScan::join(&root) {
-                Ok(scan) => scan.finish(rf_win::git::status(&root).ok().map(Arc::new)),
+                Ok(scan) => scan.finish(rf_linux::git::status(&root).ok().map(Arc::new)),
                 Err(wait) => wait.await.ok().flatten(),
             };
             Some((status?, root))
@@ -4081,14 +4081,14 @@ impl FolderView {
                                     .filter(|n| n != ".git")
                                     .filter(|n| {
                                         !matches!(
-                                            rf_win::git::state_for_child(&st, &dir, n),
-                                            Some(rf_win::git::FileState::Untracked | rf_win::git::FileState::Ignored)
+                                            rf_linux::git::state_for_child(&st, &dir, n),
+                                            Some(rf_linux::git::FileState::Untracked | rf_linux::git::FileState::Ignored)
                                         )
                                     })
                                     .collect()
                             })
                             .unwrap_or_default();
-                        Arc::new(rf_win::git::last_commits_of_children(&root, &dir, &names, 5_000))
+                        Arc::new(rf_linux::git::last_commits_of_children(&root, &dir, &names, 5_000))
                     })
                 })
             }) else {
@@ -4102,7 +4102,7 @@ impl FolderView {
         }));
     }
 
-    /// Starts asking for the overlays of the current folder's items (`rf_win::overlays`), after a listing or a change on the disk.
+    /// Starts asking for the overlays of the current folder's items (`rf_linux::overlays`), after a listing or a change on the disk.
     /// Only plain folders on a disk or a share. Only the items drawn are asked, as Explorer does ([`Self::overlay_of`]): every
     /// handler is asked about every item on one thread, about 0.6 ms an item here, so asking a whole folder up front kept one core
     /// busy for 3 seconds in a folder of 5 000 files or more (a Discord report of the speed test using one core, 2026-12-13).
@@ -4143,7 +4143,7 @@ impl FolderView {
                 let asked = names.clone();
                 let strings: Vec<String> = names.iter().map(|n| n.to_string()).collect();
                 let stop = cancel.clone();
-                let got = cx.background_spawn(async move { rf_win::overlays::indexes(&dir, strings, stop) }).await;
+                let got = cx.background_spawn(async move { rf_linux::overlays::indexes(&dir, strings, stop) }).await;
                 if cancel.load(Ordering::Relaxed) {
                     return;
                 }
@@ -4295,11 +4295,11 @@ impl FolderView {
         let (Location::Path(path) | Location::Search { root: path, .. }) = self.location() else { return };
         if rf_core::hyperdrive::is_cloud(path) { return }
         let paths = crate::nav_touch::label_paths(path);
-        if paths.iter().all(|p| rf_win::localized::is_known(p)) {
+        if paths.iter().all(|p| rf_linux::localized::is_known(p)) {
             return;
         }
         cx.spawn(async move |this, cx| {
-            let found = cx.background_spawn(async move { rf_win::localized::warm(paths) }).await;
+            let found = cx.background_spawn(async move { rf_linux::localized::warm(paths) }).await;
             if found > 0 {
                 let _ = this.update(cx, |_, cx| cx.notify());
             }
@@ -4342,7 +4342,7 @@ impl FolderView {
         if !stale.is_empty() {
             for d in stale {
                 self.folder_sizes.remove(&d);
-                rf_win::foldersize::shared_cache().invalidate(&d);
+                rf_linux::foldersize::shared_cache().invalidate(&d);
                 self.folder_size(d, cx);
             }
             cx.notify();
@@ -4475,7 +4475,7 @@ impl FolderView {
             return;
         }
         let Some(path) = self.location().path().map(|p| p.to_path_buf()) else { return };
-        if rf_win::ftp::is_remote(&path) {
+        if rf_linux::ftp::is_remote(&path) {
             return; // no change notifications over FTP; F5 refreshes
         }
         let (tx, mut rx) = mpsc::unbounded::<Option<Vec<(String, Option<Entry>)>>>();
@@ -4488,7 +4488,7 @@ impl FolderView {
             // A folder inside an archive has no directory handle to watch: its own folder watches the archive file instead, and a
             // change to that file is a change of this listing (nothing can be patched by name there).
             if let Some((dir, archive)) = crate::archive_view::watch_plan(&path) {
-                let watched = rf_win::watch::watch_dir_changes(&dir, std::time::Duration::from_millis(150), move |ch| {
+                let watched = rf_linux::watch::watch_dir_changes(&dir, std::time::Duration::from_millis(150), move |ch| {
                     let changed = ch.rescan || ch.names.iter().any(|n| crate::archive_view::is_change_of(&archive, n));
                     // (one of our own operations is writing it right now: the file can even be unreadable part way through, and
                     // that operation reads the panes again itself when it is over)
@@ -4500,11 +4500,11 @@ impl FolderView {
                 return watched.map_err(|e| watch_failed(&dir, &e)).ok();
             }
             let dir = path.clone();
-            rf_win::watch::watch_dir_changes(&path, std::time::Duration::from_millis(150), move |ch| {
+            rf_linux::watch::watch_dir_changes(&path, std::time::Duration::from_millis(150), move |ch| {
                 // the changed names read from the disk here, on the watcher's own thread (in
                 // order, off the UI thread); None: list the whole folder again
                 let patch = (patchable && !ch.rescan && !ch.names.is_empty())
-                    .then(|| ch.names.into_iter().map(|n| rf_win::stat_entry(&dir, &n).map(|e| (n, e))).collect::<Result<Vec<_>, _>>().ok())
+                    .then(|| ch.names.into_iter().map(|n| rf_linux::stat_entry(&dir, &n).map(|e| (n, e))).collect::<Result<Vec<_>, _>>().ok())
                     .flatten();
                 let _ = tx.unbounded_send(patch);
             })
@@ -4652,7 +4652,7 @@ impl FolderView {
             std::thread::Builder::new()
                 .name("rf-library".into())
                 .spawn(move || {
-                    let Some(lib) = rf_win::libraries::load(&file) else {
+                    let Some(lib) = rf_linux::libraries::load(&file) else {
                         let _ = tx.unbounded_send(Msg::Done(Err("Kütüphane açılamadı".into())));
                         return;
                     };
@@ -4663,7 +4663,7 @@ impl FolderView {
                     let mut last_err = None;
                     for dir in &lib.folders {
                         let parent: Arc<std::path::Path> = dir.as_path().into();
-                        let r = rf_win::list_dir(dir, 512, &|| cancel.load(Ordering::Relaxed), &mut |b| {
+                        let r = rf_linux::list_dir(dir, 512, &|| cancel.load(Ordering::Relaxed), &mut |b| {
                             let ps = vec![parent.clone(); b.len()];
                             let _ = tx.unbounded_send(Msg::Hits(b, ps));
                         });
@@ -4695,7 +4695,7 @@ impl FolderView {
             std::thread::Builder::new()
                 .name("rf-shell-list".into())
                 .spawn(move || {
-                    use rf_win::shellfolder as sf;
+                    use rf_linux::shellfolder as sf;
                     let own_name = sf::display_name(&parsing);
                     if let Some(n) = &own_name {
                         let _ = tx.unbounded_send(Msg::ShellName(n.clone()));
@@ -4919,12 +4919,12 @@ impl FolderView {
         let generation = self.generation;
         let cancel = self.cancel.clone();
         let (tx, mut rx) = mpsc::unbounded::<Msg>();
-        if rf_win::ftp::is_ftp(&path) {
+        if rf_linux::ftp::is_ftp(&path) {
             let url = path.to_string_lossy().into_owned();
             std::thread::Builder::new()
                 .name("rf-ftp".into())
                 .spawn(move || {
-                    let r = rf_win::ftp::list_or_ask(&url).map(|es| {
+                    let r = rf_linux::ftp::list_or_ask(&url).map(|es| {
                         let n = es.len();
                         let _ = tx.unbounded_send(Msg::Batch(es));
                         n
@@ -4932,13 +4932,13 @@ impl FolderView {
                     let _ = tx.unbounded_send(Msg::Done(r.map_err(|e| e.to_string())));
                 })
                 .ok();
-        } else if rf_win::sftp::is_sftp(&path) {
+        } else if rf_linux::sftp::is_sftp(&path) {
             // (an error may be a question for the user: the server's key, or a password; see the Done below)
             let url = path.to_string_lossy().into_owned();
             std::thread::Builder::new()
                 .name("rf-sftp-list".into())
                 .spawn(move || {
-                    let r = rf_win::sftp::list(&url).map(|es| {
+                    let r = rf_linux::sftp::list(&url).map(|es| {
                         let n = es.len();
                         let _ = tx.unbounded_send(Msg::Batch(es));
                         n
@@ -4946,11 +4946,11 @@ impl FolderView {
                     let _ = tx.unbounded_send(Msg::Done(r.map_err(|e| e.to_string())));
                 })
                 .ok();
-        } else if let Some(server) = rf_win::network::server_root(&path) {
+        } else if let Some(server) = rf_linux::network::server_root(&path) {
             std::thread::Builder::new()
                 .name("rf-shares".into())
                 .spawn(move || {
-                    let r = rf_win::network::shares(&server).map(|list| {
+                    let r = rf_linux::network::shares(&server).map(|list| {
                         let es: Vec<Entry> = list
                             .iter()
                             .map(|s| Entry::new(&s.name, if s.printer { rf_core::EntryKind::File } else { rf_core::EntryKind::Dir }, 0, 0, 0, if s.printer { 0 } else { 0x10 }))
@@ -5015,7 +5015,7 @@ impl FolderView {
                     // inside an archive there is nothing on the disk to search: its entries are (issue 2993)
                     if let Some((archive, inner)) = crate::archive_view::split(&root) {
                         let (archive, inner) = crate::archive_view::resolved(archive, inner);
-                        let matcher = rf_win::search::Matcher::new(&crate::search_kinds::expand(&query));
+                        let matcher = rf_linux::search::Matcher::new(&crate::search_kinds::expand(&query));
                         let r = crate::archive_view::search_inside(&archive, &inner, &root, &|n| matcher.is_match(n), max_results).map(|hits| {
                             let n = hits.len();
                             let (es, ps): (Vec<_>, Vec<Arc<std::path::Path>>) = hits.into_iter().map(|(e, p)| (e, p.into())).unzip();
@@ -5038,9 +5038,9 @@ impl FolderView {
                     // folder to ask Windows' search about or to walk).
                     if root.as_os_str().is_empty() {
                         let mut paths = Vec::new();
-                        for (drive, state, _, _) in rf_win::indexer::status() {
-                            if state == rf_win::indexer::State::Ready
-                                && let Some(found) = rf_win::indexer::search(&own, &drive, include_hidden, max_results.saturating_sub(paths.len()))
+                        for (drive, state, _, _) in rf_linux::indexer::status() {
+                            if state == rf_linux::indexer::State::Ready
+                                && let Some(found) = rf_linux::indexer::search(&own, &drive, include_hidden, max_results.saturating_sub(paths.len()))
                             {
                                 paths.extend(found);
                             }
@@ -5052,7 +5052,7 @@ impl FolderView {
                     }
                     // (Windows Search gave up on: the walk keeps saying so)
                     let mut windows_silent = false;
-                    if let Some(paths) = rf_win::indexer::search(&own, &root, include_hidden, max_results) {
+                    if let Some(paths) = rf_linux::indexer::search(&own, &root, include_hidden, max_results) {
                         let looked_up = t_index.elapsed();
                         found = send_index_hits(&paths, &tx, &cancel);
                         log::info!("search: the index answered \"{query}\" in {} with {} hits ({looked_up:?} to find, {:?} with details)", root.display(), found, t_index.elapsed());
@@ -5064,7 +5064,7 @@ impl FolderView {
                     // says loading": each answer is waited for only so long, then the disk is walked as where nothing is indexed)
                     let indexed = use_index && !glob && {
                         let r = root.clone();
-                        within(Duration::from_secs(3), move || rf_win::wsearch::is_indexed(&r)).unwrap_or_else(|| {
+                        within(Duration::from_secs(3), move || rf_linux::wsearch::is_indexed(&r)).unwrap_or_else(|| {
                             log::warn!("search: Windows Search did not say in 3 s whether {} is indexed; walking instead", root.display());
                             false
                         })
@@ -5082,7 +5082,7 @@ impl FolderView {
                         let (done_tx, done_rx) = std::sync::mpsc::channel();
                         let _ = std::thread::Builder::new().name("rf-wsearch".into()).spawn(move || {
                             let stop = || cancel2.load(Ordering::Relaxed) || given_up2.load(Ordering::Relaxed);
-                            let r = rf_win::wsearch::search(&root2, &query2, max_results, &stop, &mut |hits| {
+                            let r = rf_linux::wsearch::search(&root2, &query2, max_results, &stop, &mut |hits| {
                                 delivered2.fetch_add(hits.len().max(1), Ordering::Relaxed);
                                 let mut es = Vec::with_capacity(hits.len());
                                 let mut ps = Vec::with_capacity(hits.len());
@@ -5137,9 +5137,9 @@ impl FolderView {
                     if !windows_silent {
                         let _ = tx.unbounded_send(Msg::Stage(SearchStage::Walk));
                     }
-                    let q = rf_win::search::SearchQuery { root, pattern: own, include_hidden, max_results };
+                    let q = rf_linux::search::SearchQuery { root, pattern: own, include_hidden, max_results };
                     let tx2 = tx.clone();
-                    let r = rf_win::search::search(&q, &|| cancel.load(Ordering::Relaxed), &mut |hits| {
+                    let r = rf_linux::search::search(&q, &|| cancel.load(Ordering::Relaxed), &mut |hits| {
                         let mut es = Vec::with_capacity(hits.len());
                         let mut ps = Vec::with_capacity(hits.len());
                         for h in hits {
@@ -5193,7 +5193,7 @@ impl FolderView {
                             all.extend(b.iter().cloned());
                             let _ = tx2.unbounded_send(Msg::Batch(b));
                         }),
-                        None => rf_win::list_dir(&path, 512, &|| cancel.load(Ordering::Relaxed), &mut |b| {
+                        None => rf_linux::list_dir(&path, 512, &|| cancel.load(Ordering::Relaxed), &mut |b| {
                             // A soft reload keeps showing the previous listing until Done.
                             // Build its replacement once and hand it over after sorting.
                             if soft {
@@ -5211,10 +5211,10 @@ impl FolderView {
                 // own sign in window once as Explorer does and the folder is read again.
                 let r = match r {
                     Err(e)
-                        if !soft && !cancel.load(Ordering::Relaxed) && rf_win::network::sign_in_wanted(&path, &e) && rf_win::localized::is_network(&path) =>
+                        if !soft && !cancel.load(Ordering::Relaxed) && rf_linux::network::sign_in_wanted(&path, &e) && rf_linux::localized::is_network(&path) =>
                     {
-                        match rf_win::network::sign_in_place(&path) {
-                            Some(place) if rf_win::network::sign_in(&place) => rf_win::list_dir(&path, 512, &|| cancel.load(Ordering::Relaxed), &mut |b| {
+                        match rf_linux::network::sign_in_place(&path) {
+                            Some(place) if rf_linux::network::sign_in(&place) => rf_linux::list_dir(&path, 512, &|| cancel.load(Ordering::Relaxed), &mut |b| {
                                 all.extend(b.iter().cloned());
                                 let _ = tx2.unbounded_send(Msg::Batch(b));
                             })
@@ -5345,15 +5345,15 @@ impl FolderView {
                             let archive = PathBuf::from(&rest[1..]);
                             self.error = Some(t!("Bu arşiv parola ile korunuyor").to_string());
                             cx.emit(FolderEvent::NeedPassword(archive, wrong));
-                        } else if let Some(q) = rf_win::sftp::Question::decode(&e) {
+                        } else if let Some(q) = rf_linux::sftp::Question::decode(&e) {
                             // an SFTP server's key to trust, or a password to type: the workspace asks, then lists again (issue 1379)
                             self.error = Some(t!("SFTP server is waiting for an answer").to_string());
                             cx.emit(FolderEvent::SftpQuestion(q));
-                        } else if let Some(q) = self.location().path().and_then(|p| rf_win::ftp::Question::decode(&e, &p.to_string_lossy())) {
+                        } else if let Some(q) = self.location().path().and_then(|p| rf_linux::ftp::Question::decode(&e, &p.to_string_lossy())) {
                             self.error = Some(t!("FTP server is waiting for an answer").to_string());
                             cx.emit(FolderEvent::FtpQuestion(q));
                         } else if e != "İptal edildi" {
-                            let no_media = rf_win::ListError::is_no_media_text(&e);
+                            let no_media = rf_linux::ListError::is_no_media_text(&e);
                             self.error = Some(e);
                             if !no_media {
                                 self.offer_bitlocker_unlock(cx);
@@ -5566,7 +5566,7 @@ impl FolderView {
                 Msg::Hits(..) | Msg::Shell(..) | Msg::ShellKept(..) | Msg::ShellName(_) | Msg::ShellTrail(_) | Msg::ShellAddress(_) | Msg::Stage(_) | Msg::LibrarySave(..) => {}
                 // A server that does not answer has not become an empty folder: the hard load says what is wrong, or asks for the
                 // password, as it did when a paste read the folder again itself (issue 3412).
-                Msg::Done(Err(_)) if self.location().path().is_some_and(|p| rf_win::ftp::is_remote(p)) => {
+                Msg::Done(Err(_)) if self.location().path().is_some_and(|p| rf_linux::ftp::is_remote(p)) => {
                     self.load(cx);
                     return;
                 }
@@ -5603,7 +5603,7 @@ impl FolderView {
         let _ = overwritten;
         #[cfg(windows)]
         if !overwritten.is_empty() && let Some(dir) = self.location().path() {
-            rf_win::thumbs::refresh_named_pictures(dir, &overwritten);
+            rf_linux::thumbs::refresh_named_pictures(dir, &overwritten);
         }
         let sorted = match &self.sorted_cache {
             // (a sort by tag or path has its ranks by entry index: the order is made again, not patched)
@@ -6469,7 +6469,7 @@ fn default_shared_layout(s: &crate::settings::Settings) -> crate::layouts::Folde
 }
 
 fn known_kind(p: &std::path::Path) -> Option<KnownKind> {
-    use rf_win::known::KnownFolder;
+    use rf_linux::known::KnownFolder;
     static PATHS: std::sync::OnceLock<Vec<(std::path::PathBuf, KnownKind)>> = std::sync::OnceLock::new();
     let paths = PATHS.get_or_init(|| {
         [(KnownFolder::Pictures, KnownKind::Pictures), (KnownFolder::Videos, KnownKind::Pictures), (KnownFolder::Downloads, KnownKind::Downloads)]
@@ -6511,10 +6511,10 @@ impl FolderView {
     }
 
     /// An item's Git state, when its folder is in a repository (for the hover card: the letter beside a name says little alone).
-    fn git_state_of(&self, ei: u32) -> Option<rf_win::git::FileState> {
+    fn git_state_of(&self, ei: u32) -> Option<rf_linux::git::FileState> {
         let git = self.git.as_ref()?;
         let e = self.entries.get(ei as usize)?;
-        rf_win::git::state_for_child(git, self.parent_of(ei)?, &e.name)
+        rf_linux::git::state_for_child(git, self.parent_of(ei)?, &e.name)
     }
 
     /// The Grid with group headers (`GridUnit`).
@@ -6876,7 +6876,7 @@ impl FolderView {
         let ei = self.cursor_entry()?;
         let at = self.visible.iter().position(|&x| x == ei)?;
         let path = self.path_of(ei)?;
-        if rf_win::ftp::is_remote(&path) || crate::archive_view::split_inside(&path).is_some() {
+        if rf_linux::ftp::is_remote(&path) || crate::archive_view::split_inside(&path).is_some() {
             return None;
         }
         let rows: Vec<(Option<PathBuf>, bool)> =
@@ -7789,7 +7789,7 @@ impl FolderView {
         let sound = (thumbs_on && style != GridStyle::List && cx.global::<crate::settings::Settings>().sound_waves && crate::sound_tiles::is_sound(e))
             .then(|| self.path_of(ei))
             .flatten()
-            .filter(|path| !rf_win::ftp::is_remote(path) && !crate::archive_view::is_browsable_path(path));
+            .filter(|path| !rf_linux::ftp::is_remote(path) && !crate::archive_view::is_browsable_path(path));
         let thumb = parent.and_then(|d| {
             self.images.update(cx, |c, cx| {
                 if thumbs_on && sound.is_none() {
@@ -8409,7 +8409,7 @@ impl FolderView {
         // (a press may be the start of a drag, or open the file in its own player)
         crate::sound_tiles::stop(cx);
         // (a press on an item of a window that is not in front leaves it there until the press is not a drag: issue 169)
-        rf_win::press_activate::press_on_item();
+        rf_linux::press_activate::press_on_item();
         // before anything changes: was this the only selected item, in a focused, active list?
         let on_name = std::mem::take(&mut self.name_hit);
         let on_icon = std::mem::take(&mut self.icon_hit);
@@ -8601,14 +8601,14 @@ impl FolderView {
                 .display(cx)
                 .map(|d| {
                     let b = d.bounds();
-                    rf_win::dock::layout::Rect {
+                    rf_linux::dock::layout::Rect {
                         left: (f32::from(b.origin.x) * scale).round() as i32,
                         top: (f32::from(b.origin.y) * scale).round() as i32,
                         right: ((f32::from(b.origin.x) + f32::from(b.size.width)) * scale).round() as i32,
                         bottom: ((f32::from(b.origin.y) + f32::from(b.size.height)) * scale).round() as i32,
                     }
                 })
-                .unwrap_or_else(|| rf_win::dock::layout::Rect { left: 0, top: 0, right: 1920, bottom: 1080 });
+                .unwrap_or_else(|| rf_linux::dock::layout::Rect { left: 0, top: 0, right: 1920, bottom: 1080 });
             let dark = Palette::for_window(window).dark;
             let key_name = path.as_ref().map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|| entry.name.to_string());
             let key = (owner_hwnd, key_name);
@@ -8781,7 +8781,7 @@ impl FolderView {
         if !crate::flip_tiles::is_video(&self.entries[ei as usize]) {
             return;
         }
-        let Some(path) = self.path_of(ei).filter(|p| !rf_win::ftp::is_remote(p) && !crate::archive_view::is_browsable_path(p)) else { return };
+        let Some(path) = self.path_of(ei).filter(|p| !rf_linux::ftp::is_remote(p) && !crate::archive_view::is_browsable_path(p)) else { return };
         if !on {
             crate::flip_tiles::leave(&path, cx);
         } else if window.is_window_active() && self.renaming.is_none() {
@@ -9001,7 +9001,7 @@ impl FolderView {
         let Some(press) = &self.drag_origin else { return };
         if ev.pressed_button != Some(MouseButton::Left) {
             // (issue 1067, a drag that does not start: a press given up here while the button is really down is one way to lose it)
-            if rf_win::keys::left_button_down() {
+            if rf_linux::keys::left_button_down() {
                 log::warn!("drag: a press on an item was given up: a mouse move came without the left button ({:?}) while the button is down", ev.pressed_button);
             }
             self.drag_origin = None;
@@ -9731,7 +9731,7 @@ impl FolderView {
         match &*memo {
             Some((d, net)) if d.as_path() == dir => !*net,
             _ => {
-                let net = rf_win::drives::is_network_path(dir);
+                let net = rf_linux::drives::is_network_path(dir);
                 *memo = Some((dir.to_path_buf(), net));
                 !net
             }
@@ -9802,7 +9802,7 @@ impl FolderView {
             return;
         }
         let task = cx.background_executor().spawn(async move {
-            let sizes = rf_win::everything::folder_sizes(&ask);
+            let sizes = rf_linux::everything::folder_sizes(&ask);
             (ask, sizes)
         });
         cx.spawn(async move |this, cx| {
@@ -9816,7 +9816,7 @@ impl FolderView {
                     }
                     match sizes.get(&d) {
                         Some(&bytes) => {
-                            v.folder_sizes.insert(d, DirSize::Done(rf_win::foldersize::FolderSize { bytes, ..Default::default() }));
+                            v.folder_sizes.insert(d, DirSize::Done(rf_linux::foldersize::FolderSize { bytes, ..Default::default() }));
                         }
                         // (a folder the hover card asked for is walked too: its own switch, not "Calculate folder sizes")
                         None if walk_unknown || v.hover_walk.as_deref() == Some(d.as_path()) => unknown.push(d),
@@ -9837,7 +9837,7 @@ impl FolderView {
 
     /// Measures `dirs` by walking them on the disk (the shared workers), the running totals shown as they grow.
     fn walk_sizes(&mut self, dirs: Vec<PathBuf>, cx: &mut Context<Self>) {
-        self.size_batches.push((rf_win::foldersize::SizeBatch::start(dirs.clone()), dirs));
+        self.size_batches.push((rf_linux::foldersize::SizeBatch::start(dirs.clone()), dirs));
         if self.size_polling {
             return;
         }
@@ -9943,7 +9943,7 @@ impl FolderView {
 
     #[cfg(windows)]
     pub(crate) fn has_local_drive(&self, letter: char, cx: &App) -> bool {
-        use rf_win::drives::DriveKind;
+        use rf_linux::drives::DriveKind;
         self.places.read(cx).drives.iter().any(|d| d.letter.eq_ignore_ascii_case(&letter)
             && matches!(d.kind, DriveKind::Fixed | DriveKind::Removable | DriveKind::RamDisk)
             && !crate::places::is_google_drive_mount(d))
@@ -9952,7 +9952,7 @@ impl FolderView {
     /// The drives "Send to" lists after the SendTo folder's entries, as Explorer's does: the removable and the network ones (root,
     /// name, icon).
     pub(crate) fn send_to_drives(&self, cx: &App) -> Vec<(PathBuf, String, rf_ui::IconName)> {
-        use rf_win::drives::DriveKind;
+        use rf_linux::drives::DriveKind;
         self.places
             .read(cx)
             .drives
@@ -10564,7 +10564,7 @@ impl FolderView {
             if !self.picking {
                 let parsing = child.parsing;
                 std::thread::spawn(move || {
-                    if let Err(e) = rf_win::shellfolder::open(&parsing) {
+                    if let Err(e) = rf_linux::shellfolder::open(&parsing) {
                         log::warn!("open {parsing}: {e:#}");
                     }
                 });
@@ -10605,7 +10605,7 @@ impl FolderView {
     }
 
     /// The selected items of a shell folder, in list order.
-    pub(crate) fn selection_shell(&self) -> Vec<rf_win::shellfolder::ShellChild> {
+    pub(crate) fn selection_shell(&self) -> Vec<rf_linux::shellfolder::ShellChild> {
         // (as on a disk: with Total Commander's keys and nothing marked, the item under the cursor; such an item has no path to be
         // found by, so it is taken from its place in the shell list)
         self.acted_on().into_iter().filter_map(|i| self.shell_items.get(i as usize).cloned()).collect()
@@ -10852,7 +10852,7 @@ impl FolderView {
                         if crate::nav_touch::may_hold_archive(&p) && !p.exists() && crate::archive_view::split(&p).is_some() {
                             // extracted together, one Status Center entry
                             in_archive.push(p);
-                        } else if rf_win::ftp::is_remote(&p) {
+                        } else if rf_linux::ftp::is_remote(&p) {
                             // (an SFTP item is refused there with the read-only notice; given to the shell, its address would open
                             // whatever program claims sftp:// links)
                             open_in_background(p, cx);
@@ -10864,7 +10864,7 @@ impl FolderView {
             }
             if !plain.is_empty() {
                 let sort = self.sort;
-                std::thread::spawn(move || rf_win::openrules::open_many(plain, sort));
+                std::thread::spawn(move || rf_linux::openrules::open_many(plain, sort));
             }
             crate::archive_view::open_items(cx, in_archive);
             for dir in folders {
@@ -11795,7 +11795,7 @@ impl FolderView {
             let overlay = self.overlay_of(ei, row_icons.side, cx);
             let mut sync_icons = self.sync_icons(ei, vi, col_sync, &p, cx);
             let e = &self.entries[ei as usize];
-            let git_state = self.git.as_ref().and_then(|g| rf_win::git::state_for_child(g, self.parent_of(ei)?, &e.name));
+            let git_state = self.git.as_ref().and_then(|g| rf_linux::git::state_for_child(g, self.parent_of(ei)?, &e.name));
             let git_cell = col_git.then(|| {
                 let (label, color) = match git_state {
                     Some(st) => (git_label(st), git_style(st).1),
@@ -11805,7 +11805,7 @@ impl FolderView {
             });
             let git_badge = (!col_git).then_some(()).and(self.git.as_ref()).and_then(|g| {
                 let dir = self.parent_of(ei)?;
-                let st = rf_win::git::state_for_child(g, dir, &e.name)?;
+                let st = rf_linux::git::state_for_child(g, dir, &e.name)?;
                 let (letter, color) = git_style(st);
                 Some(
                     div()
@@ -12261,16 +12261,16 @@ impl FolderView {
                             this.refresh(cx);
                         })))
                     .into_any_element()
-            } else if err == ACCESS_DENIED && self.location().path().is_some_and(rf_win::grant_access::offered_for) {
+            } else if err == ACCESS_DENIED && self.location().path().is_some_and(rf_linux::grant_access::offered_for) {
                 self.access_denied_state(p, cx)
-            } else if rf_win::ListError::is_no_media_text(err) {
+            } else if rf_linux::ListError::is_no_media_text(err) {
                 let is_optical = self.location().path().and_then(|path| path.to_str()).and_then(|s| {
                     let s = s.strip_prefix(r"\\?\").unwrap_or(s);
                     let mut chars = s.chars();
                     let l = chars.next()?;
                     (chars.next() == Some(':')).then_some(l)
                 }).is_some_and(|l| {
-                    self.places.read(cx).drives.iter().any(|d| d.kind == rf_win::DriveKind::Optical && d.letter.eq_ignore_ascii_case(&l))
+                    self.places.read(cx).drives.iter().any(|d| d.kind == rf_linux::DriveKind::Optical && d.letter.eq_ignore_ascii_case(&l))
                 });
                 let icon = if is_optical { L::Disc3 } else { L::Usb };
                 let sub = if is_optical { t!("Bir disk takın") } else { t!("Bir disk veya bellek kartı takın") };
@@ -12643,7 +12643,7 @@ impl FolderView {
                                     // layouts)
                                     let dy = match ev.delta {
                                         ScrollDelta::Lines(p) => {
-                                            rf_win::appvolume::notches_of_lines(if p.y != 0. { p.y } else { p.x }, rf_win::appvolume::wheel_lines()) * ZOOM_STEP
+                                            rf_linux::appvolume::notches_of_lines(if p.y != 0. { p.y } else { p.x }, rf_linux::appvolume::wheel_lines()) * ZOOM_STEP
                                         }
                                         ScrollDelta::Pixels(p) => f32::from(if p.y != px(0.) { p.y } else { p.x }),
                                         // (a wheel set to one screen at a time: a page is one notch, one step of zoom)
@@ -13147,8 +13147,8 @@ impl FolderView {
                 0
             } else {
                 match d.kind {
-                    rf_win::DriveKind::Removable | rf_win::DriveKind::Optical => 1,
-                    rf_win::DriveKind::Network => 2,
+                    rf_linux::DriveKind::Removable | rf_linux::DriveKind::Optical => 1,
+                    rf_linux::DriveKind::Network => 2,
                     _ => 0,
                 }
             };
@@ -13489,7 +13489,7 @@ impl FolderView {
                 (picture, _) => picture,
             };
             // folders under their Explorer name (Downloads → İndirilenler)
-            let shown: String = if is_dir { rf_win::localized::label_if_known(&target).map_or_else(|| r.name.clone(), |l| l.to_string()) } else { r.name.clone() };
+            let shown: String = if is_dir { rf_linux::localized::label_if_known(&target).map_or_else(|| r.name.clone(), |l| l.to_string()) } else { r.name.clone() };
             let size_text: String = if is_dir { "—".into() } else { r.size.map(format::size).unwrap_or_default() };
             let selected = self.home_selected.as_deref() == Some(target.as_path()) && sel_tile.is_none_or(|t| t == (5, i));
             let checked = self.recent_selected.contains(&target);
@@ -13625,12 +13625,12 @@ impl FolderView {
                             // list only; the file and Windows' own recent items are left alone.
                             // and "Open file location": the folder a recent file is in, which Windows' menu doesn't offer (Discord, 2026-12-14)
                             let extra = vec![
-                                rf_win::ctxmenu::ExtraItem { id: 2, label: t!("Dosya konumunu aç").to_string(), enabled: true },
-                                rf_win::ctxmenu::ExtraItem { id: 1, label: t!("Son kullanılanlardan kaldır").to_string(), enabled: true },
+                                rf_linux::ctxmenu::ExtraItem { id: 2, label: t!("Dosya konumunu aç").to_string(), enabled: true },
+                                rf_linux::ctxmenu::ExtraItem { id: 1, label: t!("Son kullanılanlardan kaldır").to_string(), enabled: true },
                             ];
                             let remove_path = path.clone();
-                            let (tx, rx) = futures::channel::oneshot::channel::<rf_win::ctxmenu::MenuOutcome>();
-                            rf_win::sta::run(move |owner| {
+                            let (tx, rx) = futures::channel::oneshot::channel::<rf_linux::ctxmenu::MenuOutcome>();
+                            rf_linux::sta::run(move |owner| {
                                 #[cfg(windows)]
                                 let pos = {
                                     let mut pt = windows::Win32::Foundation::POINT::default();
@@ -13641,17 +13641,17 @@ impl FolderView {
                                 };
                                 #[cfg(not(windows))]
                                 let pos = (0, 0);
-                                let outcome = rf_win::ctxmenu::show_for_one(owner, &path, pos, shift, &extra).unwrap_or_else(|e| {
+                                let outcome = rf_linux::ctxmenu::show_for_one(owner, &path, pos, shift, &extra).unwrap_or_else(|e| {
                                     log::warn!("recent item menu: {e:#}");
-                                    rf_win::ctxmenu::MenuOutcome::Dismissed
+                                    rf_linux::ctxmenu::MenuOutcome::Dismissed
                                 });
                                 let _ = tx.send(outcome);
                             });
                             cx.spawn(async move |this, cx| {
-                                let outcome = rx.await.unwrap_or(rf_win::ctxmenu::MenuOutcome::Dismissed);
-                                if outcome == rf_win::ctxmenu::MenuOutcome::Custom(2) {
+                                let outcome = rx.await.unwrap_or(rf_linux::ctxmenu::MenuOutcome::Dismissed);
+                                if outcome == rf_linux::ctxmenu::MenuOutcome::Custom(2) {
                                     let _ = this.update(cx, |v, cx| v.show_location(&remove_path, cx));
-                                } else if outcome == rf_win::ctxmenu::MenuOutcome::Custom(1) {
+                                } else if outcome == rf_linux::ctxmenu::MenuOutcome::Custom(1) {
                                     let at = crate::places::now_ms_pub();
                                     cx.update(|cx| crate::settings::update(cx, |s| {
                                         if let Some(e) = s.recent_removed.iter_mut().find(|(q, _)| *q == remove_path) {
@@ -14671,7 +14671,7 @@ mod tile_tests {
     #[test]
     fn shell_layout_keys_and_item_paths() {
         use super::{Location, columns_walk_continues, own_layout_key, shell_items_have_paths, tags_col_shown, typing_starts_search, up_reselect_name};
-        use rf_win::shellfolder::ShellChild;
+        use rf_linux::shellfolder::ShellChild;
         use std::path::PathBuf;
 
         let dcim = Location::Shell { parsing: r"::{20D04FE0-3AEA-1069-A2D8-08002B30309D}\\\?\usb#phone\SID-1\{0009}".into(), name: "DCIM".into() };
@@ -14820,7 +14820,7 @@ fn is_drive_root(path: &Path) -> bool {
     b.first().is_some_and(u8::is_ascii_alphabetic) && matches!(&b[1..], b":" | b":\\")
 }
 
-fn shell_items_have_paths(items: &[rf_win::shellfolder::ShellChild]) -> bool {
+fn shell_items_have_paths(items: &[rf_linux::shellfolder::ShellChild]) -> bool {
     items.iter().any(|c| c.fs_path.is_some())
 }
 
@@ -14868,8 +14868,8 @@ mod hyperdownload_name_tests {
 }
 
 /// Files' "Git status" column text.
-fn git_label(s: rf_win::git::FileState) -> &'static str {
-    use rf_win::git::FileState::*;
+fn git_label(s: rf_linux::git::FileState) -> &'static str {
+    use rf_linux::git::FileState::*;
     match s {
         Modified => t!("Değiştirildi"),
         Added => t!("Eklendi"),
@@ -14881,8 +14881,8 @@ fn git_label(s: rf_win::git::FileState) -> &'static str {
     }
 }
 
-fn git_style(s: rf_win::git::FileState) -> (&'static str, Hsla) {
-    use rf_win::git::FileState::*;
+fn git_style(s: rf_linux::git::FileState) -> (&'static str, Hsla) {
+    use rf_linux::git::FileState::*;
     let c = |x: u32| -> Hsla { rgb(x).into() };
     match s {
         Modified => ("M", c(0xFF9F0A)),
@@ -15462,7 +15462,7 @@ const COL_ROW_H: f32 = 28.;
 const LIST_ROW_COMPACT: f32 = 26.;
 const DEFAULT_ROW_SIZE: u8 = 1;
 
-/// What a listing that Windows refused says (`rf_win::listing::ListError::AccessDenied`).
+/// What a listing that Windows refused says (`rf_linux::listing::ListError::AccessDenied`).
 const ACCESS_DENIED: &str = "Erişim reddedildi";
 
 const SLOW_LOAD: std::time::Duration = std::time::Duration::from_millis(400);
@@ -15561,13 +15561,13 @@ fn is_library_file(path: &std::path::Path) -> bool {
 
 /// The folder a `.lnk` file points at, if it points at one (reads the link and asks the disk: call it off the UI thread).
 pub(crate) fn shortcut_folder(link: &std::path::Path) -> Option<PathBuf> {
-    rf_win::shortcut::resolve(link).ok().map(|i| i.target).filter(|t| !t.as_os_str().is_empty() && t.is_dir())
+    rf_linux::shortcut::resolve(link).ok().map(|i| i.target).filter(|t| !t.as_os_str().is_empty() && t.is_dir())
 }
 
 /// A shortcut to a real folder or a saved Windows search opens that place in this window. A saved search's file is not a
 /// directory, so the ordinary shortcut-to-directory check alone would hand the Pixel's Camera and Pictures links to Explorer.
 fn shortcut_navigation(link: &Path) -> Option<Location> {
-    let info = rf_win::shortcut::resolve(link).ok()?;
+    let info = rf_linux::shortcut::resolve(link).ok()?;
     if info.target.is_dir() {
         Some(Location::Path(info.target))
     } else {
@@ -15612,28 +15612,28 @@ pub(crate) fn open_in_background(path: PathBuf, cx: &mut App) {
 /// [`open_in_background`] for a file of a list sorted this way: an app that walks the file's folder (Photos) walks it in this order.
 pub(crate) fn open_in_background_sorted(path: PathBuf, key: SortKey, ascending: bool, cx: &mut App) {
     // (the name test first: it costs nothing, and `exists` on a place that has to wake up holds the UI thread)
-    if !rf_win::ftp::is_remote(&path) && crate::nav_touch::may_hold_archive(&path) && !path.exists() && crate::archive_view::split(&path).is_some() {
+    if !rf_linux::ftp::is_remote(&path) && crate::nav_touch::may_hold_archive(&path) && !path.exists() && crate::archive_view::split(&path).is_some() {
         // an item inside an archive: extract just it (Status Center), open the real file
         crate::archive_view::open_items(cx, vec![path]);
         return;
     }
     // (the window clicked in owns the open, so Windows can show its download window for an online-only file: issue 4867)
-    let owner = rf_win::shell::own_foreground_window();
+    let owner = rf_linux::shell::own_foreground_window();
     std::thread::spawn(move || {
-        rf_win::shell::set_open_owner(owner);
+        rf_linux::shell::set_open_owner(owner);
         // FTP: download to a temp copy, then open that
-        let own = !rf_win::ftp::is_remote(&path);
+        let own = !rf_linux::ftp::is_remote(&path);
         let path = if !own {
             let name = path.file_name().map(|n| n.to_os_string()).unwrap_or_default();
             // (an SFTP server's name may be one Windows reads as a device, CON, or cuts short, `a.`: such a file is not opened)
-            if rf_win::sftp::is_sftp(&path) && !rf_win::sftp::local_name_ok(&name.to_string_lossy()) {
+            if rf_linux::sftp::is_sftp(&path) && !rf_linux::sftp::local_name_ok(&name.to_string_lossy()) {
                 log::warn!("sftp open {path:?}: the name cannot be a file's name on Windows");
                 return;
             }
             let dir = remote_open_dir(&path);
             let _ = std::fs::create_dir_all(&dir);
             let local = dir.join(name);
-            if let Err(e) = rf_win::remote::download(&path.to_string_lossy(), &local) {
+            if let Err(e) = rf_linux::remote::download(&path.to_string_lossy(), &local) {
                 log::warn!("ftp download {path:?}: {e}");
                 return;
             }
@@ -15642,9 +15642,9 @@ pub(crate) fn open_in_background_sorted(path: PathBuf, key: SortKey, ascending: 
             path
         };
         // (with the user's own program for the file's type when there is one: Settings > File types)
-        match rf_win::openrules::open_in_order(&path, key, ascending) {
+        match rf_linux::openrules::open_in_order(&path, key, ascending) {
             // (the user's own file, not a copy fetched to be shown: it is one of the recent files now)
-            Ok(_) if own && path.is_file() => rf_win::shell::note_recent(&path),
+            Ok(_) if own && path.is_file() => rf_linux::shell::note_recent(&path),
             Ok(_) => {}
             Err(e) => log::warn!("open {path:?}: {e}"),
         }
@@ -15996,8 +15996,8 @@ impl Render for FolderView {
                 this.properties(cx)
             }))
             .on_action(cx.listener(|this, _: &OpenWith, _, cx| this.open_with(cx)))
-            .on_action(cx.listener(|this, _: &CopyItems, window, cx| this.copy_to_clipboard(rf_win::fileops::Transfer::Copy, window, cx)))
-            .on_action(cx.listener(|this, _: &CutItems, window, cx| this.copy_to_clipboard(rf_win::fileops::Transfer::Move, window, cx)))
+            .on_action(cx.listener(|this, _: &CopyItems, window, cx| this.copy_to_clipboard(rf_linux::fileops::Transfer::Copy, window, cx)))
+            .on_action(cx.listener(|this, _: &CutItems, window, cx| this.copy_to_clipboard(rf_linux::fileops::Transfer::Move, window, cx)))
             .on_action(cx.listener(|this, _: &PasteItems, window, cx| this.paste(window, cx)))
             .on_action(cx.listener(|this, _: &PasteIntoSelected, window, cx| this.paste_into_selected(window, cx)))
             .on_action(cx.listener(|this, _: &PasteShortcut, window, cx| this.paste_shortcuts(window, cx)))
@@ -16009,8 +16009,8 @@ impl Render for FolderView {
                     this.duplicate_selected(cx);
                 }
             }))
-            .on_action(cx.listener(|this, _: &CopyToOtherPane, _, cx| this.to_other_pane(rf_win::fileops::Transfer::Copy, cx)))
-            .on_action(cx.listener(|this, _: &MoveToOtherPane, _, cx| this.to_other_pane(rf_win::fileops::Transfer::Move, cx)))
+            .on_action(cx.listener(|this, _: &CopyToOtherPane, _, cx| this.to_other_pane(rf_linux::fileops::Transfer::Copy, cx)))
+            .on_action(cx.listener(|this, _: &MoveToOtherPane, _, cx| this.to_other_pane(rf_linux::fileops::Transfer::Move, cx)))
             .on_action(cx.listener(|this, _: &DeleteItems, w, cx| {
                 if !this.bin_delete(w, cx) {
                     this.delete_selected(false, w, cx)
@@ -16254,7 +16254,7 @@ enum Release {
 /// The list's and the Settings page's scrollbars: shown while scrolling, or all the time when Windows is set to always show
 /// scrollbars (Windows 10's "Automatically hide scroll bars" off) or Settings says so.
 pub(crate) fn scrollbar_mode() -> ScrollbarMode {
-    let always = crate::settings::SCROLLBAR_ALWAYS.load(std::sync::atomic::Ordering::Relaxed) || rf_win::scrollbars::always_shown();
+    let always = crate::settings::SCROLLBAR_ALWAYS.load(std::sync::atomic::Ordering::Relaxed) || rf_linux::scrollbars::always_shown();
     if always { ScrollbarMode::Always } else { ScrollbarMode::Scrolling }
 }
 
@@ -17167,7 +17167,7 @@ mod column_tests {
         let child = "20261209 思考深度和上下文怎么选";
         let names = |path: &Path| {
             let mut names = Vec::new();
-            rf_win::list_dir(path, 4096, &|| false, &mut |batch| {
+            rf_linux::list_dir(path, 4096, &|| false, &mut |batch| {
                 names.extend(batch.into_iter().map(|e| e.name.to_string()));
             }).unwrap();
             names
@@ -17366,7 +17366,7 @@ mod double_click_tests {
 #[cfg(test)]
 mod known_kind_tests {
     use super::{KnownKind, known_kind};
-    use rf_win::known::KnownFolder;
+    use rf_linux::known::KnownFolder;
 
     #[test]
     fn pictures_and_downloads_are_recognised() {
@@ -17708,7 +17708,7 @@ fn file_drag_source(row: Stateful<Div>, items: Vec<(PathBuf, bool)>) -> Stateful
             path.is_absolute()
                 && path.parent().is_some()
                 && crate::archive_view::split(path).is_none()
-                && !rf_win::ftp::is_remote(path)
+                && !rf_linux::ftp::is_remote(path)
         })
         .then(|| FileDragPaths::new(items.clone()));
 
@@ -17818,7 +17818,7 @@ fn drop_and_select(view: WeakEntity<FolderView>, paths: &ExternalPaths, dir: Pat
 
 fn valid_item_drop(sources: &[PathBuf], target: &std::path::Path, is_dir: bool) -> bool {
     !sources.is_empty() && if is_dir {
-        !rf_win::dnd::is_invalid_drop(sources, target)
+        !rf_linux::dnd::is_invalid_drop(sources, target)
     } else {
         !sources.iter().any(|p| p.as_os_str().eq_ignore_ascii_case(target.as_os_str()))
     }
@@ -17891,7 +17891,7 @@ mod file_drop_tests {
 }
 
 /// Tells Windows which effect to show under the pointer ("Move to", "Copy to") for files dragged over a drop target whose folder is
-/// `dir`: what the drop will do there (`rf_win::dnd::default_transfer`: the same drive moves, another drive copies). Every drop target
+/// `dir`: what the drop will do there (`rf_linux::dnd::default_transfer`: the same drive moves, another drive copies). Every drop target
 /// says it for its own folder (issue 54: dragging from W: onto the tree's D: row said "Move" and copied: the tree said nothing, and
 /// the list's last word, W: onto W:, stayed).
 pub(crate) fn show_drop_effect(paths: &[PathBuf], dir: &std::path::Path) {
@@ -17900,17 +17900,17 @@ pub(crate) fn show_drop_effect(paths: &[PathBuf], dir: &std::path::Path) {
         return;
     }
     #[cfg(target_os = "linux")]
-    if rf_win::dnd::is_invalid_drop(paths, dir) {
-        if !rf_win::dnd::is_invalid_drop_as(paths, dir, rf_win::fileops::Transfer::Copy) {
+    if rf_linux::dnd::is_invalid_drop(paths, dir) {
+        if !rf_linux::dnd::is_invalid_drop_as(paths, dir, rf_linux::fileops::Transfer::Copy) {
             gpui_platform_windows::dnd_hint::set(gpui_platform_windows::dnd_hint::OWN_FOLDER);
         }
         return;
     }
-    let t = rf_win::dnd::default_transfer(paths, dir, false, false);
+    let t = rf_linux::dnd::default_transfer(paths, dir, false, false);
     log::debug!("drag over {}: {t:?} ({} item(s), the first {:?})", dir.display(), paths.len(), paths.first());
     let hint = match t {
-        rf_win::fileops::Transfer::Move => gpui_platform_windows::dnd_hint::MOVE,
-        rf_win::fileops::Transfer::Copy => gpui_platform_windows::dnd_hint::COPY,
+        rf_linux::fileops::Transfer::Move => gpui_platform_windows::dnd_hint::MOVE,
+        rf_linux::fileops::Transfer::Copy => gpui_platform_windows::dnd_hint::COPY,
     };
     #[cfg(target_os = "linux")]
     gpui_platform_windows::dnd_hint::set_by_keys(hint);
@@ -18766,17 +18766,17 @@ mod library_file_tests {
         let dir = std::env::temp_dir().join(format!("rf-saved-search-{}", std::process::id()));
         std::fs::create_dir(&dir).unwrap();
         // (the temp folder can be given in its short form, C:\Users\RUNNER~1, while a shortcut's target comes back long: CI's runner)
-        let dir = rf_win::wide::long_names(&[dir]).remove(0);
+        let dir = rf_linux::wide::long_names(&[dir]).remove(0);
         let search = dir.join("Pictures.search-ms");
         let text = dir.join("note.txt");
         let link = dir.join("target.lnk");
         std::fs::write(&search, b"<persistedQuery version=\"1.0\"><query/></persistedQuery>").unwrap();
         std::fs::write(&text, b"note").unwrap();
-        rf_win::shortcut::create(&link, &search).unwrap();
+        rf_linux::shortcut::create(&link, &search).unwrap();
         assert_eq!(super::shortcut_navigation(&link), rf_core::Location::from_saved_search_file(&search));
-        rf_win::shortcut::create(&link, &dir).unwrap();
+        rf_linux::shortcut::create(&link, &dir).unwrap();
         assert_eq!(super::shortcut_navigation(&link), Some(rf_core::Location::Path(dir.clone())));
-        rf_win::shortcut::create(&link, &text).unwrap();
+        rf_linux::shortcut::create(&link, &text).unwrap();
         assert_eq!(super::shortcut_navigation(&link), None);
         for f in [&search, &text, &link] {
             std::fs::remove_file(f).unwrap();

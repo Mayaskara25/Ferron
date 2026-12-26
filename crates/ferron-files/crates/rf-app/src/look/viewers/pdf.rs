@@ -1,4 +1,4 @@
-//! PDF: Windows' own PDF engine (`rf_win::look::pdf`) on a worker thread. Pages are laid out at
+//! PDF: Windows' own PDF engine (`rf_linux::look::pdf`) on a worker thread. Pages are laid out at
 //! their real proportions right away and rendered as they scroll into view, at the window's
 //! width; only the pages near the view are kept in memory.
 
@@ -14,8 +14,8 @@ use rf_ui::scrollbar::Scrollbar;
 use rf_ui::{Icon, IconName as L};
 use gpui::*;
 use rf_ui::{FluentBuilder as _, v_flex};
-use rf_win::look::pdf::{Pdf, PdfError};
-use rf_win::thumbs::Bgra;
+use rf_linux::look::pdf::{Pdf, PdfError};
+use rf_linux::thumbs::Bgra;
 
 use crate::look::config::LookSettings;
 use crate::look::viewer::{Prepared, Probe, ThemeChoice, Viewer};

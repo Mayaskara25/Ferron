@@ -1,8 +1,5 @@
-//! Pictures into a PDF on Linux: the Windows build's `convert_documents` (crates/rf-win/src/convert_documents.rs) with the
-//! pictures read by the `image` crate, upright as their EXIF asks, instead of Windows' decoders. The PDF itself is written by
-//! `rf_convert::PicturePdf`, as there, and nothing is ever replaced (`rf_convert::write_new`). The pages of a PDF into pictures
-//! are drawn by poppler's `pdftoppm` (the PDF renderer most Linux desktops have, in the package `poppler-utils`), one page at a
-//! time, and written in the format asked for like on Windows.
+//! Convert pictures to PDF and render PDF pages to images with Linux image and Poppler tools.
+//! Output is written to new files and never replaces existing paths.
 //!
 //! Runs on a worker thread: decoding blocks.
 

@@ -15,10 +15,6 @@ log.workspace = true
 parking_lot.workspace = true
 dirs.workspace = true
 
-[target.'cfg(windows)'.dependencies]
-rf-win.workspace = true
-windows.workspace = true
-
 [target.'cfg(target_os = "linux")'.dependencies]
 rf-linux.workspace = true
 

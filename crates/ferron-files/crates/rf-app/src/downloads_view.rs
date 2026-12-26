@@ -185,7 +185,7 @@ fn look_at_disk(list: &[Entry]) -> (Vec<bool>, Option<u64>) {
     let there = list.iter().map(|e| e.path.exists()).collect();
     let free = dirs::download_dir().and_then(|d| {
         let root: PathBuf = d.components().take(1).collect::<PathBuf>().join("\\");
-        rf_win::volume::volume_info(&root).ok().map(|v| v.free)
+        rf_linux::volume::volume_info(&root).ok().map(|v| v.free)
     });
     (there, free)
 }
@@ -287,7 +287,7 @@ impl DownloadsView {
             return;
         }
         let pref = cx.global::<crate::settings::Settings>().confirm_delete;
-        if !should_ask_recycle(pref, rf_win::recycle_settings::windows_asks_before_recycling()) {
+        if !should_ask_recycle(pref, rf_linux::recycle_settings::windows_asks_before_recycling()) {
             // reuse rustyfiles' Recycle Bin path so progress, undo and bin refresh behave like every other view
             crate::status_center::delete(cx, vec![path.clone()], false);
             self.forget_when_gone(path, cx);

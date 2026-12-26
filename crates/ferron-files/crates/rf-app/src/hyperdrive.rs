@@ -478,7 +478,7 @@ fn launch(generation: u64, attempt: &Attempt) -> Result<(RcClient, Arc<[String]>
     std::fs::create_dir_all(dir.join("cache")).map_err(|_| CloudError::Startup)?;
     let config = config_file().and_then(|c| std::path::absolute(c).ok()).ok_or(CloudError::Startup)?;
     std::fs::create_dir_all(config.parent().ok_or(CloudError::Startup)?).map_err(|_| CloudError::Startup)?;
-    let secret = || rf_win::helper::secret().map(|bytes| crate::hyperdownload::base64(&bytes)).ok_or(CloudError::Startup);
+    let secret = || rf_linux::helper::secret().map(|bytes| crate::hyperdownload::base64(&bytes)).ok_or(CloudError::Startup);
     let (user, pass) = (secret()?, secret()?);
     let stderr = {
         let mut slot = attempt.child.lock();
@@ -486,7 +486,7 @@ fn launch(generation: u64, attempt: &Attempt) -> Result<(RcClient, Arc<[String]>
         remaining(deadline)?;
         let process = command(&exe, &dir, &config, &user, &pass).spawn().map_err(|_| CloudError::Startup)?;
         let mut child = OwnedChild { process, _job: None };
-        child._job = Some(rf_win::helper::private_job(&child.process).map_err(|_| CloudError::Startup)?);
+        child._job = Some(rf_linux::helper::private_job(&child.process).map_err(|_| CloudError::Startup)?);
         let stderr = child.process.stderr.take().ok_or(CloudError::Startup)?;
         *slot = Some(child);
         stderr

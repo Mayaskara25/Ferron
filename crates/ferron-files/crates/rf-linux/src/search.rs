@@ -1,7 +1,6 @@
-//! Recursive filename search ("in this folder and subfolders"), the Linux build's own walk: the Windows one reads folders
-//! with FindFirstFileExW, this one with `read_dir`. The names are matched by the same code (crates/rf-win/src/search/matcher.rs),
-//! and the rest works as there: folders are walked in parallel on a pool of lower-priority threads, results are streamed in
-//! batches to the calling thread (which owns `on_batch` and `cancelled`). Blocking: call off the UI thread.
+//! Recursive filename search ("in this folder and subfolders"): folders are walked in parallel on a pool of lower-priority
+//! threads, results are streamed in batches to the calling thread (which owns `on_batch` and `cancelled`). Blocking: call off
+//! the UI thread.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -10,9 +9,7 @@ use std::time::Duration;
 
 use rf_core::Entry;
 
-#[path = "../../rf-win/src/search/matcher.rs"]
 mod matcher;
-// (pub: rf-app matches the members of an archive with it, issue 2993, as on Windows)
 pub use matcher::Matcher;
 
 /// Match recent paths by the same filename rules as indexed results.

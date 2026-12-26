@@ -1,5 +1,5 @@
 //! Disk usage's Duplicates tab (issue 1378): files with the same content under the folder the Usage tab shows. The search is
-//! [`rf_win::duplicates`] (size, then the first 64 KB, then the whole file); it starts only from the button, as it reads files,
+//! [`rf_linux::duplicates`] (size, then the first 64 KB, then the whole file); it starts only from the button, as it reads files,
 //! and closing the tab stops it. The copies to remove are ticked, all but the newest of each group to begin with, and go to the
 //! Recycle Bin, never deleted for good: each is checked once more right before (a file changed since it was read is left alone),
 //! and nothing goes when a drive's bin would delete instead.
@@ -11,7 +11,7 @@ use rf_ui::{Icon, IconName as L};
 use gpui::*;
 use rf_core::format;
 use rf_ui::{FluentBuilder as _, h_flex, v_flex};
-use rf_win::duplicates::{Dup, DupScan, Outcome, Phase};
+use rf_linux::duplicates::{Dup, DupScan, Outcome, Phase};
 
 use crate::disk_usage::{DiskEvent, DiskUsageView};
 use crate::fluent_menu::{self, Item, Menu, MenuIcon};
@@ -197,11 +197,11 @@ impl DupesView {
         cx.spawn(async move |this, cx| {
             let checked = cx
                 .background_spawn(async move {
-                    let (same, changed) = unchanged_after_confirmation(ticked, rf_win::duplicates::unchanged);
+                    let (same, changed) = unchanged_after_confirmation(ticked, rf_linux::duplicates::unchanged);
                     let paths: Vec<PathBuf> = same.iter().map(|(p, ..)| p.clone()).collect();
                     let bytes: u64 = same.iter().map(|(.., frees)| frees).sum();
                     // (no Recycle Bin on a network share, or one set to delete at once, or too small for these files)
-                    let no_bin = paths.iter().any(|p| rf_win::localized::is_network(p)) || rf_win::fastrecycle::bin_refuses_any(&paths);
+                    let no_bin = paths.iter().any(|p| rf_linux::localized::is_network(p)) || rf_linux::fastrecycle::bin_refuses_any(&paths);
                     (same, paths, bytes, changed, no_bin)
                 })
                 .await;
@@ -237,7 +237,7 @@ impl DupesView {
                                 let me = me.clone();
                                 cx.spawn(async move |cx| {
                                     let (same, changed) = cx.background_executor().spawn(async move {
-                                        unchanged_after_confirmation(candidates, rf_win::duplicates::unchanged)
+                                        unchanged_after_confirmation(candidates, rf_linux::duplicates::unchanged)
                                     }).await;
                                     let paths: Vec<PathBuf> = same.iter().map(|(p, ..)| p.clone()).collect();
                                     cx.update(|cx| {
@@ -582,7 +582,7 @@ impl DupesView {
 mod tests {
     // (not `super::*`: gpui's `test` macro would take the place of `#[test]`)
     use super::{keep_in, keep_newest, keep_oldest, may_tick, spare_system, unchanged_after_confirmation};
-    use rf_win::duplicates::Dup;
+    use rf_linux::duplicates::Dup;
     use std::path::{Path, PathBuf};
 
     fn dup(path: &str, modified: u64) -> Dup {

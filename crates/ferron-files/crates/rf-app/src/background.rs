@@ -21,7 +21,7 @@ static MAIN_SERVICES_ACTIVE: AtomicBool = AtomicBool::new(false);
 /// Operations shorter than this never notify.
 const NOTIFY_AFTER: Duration = Duration::from_secs(10);
 
-/// The argument of the start at sign-in (`rf_win::dialogs::set_start_with_windows`): the app starts with no window. What runs in the
+/// The argument of the start at sign-in (`rf_linux::dialogs::set_start_with_windows`): the app starts with no window. What runs in the
 /// background starts as at any start (the Dock, DirectLook, the update check, the tray icon when the setting has it); the first window
 /// comes when the user opens rustyfiles, at once, since the process is already there. A start like this while rustyfiles already runs
 /// only greets it (`search_pipe::START_MSG`, which opens nothing).
@@ -31,8 +31,8 @@ pub fn quitting() -> bool {
     QUITTING.load(Ordering::Relaxed)
 }
 
-fn labels() -> rf_win::tray::Labels {
-    rf_win::tray::Labels {
+fn labels() -> rf_linux::tray::Labels {
+    rf_linux::tray::Labels {
         tooltip: "rustyfiles".into(),
         open: t!("rustyfiles'ı aç").into(),
         new_window: t!("Yeni pencere").into(),
@@ -92,9 +92,9 @@ pub fn sync_explorer_catch(on: bool) {
     if !explorer_catch_allowed(side_process() || one_shot(), is_pick, MAIN_SERVICES_ACTIVE.load(Ordering::Relaxed)) {
         return;
     }
-    rf_win::explorer_catch::set(on, |c| {
+    rf_linux::explorer_catch::set(on, |c| {
         if let Ok(exe) = std::env::current_exe() {
-            if let Err(e) = std::process::Command::new(exe).args(rf_win::explorer_catch::args_for(&c)).spawn() {
+            if let Err(e) = std::process::Command::new(exe).args(rf_linux::explorer_catch::args_for(&c)).spawn() {
                 log::warn!("explorer catch: {e}");
             }
         }
@@ -118,34 +118,34 @@ pub fn sync_tray(run_in_background: bool, hide_tray_icon: bool) {
         return;
     }
     if on {
-        rf_win::tray::show(labels());
+        rf_linux::tray::show(labels());
     } else {
-        rf_win::tray::hide();
+        rf_linux::tray::hide();
     }
     // One icon in the notification area: while ours is there DirectLook leaves its own out. That ours IS there it sees from this
     // sign, not from the setting alone: with background mode on and rustyfiles quit (or never started) there was no icon at all,
     // DirectLook's settings and its Quit out of reach. The sign goes with this process however it ends.
     thread_local! {
-        static HERE: std::cell::RefCell<Option<rf_win::single_instance::Presence>> = const { std::cell::RefCell::new(None) };
+        static HERE: std::cell::RefCell<Option<rf_linux::single_instance::Presence>> = const { std::cell::RefCell::new(None) };
     }
-    HERE.with(|h| *h.borrow_mut() = on.then(|| rf_win::single_instance::announce(&tray_sign())).flatten());
+    HERE.with(|h| *h.borrow_mut() = on.then(|| rf_linux::single_instance::announce(&tray_sign())).flatten());
     if on {
         // (a DirectLook that runs already shows its own: it looks again. Taking ours away needs no word, it waits on the sign.)
         std::thread::spawn(|| {
-            let _ = rf_win::single_instance::send_to(&crate::look::ipc::app_name(), &crate::look::ipc::Msg::Reload.encode());
+            let _ = rf_linux::single_instance::send_to(&crate::look::ipc::app_name(), &crate::look::ipc::Msg::Reload.encode());
         });
     }
 }
 
 /// The name of the sign "rustyfiles has its icon in the notification area" (see [`sync_tray`]).
 pub fn tray_sign() -> String {
-    format!("{}-tray", rf_win::single_instance::instance_name())
+    format!("{}-tray", rf_linux::single_instance::instance_name())
 }
 
 /// Routes tray clicks to the app (call once at startup).
 pub fn init(cx: &mut App) {
-    let (tx, mut rx) = futures::channel::mpsc::unbounded::<rf_win::tray::TrayEvent>();
-    rf_win::tray::set_handler(move |e| {
+    let (tx, mut rx) = futures::channel::mpsc::unbounded::<rf_linux::tray::TrayEvent>();
+    rf_linux::tray::set_handler(move |e| {
         let _ = tx.unbounded_send(e);
     });
     cx.spawn(async move |cx| {
@@ -157,8 +157,8 @@ pub fn init(cx: &mut App) {
     .detach();
 }
 
-fn on_tray(e: rf_win::tray::TrayEvent, cx: &mut App) {
-    use rf_win::tray::TrayEvent;
+fn on_tray(e: rf_linux::tray::TrayEvent, cx: &mut App) {
+    use rf_linux::tray::TrayEvent;
     match e {
         TrayEvent::Open => {
             // bring an open main window forward (not whichever window comes first: that can be a pop-up), or open one (restoring
@@ -193,13 +193,13 @@ pub fn quit_all(cx: &mut App) {
     #[cfg(windows)]
     if crate::hyperdrive::mount::defer(crate::hyperdrive::mount::End::Quit, cx) { return; }
     QUITTING.store(true, Ordering::Relaxed);
-    if rf_win::engine_guard::shell_present() {
+    if rf_linux::engine_guard::shell_present() {
         crate::dock::control::stop_now();
     }
     // (sent here and now, not from a thread of its own: this process is about to end). Not when DirectLook has work of its own, the
     // Space key in Explorer and on the desktop (issue 681: after an Exit, Space in Explorer no longer worked until the next sign-in).
     if !crate::look::config::LookSettings::load().stays_alone() {
-        rf_win::single_instance::send_to(&crate::look::ipc::app_name(), &crate::look::ipc::Msg::Quit.encode());
+        rf_linux::single_instance::send_to(&crate::look::ipc::app_name(), &crate::look::ipc::Msg::Quit.encode());
     }
     // Hide first: `remove_window` below bypasses `on_window_should_close`, and the loop's last
     // `on_window_closed` runs `save_and_quit`'s indexer wait with the windows still up (issue 3699).
@@ -227,13 +227,13 @@ pub fn op_finished(ops: &Entity<Ops>, id: u64, cx: &mut App) {
     if took < NOTIFY_AFTER {
         return;
     }
-    let toast = notify && !rf_win::window::app_in_front();
+    let toast = notify && !rf_linux::window::app_in_front();
     // a chime as the copy ends, in front or not (discussion 929: "like in TeraCopy"); Windows' own sounds, as the user set them. Not
     // with the notification, which sounds itself.
     if sound && !toast {
         match phase {
-            OpPhase::Done => rf_win::sound::notify(),
-            OpPhase::Failed(_) => rf_win::sound::error(),
+            OpPhase::Done => rf_linux::sound::notify(),
+            OpPhase::Failed(_) => rf_linux::sound::error(),
             OpPhase::Cancelled | OpPhase::Running => {}
         }
     }
@@ -245,7 +245,7 @@ pub fn op_finished(ops: &Entity<Ops>, id: u64, cx: &mut App) {
         OpPhase::Failed(e) => (t!("İşlem başarısız oldu"), format!("{title}\n{e}")),
         OpPhase::Cancelled | OpPhase::Running => return,
     };
-    rf_win::tray::notify(head, &body);
+    rf_linux::tray::notify(head, &body);
 }
 
 #[cfg(test)]

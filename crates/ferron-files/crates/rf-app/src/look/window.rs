@@ -73,7 +73,7 @@ pub struct LookWindow {
     fade_gen: u64,
     last_load: Option<std::time::Instant>,
     /// Otomatik yeniden yükleme: dosyanın klasörü izlenir.
-    _watch: Option<rf_win::watch::DirWatch>,
+    _watch: Option<rf_linux::watch::DirWatch>,
     _watch_task: Option<Task<()>>,
     focus: FocusHandle,
     _hide: Option<Task<()>>,
@@ -273,12 +273,12 @@ impl LookWindow {
         // active so observe_window_activation never fires deactivation. Until it has been in front
         // once, watch the window that was in front when it opened (the file manager) so another
         // window coming forward still closes it.
-        let opener = rf_win::window::foreground();
+        let opener = rf_linux::window::foreground();
         if !was_active && opener != 0 && opener != hwnd {
             cx.spawn_in(window, async move |this, cx| {
                 loop {
                     cx.background_executor().timer(std::time::Duration::from_millis(250)).await;
-                    let front = rf_win::window::foreground();
+                    let front = rf_linux::window::foreground();
                     let step = this.update(cx, |this, cx| {
                         opener_watch_step(
                             front,
@@ -350,7 +350,7 @@ impl LookWindow {
             self.apply(prepared, resize, window, cx);
             return;
         }
-        if rf_win::drives::slow_to_read(&self.path) {
+        if rf_linux::drives::slow_to_read(&self.path) {
             self.load_in_background(resize, window, cx);
             return;
         }
@@ -398,7 +398,7 @@ impl LookWindow {
             let b = window.bounds();
             let cur = (f32::from(b.size.width), f32::from(b.size.height));
             // (a size the user dragged to is recorded by the bounds observer, see `new`)
-            let w = rf_win::look::win::work_area_of(self.hwnd);
+            let w = rf_linux::look::win::work_area_of(self.hwnd);
             let work = Rect { x: w[0], y: w[1], w: w[2], h: w[3] };
             let size = geometry::fit(prepared.preferred, work, prepared.fit_ratio);
             // The window as `set_rect` places it: its OUTER rectangle. GPUI's bounds are the client area (WM_MOVE / WM_SIZE), which
@@ -406,7 +406,7 @@ impl LookWindow {
             // the window up by that much, until it reached the top edge and snapped to it (a Discord report, 1.0.5: "it glues to the
             // top and sticks", issue 178 again).
             let scale = window.scale_factor();
-            let old = match rf_win::window::rect(self.hwnd) {
+            let old = match rf_linux::window::rect(self.hwnd) {
                 Some((r, _)) => Rect { x: r[0] as f32 / scale, y: r[1] as f32 / scale, w: (r[2] - r[0]) as f32 / scale, h: (r[3] - r[1]) as f32 / scale },
                 None => Rect { x: f32::from(b.origin.x), y: f32::from(b.origin.y), w: cur.0, h: cur.1 },
             };
@@ -426,7 +426,7 @@ impl LookWindow {
             draw_after_resize = size_changes(cur, size);
             let next_gen = self.load_gen + 1;
             cx.spawn_in(window, async move |this, cx| {
-                rf_win::look::win::set_rect(hwnd, rect, scale);
+                rf_linux::look::win::set_rect(hwnd, rect, scale);
                 if draw_after_resize {
                     // (a newer file stepped to meanwhile draws after its own resize, not this one)
                     let _ = this.update(cx, |this, cx| {
@@ -468,7 +468,7 @@ impl LookWindow {
         let Some(dir) = self.path.parent().map(|d| d.to_path_buf()) else { return };
         let stamp = |p: &std::path::Path| std::fs::metadata(p).ok().map(|m| (m.modified().ok(), m.len()));
         let (tx, mut rx) = futures::channel::mpsc::unbounded::<()>();
-        let Ok(w) = rf_win::watch::watch_dir(&dir, Duration::from_millis(300), move || {
+        let Ok(w) = rf_linux::watch::watch_dir(&dir, Duration::from_millis(300), move || {
             let _ = tx.unbounded_send(());
         }) else {
             return;
@@ -519,7 +519,7 @@ impl LookWindow {
 
     pub(crate) fn set_topmost(&mut self, on: bool, cx: &mut Context<Self>) {
         self.topmost = on;
-        rf_win::look::win::set_topmost(self.hwnd, on);
+        rf_linux::look::win::set_topmost(self.hwnd, on);
         cx.notify();
     }
 
@@ -544,7 +544,7 @@ impl LookWindow {
             let mut away = BarAway::default();
             loop {
                 cx.background_executor().timer(BAR_WATCH).await;
-                let over = rf_win::look::win::pointer_in_top_strip(hwnd, strip);
+                let over = rf_linux::look::win::pointer_in_top_strip(hwnd, strip);
                 let go_on = this.update(cx, |v, cx| {
                     if !v.chrome_shown {
                         return false;
@@ -574,23 +574,23 @@ impl LookWindow {
 
     fn open_file(&self) {
         let p = self.path.clone();
-        rf_win::sta::run(move |_| {
+        rf_linux::sta::run(move |_| {
             crate::open_rules_page::follow_file();
-            if let Err(e) = rf_win::openrules::open(&p) {
+            if let Err(e) = rf_linux::openrules::open(&p) {
                 log::warn!("look open: {e:#}");
             }
         });
     }
 
-    /// Windows' share sheet for the shown file, over DirectLook's window (`rf_win::share`, issue 48).
+    /// Windows' share sheet for the shown file, over DirectLook's window (`rf_linux::share`, issue 48).
     fn share(&self, window: &Window, cx: &mut App) {
         crate::share::open(hwnd_of(window), vec![self.path.clone()], cx);
     }
 
     fn open_with(&self) {
         let p = self.path.clone();
-        rf_win::sta::run(move |_| {
-            if let Err(e) = rf_win::shell::open_with(&p) {
+        rf_linux::sta::run(move |_| {
+            if let Err(e) = rf_linux::shell::open_with(&p) {
                 log::warn!("look open with: {e:#}");
             }
         });
@@ -606,8 +606,8 @@ impl LookWindow {
         };
         #[cfg(not(windows))]
         let ui_thread = 0u32;
-        rf_win::sta::run_drag(move |owner| {
-            if let Err(e) = rf_win::dnd::drag_out(owner, ui_thread, &items) {
+        rf_linux::sta::run_drag(move |owner| {
+            if let Err(e) = rf_linux::dnd::drag_out(owner, ui_thread, &items) {
                 log::warn!("look drag: {e:#}");
             }
         });
@@ -824,7 +824,7 @@ impl Render for LookWindow {
         div()
             .id("look-root")
             // a press in the preview while Space is held: letting Space go does not close it (issue 404)
-            .capture_any_mouse_down(|_, _, _| rf_win::look::hook::pointer_in_preview())
+            .capture_any_mouse_down(|_, _, _| rf_linux::look::hook::pointer_in_preview())
             .relative()
             .size_full()
             .track_focus(&self.focus)

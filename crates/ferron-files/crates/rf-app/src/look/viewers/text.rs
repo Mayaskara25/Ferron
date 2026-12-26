@@ -364,7 +364,7 @@ fn line_text(id: ElementId, styled: StyledText, found: Vec<Range<usize>>, target
             let Some(url) = targets.get(k).cloned() else { return };
             // (the shell may take a moment to start the browser: not on the interface thread)
             std::thread::spawn(move || {
-                if let Err(e) = rf_win::shell::open(Path::new(&url)) {
+                if let Err(e) = rf_linux::shell::open(Path::new(&url)) {
                     log::warn!("look: open link: {e:#}");
                 }
             });

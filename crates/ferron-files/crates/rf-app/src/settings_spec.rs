@@ -1928,8 +1928,6 @@ impl Knob {
     fn page_texts() -> Vec<(&'static str, usize, String)> {
         let files = [
             ("settings_view.rs", include_str!("settings_view.rs")),
-            ("dock_page.rs", include_str!("dock_page.rs")),
-            ("desktop_page.rs", include_str!("desktop_page.rs")),
             ("addons_page.rs", include_str!("addons_page.rs")),
             ("open_rules_page.rs", include_str!("open_rules_page.rs")),
             ("settings_spec.rs", include_str!("settings_spec.rs")),

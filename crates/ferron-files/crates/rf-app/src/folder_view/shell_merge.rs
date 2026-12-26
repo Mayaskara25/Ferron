@@ -23,7 +23,7 @@ use std::time::{Duration, Instant};
 use gpui::*;
 use rf_core::Entry;
 use rf_core::history::Location;
-use rf_win::shellfolder::ShellChild;
+use rf_linux::shellfolder::ShellChild;
 
 use super::FolderView;
 
@@ -156,7 +156,7 @@ impl FolderView {
         let p = parsing.clone();
         let spawned = std::thread::Builder::new().name("rf-shell-merge".into()).spawn(move || {
             let mut found = Vec::new();
-            let r = rf_win::shellfolder::list(&p, &|| cancel.load(Ordering::Relaxed), &mut |batch| found.extend(batch)).map(|_| found);
+            let r = rf_linux::shellfolder::list(&p, &|| cancel.load(Ordering::Relaxed), &mut |batch| found.extend(batch)).map(|_| found);
             let _ = tx.send(r);
         });
         if spawned.is_err() {
@@ -242,7 +242,7 @@ impl FolderView {
 #[cfg(test)]
 mod tests {
     use super::{kept_listing, merge_shell_listing, remember_listing};
-    use rf_win::shellfolder::ShellChild;
+    use rf_linux::shellfolder::ShellChild;
 
     fn item(id: u32, name: &str, size: u64, t: i64) -> ShellChild {
         ShellChild {

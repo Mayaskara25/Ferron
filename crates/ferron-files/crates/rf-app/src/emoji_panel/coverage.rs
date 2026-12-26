@@ -32,7 +32,7 @@ pub(super) fn filter(entries: &mut [Emoji], mapped: &HashSet<char>) {
 
 pub(super) fn detect(entries: &mut [Emoji]) {
     #[cfg(windows)]
-    let mapped = rf_win::emoji::mapped(entries.iter().flat_map(|e| characters(&e.sequence)));
+    let mapped = rf_linux::emoji::mapped(entries.iter().flat_map(|e| characters(&e.sequence)));
     #[cfg(not(windows))]
     let mapped = None;
     if let Some(mapped) = mapped {

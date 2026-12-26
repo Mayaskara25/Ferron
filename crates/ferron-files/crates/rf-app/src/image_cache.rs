@@ -10,7 +10,7 @@ use futures::StreamExt;
 use futures::channel::mpsc;
 use gpui::*;
 use rf_core::Entry;
-use rf_win::thumbs::{Bgra, Kind, Request, Response, ThumbPool, folder_has_own_icon, has_unique_icon};
+use rf_linux::thumbs::{Bgra, Kind, Request, Response, ThumbPool, folder_has_own_icon, has_unique_icon};
 
 enum Slot {
     Pending,
@@ -140,9 +140,9 @@ const FOLDER_PREVIEW_MIN: u32 = ICON_PX;
 
 pub(crate) fn picture_generation(dir: &Path, name: &str) -> u32 {
     #[cfg(windows)]
-    { rf_win::thumbs::picture_generation(dir, name) }
+    { rf_linux::thumbs::picture_generation(dir, name) }
     #[cfg(not(windows))]
-    { let _ = name; rf_win::thumbs::refresh_generation(dir) }
+    { let _ = name; rf_linux::thumbs::refresh_generation(dir) }
 }
 
 /// The key of a file's picture. The preview pane's picture (made by the pool's urgent lane) has a key space of its own:
@@ -152,7 +152,7 @@ pub(crate) fn picture_generation(dir: &Path, name: &str) -> u32 {
 /// rewrite images while preserving `Date Modified` (issue #4192) get fresh thumbnails and previews.
 fn file_picture_key(pane: bool, dir: &Path, name: &str, timestamps: &impl Hash, file_size: u64, size: impl Hash) -> u64 {
     // (a program's or a shortcut's picture is asked for again after F5, as its row icon is)
-    let generation = if rf_win::thumbs::has_own_picture(name) { FOLDER_ICON_GEN.load(std::sync::atomic::Ordering::Relaxed) } else { 0 };
+    let generation = if rf_linux::thumbs::has_own_picture(name) { FOLDER_ICON_GEN.load(std::sync::atomic::Ordering::Relaxed) } else { 0 };
     let dir_gen = picture_generation(dir, name);
     key_of(&[&(if pane { "pane" } else { "thumb" }), &dir, &name, timestamps, &file_size, &size, &generation, &dir_gen])
 }
@@ -628,7 +628,7 @@ impl ImageCache {
     /// as one here (issue 5893).
     pub fn found_folder_icon(&mut self, dir: &Path, e: &Entry, size: u32, cx: &mut Context<Self>) -> Option<Arc<RenderImage>> {
         let path = dir.join(&*e.name);
-        if rf_win::sftp::is_sftp(dir) || rf_win::ftp::is_remote(dir) {
+        if rf_linux::sftp::is_sftp(dir) || rf_linux::ftp::is_remote(dir) {
             return self.icon_sized(dir, e, size, cx);
         }
         if let Some(f) = crate::themes::icon_file(true, crate::icons::icon_ext(e), false) {
@@ -655,10 +655,10 @@ impl ImageCache {
         }
         // an SFTP item: its type's icon, from a local stand-in (its address is a web one to the shell: a globe, which went into the
         // picture every plain folder and every file of its type shares, issue 1379)
-        let remote = rf_win::sftp::is_sftp(dir);
+        let remote = rf_linux::sftp::is_sftp(dir);
         // a server's printer share is listed as a file without an extension: under the "ext" key its printer picture was every
         // extensionless file's icon, and theirs its (issue 1884). It gets a picture of its own.
-        let printer = !e.is_dir() && rf_win::network::server_root(dir).is_some();
+        let printer = !e.is_dir() && rf_linux::network::server_root(dir).is_some();
         let unique = (shell_own_picture(e) || printer) && !remote;
         let key = if unique && e.is_dir() {
             // (with the folder's time and attributes: an icon chosen later changes one of them, and the old picture is not kept)
@@ -800,7 +800,7 @@ impl ImageCache {
     /// customised folder, but has no picture of its own, and stood in the tree with Windows 10's old folder among ours).
     pub fn folder_names_icon(&mut self, path: &Path, cx: &mut Context<Self>) -> bool {
         self.cached_folder_flag(&NAMES_ICON_DONE, &NAMES_ICON_BUSY, path, cx, |folder| {
-            rf_win::folder_custom::folder_icon_info(folder).is_some()
+            rf_linux::folder_custom::folder_icon_info(folder).is_some()
         })
     }
 
@@ -976,7 +976,7 @@ impl ImageCache {
         }
         self.map.insert(key, Slot::Pending);
         let work = cx.background_spawn(async move {
-            match rf_win::look::decode::decode_full(&file, px) {
+            match rf_linux::look::decode::decode_full(&file, px) {
                 Ok(d) => d.frames.into_iter().next().map(|(b, _)| b),
                 Err(e) => {
                     log::warn!("theme icon {file:?}: {e:#}");
@@ -995,7 +995,7 @@ impl ImageCache {
         None
     }
 
-    /// Another program's overlay picture `index` (`rf_win::overlays`) at `px`. Few and small (one per kind of mark): kept for good.
+    /// Another program's overlay picture `index` (`rf_linux::overlays`) at `px`. Few and small (one per kind of mark): kept for good.
     pub fn overlay(&mut self, index: i32, px: u32, cx: &mut Context<Self>) -> Option<Arc<RenderImage>> {
         let key = key_of(&[&"overlay", &index, &px]);
         match self.map.get(&key) {
@@ -1004,7 +1004,7 @@ impl ImageCache {
             None => {}
         }
         self.map.insert(key, Slot::Pending);
-        let work = cx.background_spawn(async move { rf_win::overlays::picture(index, px) });
+        let work = cx.background_spawn(async move { rf_linux::overlays::picture(index, px) });
         cx.spawn(async move |this, cx| {
             let b = work.await;
             let _ = this.update(cx, |c, cx| {
@@ -1016,7 +1016,7 @@ impl ImageCache {
         None
     }
 
-    /// The icon a sync program gives a mark of its own (`rf_win::syncstatus`; OneDrive's "Shared") at `px`. Few and small: kept for good.
+    /// The icon a sync program gives a mark of its own (`rf_linux::syncstatus`; OneDrive's "Shared") at `px`. Few and small: kept for good.
     pub fn sync_mark(&mut self, mark: &rf_core::syncstate::SyncMark, px: u32, cx: &mut Context<Self>) -> Option<Arc<RenderImage>> {
         let (path, index) = mark.icon.clone()?;
         let key = key_of(&[&"sync-mark", &path, &index, &px]);
@@ -1026,7 +1026,7 @@ impl ImageCache {
             None => {}
         }
         self.map.insert(key, Slot::Pending);
-        let work = cx.background_spawn(async move { rf_win::pkgverbs::load_icon(&rf_win::pkgverbs::IconSpec { path, index: Some(index) }, px) });
+        let work = cx.background_spawn(async move { rf_linux::pkgverbs::load_icon(&rf_linux::pkgverbs::IconSpec { path, index: Some(index) }, px) });
         cx.spawn(async move |this, cx| {
             let b = work.await;
             let _ = this.update(cx, |c, cx| {
@@ -1102,7 +1102,7 @@ impl ImageCache {
 
     /// The phone's pictures that could not be made are asked again when they are drawn next: called after the folder was read again
     /// (a picture that failed while the phone was busy stayed an icon for good). The ones that were made are kept. The limits of
-    /// `rf_win::thumb_limit` still apply to the new asks. How many were let go.
+    /// `rf_linux::thumb_limit` still apply to the new asks. How many were let go.
     pub fn retry_failed_device_thumbs(&mut self) -> usize {
         let before = self.map.len();
         let keys = &self.device_keys;
@@ -1176,7 +1176,7 @@ impl ImageCache {
         // A cloud placeholder can have a thumbnail in Windows' cache (Phone Link, for example). Ask only for that picture:
         // the ordinary thumbnail path can download the whole original, and a missing cache entry must fall back to the icon.
         #[cfg(windows)]
-        if crate::icons::has_cached_thumbnail(e) && !rf_win::ftp::is_remote(dir) {
+        if crate::icons::has_cached_thumbnail(e) && !rf_linux::ftp::is_remote(dir) {
             let path = dir.join(&*e.name);
             let key = key_of(&[&"cached-thumb", &path, &e.modified_ms, &key_size]);
             let found = self.lookup(key, || {
@@ -1195,7 +1195,7 @@ impl ImageCache {
         // draws: issue 307): its own picture when it has one. Until that is known, and when it has none, a tile shows what it would
         // for any other file (the theme's, the pack's or the type's icon, below); the pane, which asks urgently, shows its own.
         // (not on an FTP server: every file would be downloaded to look for a picture in it)
-        if crate::icons::may_have_thumbnail(e) && !rf_win::ftp::is_remote(dir) {
+        if crate::icons::may_have_thumbnail(e) && !rf_linux::ftp::is_remote(dir) {
             let key = file_picture_key(urgent, dir, &e.name, &(e.modified_ms, e.created_ms), e.size, key_size);
             let path = dir.join(&*e.name);
             let own = self.lookup(
@@ -1216,7 +1216,7 @@ impl ImageCache {
         }
         // A cloud placeholder's picture, as File Explorer shows it (issue 1745): asked without the file being read (`Kind::Cloud`).
         // Not on an FTP server (no placeholders there anyway).
-        let cloud = crate::icons::has_cloud_thumbnail(e) && !rf_win::ftp::is_remote(dir);
+        let cloud = crate::icons::has_cloud_thumbnail(e) && !rf_linux::ftp::is_remote(dir);
         let sure_thumb = crate::icons::has_sure_thumbnail(e)
             || cloud
             || (!e.is_dir() && !e.is_cloud_placeholder() && self.entry_category(dir, e, cx) == crate::icons::Category::Video);
@@ -1236,13 +1236,13 @@ impl ImageCache {
         }
         // An SFTP item: no content picture (the file is on the server) and no icon of its own, only its type's, from a local stand-in
         // as in `native_icon` (its address is a web one to the shell: a globe in every tile and in the preview pane, issue 1379)
-        let sftp = rf_win::sftp::is_sftp(dir);
+        let sftp = rf_linux::sftp::is_sftp(dir);
         // In native mode (or when the pack has no folder icon), a plain folder at >= 64px shows Explorer's folder preview.
         let own = shell_own_picture(e) && !sftp;
         let folder_preview = e.is_dir()
             && size >= FOLDER_PREVIEW_MIN
             && !own
-            && !rf_win::ftp::is_remote(dir)
+            && !rf_linux::ftp::is_remote(dir)
             && !crate::nav_touch::may_hold_archive(dir);
         let wants_thumb = (sure_thumb && !sftp) || folder_preview;
         let per_file = wants_thumb || own;
@@ -1295,7 +1295,7 @@ impl ImageCache {
     pub fn windows_icon(&mut self, dir: &Path, e: &Entry, size: u32, cx: &mut Context<Self>) -> Option<Arc<RenderImage>> {
         let key_size = (size, None::<u32>);
         // (an SFTP item: its type's, from a local stand-in, as in `native_icon`)
-        let sftp = rf_win::sftp::is_sftp(dir);
+        let sftp = rf_linux::sftp::is_sftp(dir);
         let own = shell_own_picture(e) && !sftp;
         let key = if own {
             key_of(&[&"winIconOwn", &dir, &&*e.name, &e.modified_ms, &e.attrs, &key_size])
@@ -1343,7 +1343,7 @@ fn shell_own_picture(e: &Entry) -> bool {
 /// folders (issue 5893).
 fn picture_path(dir: &Path, e: &Entry, remote: bool, own: bool) -> PathBuf {
     if remote || crate::icons::part_of_archive(e).is_some() || (e.is_dir() && !own) {
-        rf_win::thumbs::stand_in(e.is_dir(), crate::icons::icon_ext(e))
+        rf_linux::thumbs::stand_in(e.is_dir(), crate::icons::icon_ext(e))
     } else {
         dir.join(&*e.name)
     }
@@ -1373,14 +1373,14 @@ fn onedrive_folder_colour(index: i32) -> bool {
 
 /// Whether `info` from `desktop.ini` represents a real, present user-chosen folder icon rather than
 /// a built-in Windows folder type (`Music`, `Pictures`, ...) or OneDrive's automatic sync stamp.
-fn folder_icon_is_real(info: &rf_win::folder_custom::FolderIcon, folder: &Path) -> bool {
-    let expanded = rf_win::folder_custom::expand_env(info.file.trim());
+fn folder_icon_is_real(info: &rf_linux::folder_custom::FolderIcon, folder: &Path) -> bool {
+    let expanded = rf_linux::folder_custom::expand_env(info.file.trim());
     if expanded.is_empty() {
         return false;
     }
     let raw = PathBuf::from(&expanded);
     // (an icon on another computer is not looked for, let alone drawn: `folder_custom::icon_on_another_computer`)
-    if rf_win::folder_custom::icon_on_another_computer(&raw, Some(folder)) {
+    if rf_linux::folder_custom::icon_on_another_computer(&raw, Some(folder)) {
         return false;
     }
     let file_name = raw.file_name().and_then(|n| n.to_str()).map(str::to_ascii_lowercase).unwrap_or_default();
@@ -1426,7 +1426,7 @@ pub(crate) fn folder_keeps_shell_icon(dir: &Path, e: &Entry) -> bool {
 /// sidebar's "Windows' icons" switch is for, and with it off Desktop, Downloads and the rest showed Windows 11's coloured icons
 /// instead of rustyfiles' own (2026-12-15). That day's rule refused every icon out of the two system files, so a pin lost the
 /// `shell32.dll,34` its user had given it (issue 3586, 1.3.0). With the switch on the sidebar asks the shell for every row anyway.
-fn folder_icon_shows_on_pin(info: &rf_win::folder_custom::FolderIcon, folder: &Path) -> bool {
+fn folder_icon_shows_on_pin(info: &rf_linux::folder_custom::FolderIcon, folder: &Path) -> bool {
     // (`folder_icon_is_real` already leaves out the stock known-folder resources, OneDrive's stamp and a missing file)
     folder_icon_is_real(info, folder)
 }
@@ -1439,7 +1439,7 @@ fn folder_has_custom_icon_on_disk(path: &Path) -> bool {
     });
     #[cfg(not(target_os = "windows"))]
     let marked = false;
-    marked && rf_win::folder_custom::folder_icon_info(path).is_some_and(|info| folder_icon_shows_on_pin(&info, path))
+    marked && rf_linux::folder_custom::folder_icon_info(path).is_some_and(|info| folder_icon_shows_on_pin(&info, path))
 }
 
 pub(crate) fn folder_path_keeps_shell_icon(path: &Path, modified_ms: i64, attrs: u32) -> bool {
@@ -1452,7 +1452,7 @@ pub(crate) fn folder_path_keeps_shell_icon(path: &Path, modified_ms: i64, attrs:
     if let Some(hit) = done.lock().unwrap().get(&key) {
         return *hit;
     }
-    let found = rf_win::folder_custom::folder_icon_info(path).is_some_and(|info| folder_icon_is_real(&info, path));
+    let found = rf_linux::folder_custom::folder_icon_info(path).is_some_and(|info| folder_icon_is_real(&info, path));
     remember_folder_check(key, found);
     found
 }
@@ -1462,7 +1462,7 @@ pub(crate) fn folder_path_keeps_shell_icon(path: &Path, modified_ms: i64, attrs:
 fn can_probe_folder_empty(dir: &Path, e: &Entry) -> bool {
     e.is_dir()
         && !e.is_cloud_placeholder()
-        && !rf_win::ftp::is_remote(dir)
+        && !rf_linux::ftp::is_remote(dir)
         && !dir.to_string_lossy().starts_with(r"\\")
         && !crate::nav_touch::may_hold_archive(dir)
 }
@@ -1630,7 +1630,7 @@ mod tests {
         let pane_before = file_picture_key(true, &dir, "photo.jpg", &100u64, 4096, (640u32, None::<u32>));
         let other_before = file_picture_key(false, &other, "photo.jpg", &100u64, 4096, (256u32, Some(256u32)));
 
-        rf_win::thumbs::refresh_pictures_of(&dir);
+        rf_linux::thumbs::refresh_pictures_of(&dir);
 
         assert_ne!(list_before, file_picture_key(false, &dir, "photo.jpg", &100u64, 4096, (256u32, Some(256u32))));
         assert_ne!(pane_before, file_picture_key(true, &dir, "photo.jpg", &100u64, 4096, (640u32, None::<u32>)));
@@ -1758,7 +1758,7 @@ mod tests {
     /// A user icon under a Windows installation on another drive is still a user icon, not a type icon.
     #[test]
     fn a_windows_path_on_another_drive_is_not_blanket_rejected() {
-        use rf_win::folder_custom::FolderIcon;
+        use rf_linux::folder_custom::FolderIcon;
         let root = std::env::temp_dir().join(format!("rf-icon-drive-{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
         std::fs::create_dir_all(&root).unwrap();
         let icon = root.join("my.ico");
@@ -1809,7 +1809,7 @@ mod tests {
         let icon = root.join("pin.ico");
         std::fs::write(&icon, b"ico").unwrap();
 
-        rf_win::folder_custom::set_folder_icon(&custom, Some((&icon.to_string_lossy(), 0))).unwrap();
+        rf_linux::folder_custom::set_folder_icon(&custom, Some((&icon.to_string_lossy(), 0))).unwrap();
         assert!(super::folder_has_custom_icon_on_disk(&custom));
 
         // Unmarked folders (no READONLY/SYSTEM attribute) must not load desktop.ini icons.
@@ -1817,10 +1817,10 @@ mod tests {
         assert!(!super::folder_has_custom_icon_on_disk(&unmarked));
 
         // A stock Windows type icon is left to the sidebar's "Windows' icons" switch: with it off the pin keeps rustyfiles' look.
-        rf_win::folder_custom::set_folder_icon(&custom, Some((r"C:\Windows\System32\imageres.dll", -112))).unwrap();
+        rf_linux::folder_custom::set_folder_icon(&custom, Some((r"C:\Windows\System32\imageres.dll", -112))).unwrap();
         assert!(!super::folder_has_custom_icon_on_disk(&custom));
 
-        let _ = rf_win::folder_custom::set_folder_icon(&custom, None);
+        let _ = rf_linux::folder_custom::set_folder_icon(&custom, None);
         assert!(!super::folder_has_custom_icon_on_disk(&custom));
         let _ = std::fs::remove_dir_all(root);
     }
@@ -1829,7 +1829,7 @@ mod tests {
     /// picture and OneDrive's stamp keep the plain fallback (issue 2496).
     #[test]
     fn a_pin_shows_the_type_icon_its_desktop_ini_names() {
-        use rf_win::folder_custom::FolderIcon;
+        use rf_linux::folder_custom::FolderIcon;
         let root = Path::new(r"D:\Users\x\Pictures");
         let icon = |file: &str, index: i32, _localized: bool| FolderIcon { file: file.to_string(), index };
         assert!(!folder_icon_shows_on_pin(&icon(r"%SystemRoot%\system32\imageres.dll", -113, true), root), "Pictures: Windows' own, for the switch");

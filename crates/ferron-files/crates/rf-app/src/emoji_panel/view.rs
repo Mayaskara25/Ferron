@@ -9,9 +9,9 @@ use rf_ui::look::Popup;
 use rf_ui::scrollbar::vertical_indicator;
 use rf_ui::tokens::{BORDER, icon, input, radius, space, typography};
 use rf_ui::tooltip;
-use rf_win::dock::panel;
-use rf_win::winkey::{ClipKey, EmojiEdit};
-use rf_win::inputlang::search::{Layout as Keyboard, Stroke};
+use rf_linux::dock::panel;
+use rf_linux::winkey::{ClipKey, EmojiEdit};
+use rf_linux::inputlang::search::{Layout as Keyboard, Stroke};
 use super::query::Query;
 
 use super::data::Index;

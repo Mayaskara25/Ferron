@@ -323,13 +323,13 @@ pub fn add_into(cx: &mut gpui::App, archive: PathBuf, inner: PathBuf, sources: V
 /// What becomes of each added item whose name is already in the archive's folder, by its name: asked through the operation's
 /// "These items already exist" dialog. `None`: the dialog was closed or the operation cancelled. Nothing taken, nothing asked.
 fn ask_clashes(
-    t: &rf_win::fileops::Tracker,
+    t: &rf_linux::fileops::Tracker,
     archive: &Path,
     sources: &[PathBuf],
     inner_dir: &str,
     opts: &rf_archive::Options,
 ) -> anyhow::Result<Option<std::collections::HashMap<String, rf_archive::Taken>>> {
-    use rf_win::fastcopy::{Conflict, Resolve};
+    use rf_linux::fastcopy::{Conflict, Resolve};
     let mut answers = std::collections::HashMap::new();
     let clashes = rf_archive::add_clashes(archive, sources, inner_dir, opts)?;
     let Some(ask) = t.ask.as_ref().filter(|_| !clashes.is_empty()) else { return Ok(Some(answers)) };
@@ -703,7 +703,7 @@ fn member_prefix(inner: &Path) -> String {
 }
 
 /// Directory properties come from the cached member listing (issue 1271).
-pub(crate) fn folder_size(archive: &Path, inner: &Path, cancelled: &dyn Fn() -> bool) -> Option<rf_win::foldersize::FolderSize> {
+pub(crate) fn folder_size(archive: &Path, inner: &Path, cancelled: &dyn Fn() -> bool) -> Option<rf_linux::foldersize::FolderSize> {
     let (archive, inner) = resolved(archive.to_path_buf(), inner.to_path_buf());
     let entries = listing(&archive).ok()?;
     folder_size_from_members(&entries, &inner, cancelled)
@@ -713,9 +713,9 @@ fn folder_size_from_members(
     entries: &[rf_archive::ArchiveEntry],
     inner: &Path,
     cancelled: &dyn Fn() -> bool,
-) -> Option<rf_win::foldersize::FolderSize> {
+) -> Option<rf_linux::foldersize::FolderSize> {
     let prefix = member_prefix(inner);
-    let mut size = rf_win::foldersize::FolderSize::default();
+    let mut size = rf_linux::foldersize::FolderSize::default();
     let mut dirs = HashMap::new();
     for entry in entries {
         if cancelled() {
@@ -928,7 +928,7 @@ const ON_CLIPBOARD: &str = ".rustyfiles-on-clipboard";
 
 /// Marks the temp folders of `copies`, just put on the clipboard (see [`ON_CLIPBOARD`]).
 pub(crate) fn mark_on_clipboard(copies: &[PathBuf]) {
-    let sequence = rf_win::clipboard::sequence().to_string();
+    let sequence = rf_linux::clipboard::sequence().to_string();
     let root = temp_root();
     let folders: std::collections::HashSet<_> = copies.iter().filter_map(|p| p.strip_prefix(&root).ok()?.components().next()).collect();
     for folder in folders {
@@ -947,7 +947,7 @@ fn on_clipboard(folder: &Path) -> bool {
         return false;
     }
     let mut text = String::new();
-    std::fs::File::open(&mark).is_ok_and(|f| f.take(10).read_to_string(&mut text).is_ok()) && text == rf_win::clipboard::sequence().to_string()
+    std::fs::File::open(&mark).is_ok_and(|f| f.take(10).read_to_string(&mut text).is_ok()) && text == rf_linux::clipboard::sequence().to_string()
 }
 
 fn clean_temp_in(root: &Path, max_bytes: u64) {
@@ -994,7 +994,7 @@ pub fn open_items(cx: &mut gpui::App, paths: Vec<PathBuf>) {
             Err(e) => return Err(e),
         };
         for p in real {
-            rf_win::openrules::open(&p)?;
+            rf_linux::openrules::open(&p)?;
         }
         Ok(true)
     });
@@ -1035,7 +1035,7 @@ pub fn with_real_items(cx: &mut gpui::App, paths: Vec<PathBuf>, action: impl FnO
 }
 
 /// Whether a drop's `sources` are still inside an archive: our own windows get the members themselves while the drag's copies are
-/// being extracted (issue 5819, `rf_win::dnd::drag_out_deferred`). (The names first: `needs_extract` asks the disk.)
+/// being extracted (issue 5819, `rf_linux::dnd::drag_out_deferred`). (The names first: `needs_extract` asks the disk.)
 pub(crate) fn dropped_from_inside(sources: &[PathBuf]) -> bool {
     sources.first().is_some_and(|p| is_browsable_path_by_name(p)) && needs_extract(sources)
 }
@@ -1046,7 +1046,7 @@ pub(crate) fn extract_dropped(cx: &mut gpui::App, sources: Vec<PathBuf>, then: i
     let (tx, rx) = futures::channel::oneshot::channel();
     with_real_items(cx, sources, move |real| {
         // (copied to where they go, like the copies of a drag: a move would be asked for on the same drive)
-        rf_win::dnd::mark_copy_only(&real, std::time::Duration::from_secs(60));
+        rf_linux::dnd::mark_copy_only(&real, std::time::Duration::from_secs(60));
         let _ = tx.send(real);
         Ok(())
     });
@@ -1079,7 +1079,7 @@ impl Drop for Pending {
 /// made while a phone's files were pulled found an empty clipboard and did nothing, without a word. Issue 5138: the same with a
 /// large archive. Something else copied meanwhile is pasted at once.
 pub(crate) fn copy_pending() -> bool {
-    PENDING.load(std::sync::atomic::Ordering::SeqCst) > 0 && !rf_win::clipboard::can_paste()
+    PENDING.load(std::sync::atomic::Ordering::SeqCst) > 0 && !rf_linux::clipboard::can_paste()
 }
 
 /// Ctrl+C on items inside an archive: the clipboard is emptied at once (a quick paste must not
@@ -1090,11 +1090,11 @@ pub fn copy_items(cx: &mut gpui::App, paths: Vec<PathBuf>) {
         return;
     }
     let (tx, rx) = std::sync::mpsc::channel();
-    rf_win::sta::run(move |owner| {
-        if let Err(e) = rf_win::clipboard::clear(owner) {
+    rf_linux::sta::run(move |owner| {
+        if let Err(e) = rf_linux::clipboard::clear(owner) {
             log::warn!("clipboard: {e:#}");
         }
-        let _ = tx.send(rf_win::clipboard::sequence());
+        let _ = tx.send(rf_linux::clipboard::sequence());
     });
     let title = format!("{} {}", t!("Arşivden kopyalanıyor:"), names(&paths));
     let pending = Pending::begin();
@@ -1109,13 +1109,13 @@ pub fn copy_items(cx: &mut gpui::App, paths: Vec<PathBuf>) {
             Err(e) if e.downcast_ref::<rf_archive::Cancelled>().is_some() => return Ok(false),
             Err(e) => return Err(e),
         };
-        if rf_win::clipboard::sequence() != seq {
+        if rf_linux::clipboard::sequence() != seq {
             // the user copied something else in the meantime: keep that
             return Ok(true);
         }
         let (tx, rx) = std::sync::mpsc::channel();
-        rf_win::sta::run_clipboard(move |owner| {
-            let _ = tx.send(rf_win::clipboard::set_files(owner, &real, rf_win::fileops::Transfer::Copy).map(|()| mark_on_clipboard(&real)));
+        rf_linux::sta::run_clipboard(move |owner| {
+            let _ = tx.send(rf_linux::clipboard::set_files(owner, &real, rf_linux::fileops::Transfer::Copy).map(|()| mark_on_clipboard(&real)));
         });
         rx.recv().map_err(|_| anyhow::anyhow!("pano"))??;
         Ok(true)
@@ -1136,7 +1136,7 @@ pub fn look_send(path: PathBuf, size: u64, follow: bool) {
     if !follow {
         // Grant foreground permission synchronously before spawning archive extraction so DirectLook
         // can still take focus once the preview opens (issue 4445).
-        rf_win::look::win::allow_any_foreground();
+        rf_linux::look::win::allow_any_foreground();
     }
     let msg = move |p: PathBuf| if follow { Msg::Follow(p) } else { Msg::Toggle(p) };
     if path.exists() || split(&path).is_none() {
@@ -1366,7 +1366,7 @@ mod tests {
         ];
         let inner = Path::new(r"album\photos");
         let size = folder_size_from_members(&entries, inner, &|| false).unwrap();
-        assert_eq!(size, rf_win::foldersize::FolderSize { bytes: 29, files: 3, dirs: 4, allocated: None });
+        assert_eq!(size, rf_linux::foldersize::FolderSize { bytes: 29, files: 3, dirs: 4, allocated: None });
         assert_eq!(folder_size_from_members(&entries, Path::new("album/photos/empty"), &|| false), Some(Default::default()));
         assert_eq!(folder_size_from_members(&entries, inner, &|| true), None);
     }
@@ -1515,8 +1515,8 @@ mod tests {
         assert_eq!(dragged_members(&copies[..1]), Some(members[..1].to_vec()));
         // the copy dropped back into the archive's folder it came from is a drop into its own folder; into another folder it is not
         let doc = dragged_members(&copies[..1]).unwrap();
-        assert!(rf_win::dnd::is_invalid_drop(&doc, &zip));
-        assert!(!rf_win::dnd::is_invalid_drop(&doc, &zip.join("sub")));
+        assert!(rf_linux::dnd::is_invalid_drop(&doc, &zip));
+        assert!(!rf_linux::dnd::is_invalid_drop(&doc, &zip.join("sub")));
         // a drop that has anything else in it is a plain drop
         assert_eq!(dragged_members(&[copies[0].clone(), PathBuf::from(r"C:\other.txt")]), None);
     }
@@ -1739,7 +1739,7 @@ mod tests {
             std::fs::write(base.join(name).join("copy.bin"), vec![7u8; 40]).unwrap();
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
-        let now = rf_win::clipboard::sequence();
+        let now = rf_linux::clipboard::sequence();
         std::fs::write(base.join("copied").join(ON_CLIPBOARD), now.to_string()).unwrap();
         std::fs::write(base.join("pasted-over").join(ON_CLIPBOARD), now.wrapping_sub(1).to_string()).unwrap();
         clean_temp_in(&base, 40);

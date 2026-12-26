@@ -628,7 +628,7 @@ pub fn prewarm_known_folders() {
 
 fn known_paths() -> &'static (Vec<(String, &'static [&'static str], bool)>, Vec<String>) {
     KNOWN.get_or_init(|| {
-        use rf_win::known::KnownFolder;
+        use rf_linux::known::KnownFolder;
         let all = [
             KnownFolder::Desktop,
             KnownFolder::Downloads,
@@ -684,8 +684,8 @@ pub fn special_folder_names(path: &Path) -> &'static [&'static str] {
         .unwrap_or(&[])
 }
 
-fn known_folder_names(kind: rf_win::known::KnownFolder) -> &'static [&'static str] {
-    use rf_win::known::KnownFolder;
+fn known_folder_names(kind: rf_linux::known::KnownFolder) -> &'static [&'static str] {
+    use rf_linux::known::KnownFolder;
     match kind {
         KnownFolder::Desktop => &["user-desktop", "folder-desktop"],
         KnownFolder::Downloads => &["folder-downloads", "folder-download", "user-downloads"],
@@ -917,7 +917,7 @@ mod tests {
 
     #[test]
     fn special_folders_get_their_own_icon_names_without_leaking_to_subfolders() {
-        use rf_win::known::KnownFolder;
+        use rf_linux::known::KnownFolder;
         for (kind, parent, expected) in [
             (KnownFolder::Downloads, r"C:\Users\x", "folder-downloads"),
             (KnownFolder::Documents, r"C:\Users\x", "folder-documents"),
@@ -937,7 +937,7 @@ mod tests {
 
     #[test]
     fn localized_known_folders_get_their_own_icon_names_without_leaking_to_subfolders() {
-        use rf_win::known::KnownFolder;
+        use rf_linux::known::KnownFolder;
         for (kind, expected) in [
             (KnownFolder::Pictures, "folder-pictures"),
             (KnownFolder::Music, "folder-music"),

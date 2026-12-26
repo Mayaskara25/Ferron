@@ -298,7 +298,7 @@ fn show_inner(
     // under a normal window brought forward. Both ask as a window of their own, topmost while it is up. A window whose
     // middle is past the screen's edge or behind the taskbar asks that way too (see `card_out_of_sight`).
     let owner_hwnd = crate::look::window::hwnd_of(window);
-    let buried = rf_win::desktop::cover::is_cover(owner_hwnd) || rf_win::window::is_topmost(owner_hwnd);
+    let buried = rf_linux::desktop::cover::is_cover(owner_hwnd) || rf_linux::window::is_topmost(owner_hwnd);
     if (crate::settings::glass_available() && crate::glass::shown(owner_hwnd)) || buried || card_out_of_sight(RICH_W, window, cx) {
         show_windowed(parts, restore, owner_hwnd, buried, window, cx);
         return;
@@ -395,7 +395,7 @@ fn show_windowed(parts: Parts, restore: Option<FocusHandle>, owner_hwnd: isize, 
     let got = made.clone();
     let opened = cx.open_window_sync(opts, move |w, cx| {
         let hwnd = crate::theme::style_popup(w, cx, dark, false);
-        rf_win::window::set_owner(hwnd, owner_hwnd);
+        rf_linux::window::set_owner(hwnd, owner_hwnd);
         crate::glass::keep_out_of_capture(hwnd);
         let view = make_view(parts, Some(owner), w, cx);
         view.update(cx, |v, cx| {
@@ -407,11 +407,11 @@ fn show_windowed(parts: Parts, restore: Option<FocusHandle>, owner_hwnd: isize, 
         });
         snap_pointer(&view, w, cx);
         focus_view(&view, w, cx);
-        rf_win::window::bring_to_front(hwnd);
+        rf_linux::window::bring_to_front(hwnd);
         // (a modal question asked from a window that could not hold a card above other programs' windows stays
         // above every one of them until it is answered, issue 1026)
         if topmost {
-            let _ = rf_win::window::set_topmost(hwnd, true);
+            let _ = rf_linux::window::set_topmost(hwnd, true);
         }
         *got.borrow_mut() = Some(view.clone());
         view
@@ -433,7 +433,7 @@ fn show_windowed(parts: Parts, restore: Option<FocusHandle>, owner_hwnd: isize, 
 /// Windows' "Snap To" (Mouse settings: "Automatically move pointer to the default button in a dialog box", issue 148): its own
 /// dialogs put the pointer on their default button, so ours do too, once the dialog has come in (its animation is 160 ms).
 fn snap_pointer(view: &Entity<DialogView>, window: &mut Window, cx: &mut App) {
-    if rf_win::sysparams::snap_to_default_button() {
+    if rf_linux::sysparams::snap_to_default_button() {
         let at = view.read(cx).snap_at.clone();
         window
             .spawn(cx, async move |cx| {
@@ -442,7 +442,7 @@ fn snap_pointer(view: &Entity<DialogView>, window: &mut Window, cx: &mut App) {
                     let (Some(b), Some(hwnd)) = (at.get(), window_hwnd(window)) else { return };
                     let k = window.scale_factor();
                     let c = b.center();
-                    rf_win::sysparams::put_pointer_in(hwnd, (f32::from(c.x) * k).round() as i32, (f32::from(c.y) * k).round() as i32);
+                    rf_linux::sysparams::put_pointer_in(hwnd, (f32::from(c.x) * k).round() as i32, (f32::from(c.y) * k).round() as i32);
                 });
             })
             .detach();
@@ -983,7 +983,7 @@ pub(crate) fn fit_window(card: Bounds<Pixels>, keep_top: bool, window: &mut Wind
     let hwnd = crate::look::window::hwnd_of(window);
     let k = window.scale_factor();
     let want = (f32::from(card.size.height) * k).round() as i32;
-    let Some((r, _)) = rf_win::window::rect(hwnd) else { return false };
+    let Some((r, _)) = rf_linux::window::rect(hwnd) else { return false };
     let have = r[3] - r[1];
     if want > 0 && (want - have).abs() > 1 {
         let mut top = if keep_top { r[1] } else { r[1] + (have - want) / 2 };
@@ -992,7 +992,7 @@ pub(crate) fn fit_window(card: Bounds<Pixels>, keep_top: bool, window: &mut Wind
         }
         // from a task, as `toggle_compact` does: GPUI drops a new size that comes while the app is borrowed, as it still is in a
         // deferred call
-        cx.spawn(async move |_| rf_win::window::place_quietly(hwnd, [r[0], top, r[2], top + want])).detach();
+        cx.spawn(async move |_| rf_linux::window::place_quietly(hwnd, [r[0], top, r[2], top + want])).detach();
         return false;
     }
     true

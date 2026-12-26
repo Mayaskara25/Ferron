@@ -10,7 +10,7 @@ use rf_ui::{Icon, IconName as L, tokens::icon};
 use gpui::*;
 use rf_core::shelf::Shelf;
 use rf_ui::{FluentBuilder as _, h_flex, v_flex};
-use rf_win::fileops::Transfer;
+use rf_linux::fileops::Transfer;
 
 use crate::theme::{self, Palette};
 

@@ -108,14 +108,14 @@ struct TabDrag {
 }
 
 /// Screen rectangle (device px) of the floating tab drag pill around the screen cursor.
-fn tab_drag_popup_rect(cursor: (i32, i32), cursor_offset: Point<Pixels>, pill: Size<Pixels>, scale: f32) -> rf_win::dock::layout::Rect {
+fn tab_drag_popup_rect(cursor: (i32, i32), cursor_offset: Point<Pixels>, pill: Size<Pixels>, scale: f32) -> rf_linux::dock::layout::Rect {
     let ox = f32::from(cursor_offset.x).clamp(0., f32::from(pill.width));
     let oy = f32::from(cursor_offset.y).clamp(0., f32::from(pill.height));
     let x = cursor.0 - (ox * scale).round() as i32;
     let y = cursor.1 - (oy * scale).round() as i32;
     let w = (f32::from(pill.width) * scale).ceil().max(1.) as i32;
     let h = (f32::from(pill.height) * scale).ceil().max(1.) as i32;
-    rf_win::dock::layout::Rect::from_xywh(x, y, w, h)
+    rf_linux::dock::layout::Rect::from_xywh(x, y, w, h)
 }
 
 /// Floating click-through popup view that renders the dragged tab above and outside any window, matching a real tab.
@@ -363,7 +363,7 @@ fn hide_tab_drag_popup(cx: &mut App) {
     if let Some(hwnd) = hwnd {
         // Hide the single reusable popup (like hover_tip.rs) outside the current App borrow: destroying and recreating it per drag
         // causes a visible D3D swapchain cold-start delay and Invalid window handle errors in gpui-pre-windows.
-        cx.spawn(async move |_| rf_win::dock::panel::hide(hwnd)).detach();
+        cx.spawn(async move |_| rf_linux::dock::panel::hide(hwnd)).detach();
     }
 }
 
@@ -371,7 +371,7 @@ enum TabDragStep {
     Stop,
     /// Snapped into another window's tab bar: hide the floating pill and raise the target window without stealing focus.
     SnapTarget(isize),
-    ShowPill(rf_win::dock::layout::Rect),
+    ShowPill(rf_linux::dock::layout::Rect),
     Noop,
 }
 
@@ -446,8 +446,8 @@ fn show_tab_drag_popup(
         let Some((handle, hwnd, created)) = ready else { return };
         // make_popup calls SetWindowPos(SWP_FRAMECHANGED), which dispatches WM_MOVE/WM_SIZE synchronously; run outside cx.update.
         if created {
-            let _ = rf_win::dock::island::make_popup(hwnd);
-            rf_win::window::set_click_through(hwnd);
+            let _ = rf_linux::dock::island::make_popup(hwnd);
+            rf_linux::window::set_click_through(hwnd);
         }
         let _ = cx.update(|cx| {
             let _ = handle.update(cx, |v, window, cx| {
@@ -460,7 +460,7 @@ fn show_tab_drag_popup(
             });
         });
         // Win32 SetWindowPos synchronously dispatches WM_MOVE/WM_SIZE to GPUI's WndProc, so keep it outside cx.update.
-        rf_win::window::set_dark_mode(hwnd, dark);
+        rf_linux::window::set_dark_mode(hwnd, dark);
         // On first creation only, let the popup paint its first frame before revealing the HWND.
         if created {
             cx.background_executor().timer(std::time::Duration::from_millis(17)).await;
@@ -470,7 +470,7 @@ fn show_tab_drag_popup(
         let mut saw_owner_fg = false;
         loop {
             // Give WM_LBUTTONUP 150 ms to reach GPUI before treating an up hardware button as a lost release (otherwise the 16 ms poll can cancel a real drop).
-            let button_lost = if rf_win::dock::panel::any_button_down() {
+            let button_lost = if rf_linux::dock::panel::any_button_down() {
                 button_up_since = None;
                 false
             } else {
@@ -478,17 +478,17 @@ fn show_tab_drag_popup(
             };
             // Only treat foreground change as a cancel after the owner window has actually been in front (dragging straight from an unfocused
             // window can start before Windows finishes handing foreground over), and never self-cancel on our own popup hwnd.
-            let fg = rf_win::dock::foreground_root();
+            let fg = rf_linux::dock::foreground_root();
             if owner_hwnd != 0 && fg == owner_hwnd {
                 saw_owner_fg = true;
             }
             let fg_lost = saw_owner_fg && owner_hwnd != 0 && fg != 0 && fg != owner_hwnd && fg != hwnd;
             // Another app (e.g. Snipping Tool) took foreground, Escape was pressed, or MouseUp never arrived after release: end the drag.
-            let external_cancel = fg_lost || button_lost || rf_win::dock::dragkeys::escape_down();
-            let cursor = rf_win::dock::panel::cursor();
-            let under = cursor.map_or(0, |c| rf_win::window::root_window_at_screen_excluding(c.0, c.1, hwnd));
-            let under_rect = (under != 0 && under != owner_hwnd).then(|| rf_win::window::rect_of(under)).flatten();
-            let snapped_rect = (snapped_hwnd != 0).then(|| rf_win::window::rect_of(snapped_hwnd)).flatten();
+            let external_cancel = fg_lost || button_lost || rf_linux::dock::dragkeys::escape_down();
+            let cursor = rf_linux::dock::panel::cursor();
+            let under = cursor.map_or(0, |c| rf_linux::window::root_window_at_screen_excluding(c.0, c.1, hwnd));
+            let under_rect = (under != 0 && under != owner_hwnd).then(|| rf_linux::window::rect_of(under)).flatten();
+            let snapped_rect = (snapped_hwnd != 0).then(|| rf_linux::window::rect_of(snapped_hwnd)).flatten();
             let (step, next_snapped): (TabDragStep, isize) = cx.update(|cx| {
                 let active = cx.has_active_drag();
                 if !cx.has_global::<TabDragPopupHost>() {
@@ -537,7 +537,7 @@ fn show_tab_drag_popup(
                     }
                     // Dragged away from the target tab bar: remove the temporary tab and bring back the floating pill.
                     revert_snapped_tab(snap, cx);
-                    let mon_scale = rf_win::window::scale_at_screen(c.0, c.1);
+                    let mon_scale = rf_linux::window::scale_at_screen(c.0, c.1);
                     let h = cx.global_mut::<TabDragPopupHost>();
                     h.shown = true;
                     h.last_cursor = Some(c);
@@ -620,7 +620,7 @@ fn show_tab_drag_popup(
                 // 3. Normal floating pill tracking (per-monitor DPI at cursor so mixed-DPI monitors stay crisp and correctly sized).
                 let h = cx.global_mut::<TabDragPopupHost>();
                 if !h.shown || (h.last_cursor != Some(c) && tab_drag_move_allowed(h.perf_mode, h.last_move, now)) {
-                    let mon_scale = rf_win::window::scale_at_screen(c.0, c.1);
+                    let mon_scale = rf_linux::window::scale_at_screen(c.0, c.1);
                     h.shown = true;
                     h.last_cursor = Some(c);
                     h.last_move = Some(now);
@@ -631,15 +631,15 @@ fn show_tab_drag_popup(
             snapped_hwnd = next_snapped;
             match step {
                 TabDragStep::Stop => {
-                    rf_win::dock::panel::hide(hwnd);
+                    rf_linux::dock::panel::hide(hwnd);
                     break;
                 }
                 TabDragStep::SnapTarget(target_hwnd) => {
-                    rf_win::dock::panel::hide(hwnd);
-                    rf_win::window::raise_no_activate(target_hwnd);
+                    rf_linux::dock::panel::hide(hwnd);
+                    rf_linux::window::raise_no_activate(target_hwnd);
                 }
                 TabDragStep::ShowPill(rect) => {
-                    rf_win::dock::panel::show_at(hwnd, rect);
+                    rf_linux::dock::panel::show_at(hwnd, rect);
                 }
                 TabDragStep::Noop => {}
             }
@@ -671,7 +671,7 @@ impl Render for TabDrag {
                 let h = cx.global::<TabDragPopupHost>();
                 tab_drag_move_allowed(h.perf_mode, h.last_move, now)
             };
-            if can_step && let Some(c) = rf_win::dock::panel::cursor() {
+            if can_step && let Some(c) = rf_linux::dock::panel::cursor() {
                 if cx.global::<TabDragPopupHost>().snapped.is_some() && cx.global::<TabDragPopupHost>().last_cursor != Some(c) {
                     let mut snap = cx.global_mut::<TabDragPopupHost>().snapped.take();
                     if let Some(ref mut s) = snap {
@@ -687,7 +687,7 @@ impl Render for TabDrag {
                         h.last_cursor = Some(c);
                         h.last_move = Some(now);
                         let generation = h.generation;
-                        let mon_scale = rf_win::window::scale_at_screen(c.0, c.1);
+                        let mon_scale = rf_linux::window::scale_at_screen(c.0, c.1);
                         let rect = tab_drag_popup_rect(c, h.cursor_offset, h.pill, mon_scale);
                         cx.spawn(async move |_, cx| {
                             // Re-check before SetWindowPos(SWP_SHOWWINDOW) so a queued move never re-shows a hidden or snapped pill.
@@ -696,7 +696,7 @@ impl Render for TabDrag {
                                     .is_some_and(|h| h.generation == generation && h.shown && h.snapped.is_none())
                             });
                             if still_floating {
-                                rf_win::dock::panel::show_at(hwnd, rect);
+                                rf_linux::dock::panel::show_at(hwnd, rect);
                             }
                         })
                         .detach();
@@ -959,7 +959,7 @@ pub struct Workspace {
     glass_cloaked: bool,
     /// How the engine last said it keeps the windows out of the capture: the settings page's note depends on it, and the engine can
     /// change it later (a session that fails makes it fall back).
-    glass_capture: rf_win::glass::CaptureMode,
+    glass_capture: rf_linux::glass::CaptureMode,
     /// Counts the attach attempts; a watcher of an older attempt stops.
     glass_gen: u32,
     /// Set by `render` around the call that builds the sidebar: the selected row of that sidebar is a glass lens (the engine draws the
@@ -1012,9 +1012,9 @@ pub struct Workspace {
     rail_peek_closing: bool,
     rail_peek_serial: u64,
     /// The pointer is on the rail, and where it has been resting: the full sidebar opens only once it rests there (the Dock's rule,
-    /// `rf_win::dock::thin::Intent`), not for a pointer passing over the rail on its way to the list.
+    /// `rf_linux::dock::thin::Intent`), not for a pointer passing over the rail on its way to the list.
     rail_hovering: bool,
-    rail_intent: rf_win::dock::thin::Intent,
+    rail_intent: rf_linux::dock::thin::Intent,
     preview_w: f32,
     /// The width of the row the preview pane floats over, when the last frame floated it (issue 3408).
     floating_preview_row: Option<f32>,
@@ -1180,7 +1180,7 @@ impl MainPlacement {
         let bounds = [f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height), max];
         let current_display = window.display(cx);
         let display = Workspace::hwnd(window)
-            .and_then(rf_win::dock::monitors::monitor_of_window)
+            .and_then(rf_linux::dock::monitors::monitor_of_window)
             .and_then(|h| {
                 let on_monitor = |id| u64::from(id) == h as u64;
                 current_display.as_ref().filter(|d| on_monitor(d.id())).cloned()
@@ -1265,7 +1265,7 @@ fn update_jump_list(places: &crate::places::Places, names: &[(PathBuf, String)])
         .iter()
         .filter(|r| r.is_dir && !pins.iter().any(|(_, p)| *p == r.target))
         .take(6)
-        .map(|r| (rf_win::localized::label_if_known(&r.target).map_or_else(|| r.name.clone(), |l| l.to_string()), r.target.clone()))
+        .map(|r| (rf_linux::localized::label_if_known(&r.target).map_or_else(|| r.name.clone(), |l| l.to_string()), r.target.clone()))
         .collect();
     let labels = [t!("Yeni pencere"), t!("Yeni sekme"), t!("Sabitlenenler"), t!("Son klasörler")];
     {
@@ -1275,10 +1275,10 @@ fn update_jump_list(places: &crate::places::Places, names: &[(PathBuf, String)])
         }
         *last = Some((pins.clone(), recent.clone(), labels));
     }
-    let Ok(exe) = std::env::current_exe().map(|e| rf_win::package::launch_path(&e)) else { return };
+    let Ok(exe) = std::env::current_exe().map(|e| rf_linux::package::launch_path(&e)) else { return };
     // A run of changes is ONE write: of the last of them, a moment after it (`TURN` says which change is the last). WHY: the recent
     // folders can change several times within a second (nine times in five seconds in a user's log), every change started a write
-    // on a thread of its own, and the writes collided ("unable to remove the file to be replaced", see `rf_win::jumplist::set`).
+    // on a thread of its own, and the writes collided ("unable to remove the file to be replaced", see `rf_linux::jumplist::set`).
     use std::sync::atomic::Ordering::Relaxed;
     static TURN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     static WARNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -1288,9 +1288,9 @@ fn update_jump_list(places: &crate::places::Places, names: &[(PathBuf, String)])
         if TURN.load(Relaxed) != turn {
             return;
         }
-        let tasks = [(labels[0], rf_win::jumplist::NEW_WINDOW_ARG), (labels[1], "")];
+        let tasks = [(labels[0], rf_linux::jumplist::NEW_WINDOW_ARG), (labels[1], "")];
         let cats = [(labels[2].to_string(), pins), (labels[3].to_string(), recent)];
-        if let Err(e) = rf_win::jumplist::set(&exe, &tasks, &cats) {
+        if let Err(e) = rf_linux::jumplist::set(&exe, &tasks, &cats) {
             // (not written: the next look at the places writes it, even when nothing has changed by then)
             if TURN.load(Relaxed) == turn {
                 *LAST.lock().unwrap() = None;
@@ -1357,8 +1357,8 @@ pub fn show_settings(cx: &mut App) -> bool {
 /// The same way as for a folder (issue 379, see `route_ipc_shown`).
 fn come_to_front(window: &mut Window) {
     let hwnd = crate::look::window::hwnd_of(window);
-    rf_win::window::reveal_workspace(hwnd);
-    if hwnd == 0 || rf_win::switcher::activate::activate(&mut rf_win::switcher::activate::Win32Ops, hwnd) == rf_win::switcher::activate::Outcome::Gone {
+    rf_linux::window::reveal_workspace(hwnd);
+    if hwnd == 0 || rf_linux::switcher::activate::activate(&mut rf_linux::switcher::activate::Win32Ops, hwnd) == rf_linux::switcher::activate::Outcome::Gone {
         window.activate_window();
     }
 }
@@ -1399,7 +1399,7 @@ pub fn on_drive(path: &std::path::Path, letter: char) -> bool {
 /// listings stop), its previews close, queued thumbnails are dropped.
 pub fn release_drive(letter: char, cx: &mut App) {
     // the name index too: a drive with no change journal (exFAT) is followed with a watcher on its root, which held it (issue 622)
-    rf_win::indexer::release_drive(letter);
+    rf_linux::indexer::release_drive(letter);
     let list = cx.try_global::<OpenWorkspaces>().map(|g| g.0.clone()).unwrap_or_default();
     for (handle, ws) in list {
         let Some(ws) = ws.upgrade() else { continue };
@@ -1490,7 +1490,7 @@ pub(crate) fn reread_touched(touched: &rf_core::touched::Touched, cx: &mut App) 
     // the sizes remembered for the changed folders and every folder above them, also where no pane shows them now (issue 965: a
     // deletion in a subfolder, then Back, showed the parent's old size)
     for d in touched.all_dirs() {
-        rf_win::foldersize::shared_cache().invalidate_up(&d);
+        rf_linux::foldersize::shared_cache().invalidate_up(&d);
     }
     let dirs = touched.remote_dirs();
     for (_, ws) in list {
@@ -1676,7 +1676,7 @@ fn win_e_place_for(launch_to: Option<u32>) -> &'static str {
 pub const SELECT_PREFIX: &str = "\u{1}select:";
 
 /// A file to select in the window that just opened its folder ("Show in folder" from another app,
-/// see rf_win::shell_window): selected in place, or its folder opened when no window shows it.
+/// see rf_linux::shell_window): selected in place, or its folder opened when no window shows it.
 pub const SELECT_HERE_PREFIX: &str = "\u{1}select-here:";
 
 /// A file to show selected from inside rustyfiles itself (the Downloads page's "Show in folder"): a new tab of the last window,
@@ -2022,7 +2022,7 @@ fn delete_from_quick_look(shown: PathBuf, permanently: bool, cx: &mut App) {
                 crate::folder_view::QUICK_LOOK_OPEN.store(false, Ordering::Relaxed);
             }
             // (this window may have the foreground now, after its question: DirectLook takes the keyboard back)
-            rf_win::look::win::allow_any_foreground();
+            rf_linux::look::win::allow_any_foreground();
             crate::look::ipc::send(crate::look::ipc::Msg::AfterDelete(next), false);
         });
     })
@@ -2121,7 +2121,7 @@ pub(crate) fn going_away(hwnd: isize) -> bool {
         return false;
     }
     let asked = CLOSING.lock().is_ok_and(|g| closing_has(&g, hwnd, std::time::Instant::now()));
-    asked || !rf_win::window::exists(hwnd) || rf_win::window::close_pending(hwnd)
+    asked || !rf_linux::window::exists(hwnd) || rf_linux::window::close_pending(hwnd)
 }
 
 fn note_close_asked() {
@@ -2428,7 +2428,7 @@ fn startup_folder_candidate(prefs: &crate::settings::Settings) -> Option<PathBuf
 
 /// Verifies off the UI thread that `p` is a local (non-network) existing directory.
 fn verify_local_folder(p: &Path) -> bool {
-    !rf_win::drives::is_network_path(p) && p.is_dir()
+    !rf_linux::drives::is_network_path(p) && p.is_dir()
 }
 
 /// Returns whether an incoming launch message depends on the configured startup folder.
@@ -2549,7 +2549,7 @@ async fn probe_startup_folder_bounded(candidate: PathBuf, cx: &mut AsyncApp) -> 
 }
 
 /// [`route_ipc`], saying whether the request is taken care of: false only when it needed a window and none could be made. The
-/// launch of a second process waits for this answer (see `rf_win::handover`) and shows the folder itself on false.
+/// launch of a second process waits for this answer (see `rf_linux::handover`) and shows the folder itself on false.
 pub fn route_ipc_shown(msg: String, cx: &mut App) -> bool {
     match route_ipc_step(msg, cx) {
         RouteStep::Done(shown) => shown,
@@ -2649,7 +2649,7 @@ fn route_ipc_step(msg: String, cx: &mut App) -> RouteStep {
         }
         return RouteStep::Done(true);
     }
-    if msg.trim() == rf_win::jumplist::NEW_WINDOW_ARG {
+    if msg.trim() == rf_linux::jumplist::NEW_WINDOW_ARG {
         let start = untargeted_launch_tab(cx.global::<crate::settings::Settings>());
         return RouteStep::Done(crate::open_main_window_made(Some(start), None, None, cx));
     }
@@ -2730,7 +2730,7 @@ fn route_ipc_with_startup_folder(msg: String, ours: bool, startup_dir: Option<Pa
             continue;
         }
         let on_current = handle
-            .update(cx, |_, window, _| rf_win::switcher::source::is_on_current_virtual_desktop(crate::look::window::hwnd_of(window)))
+            .update(cx, |_, window, _| rf_linux::switcher::source::is_on_current_virtual_desktop(crate::look::window::hwnd_of(window)))
             .unwrap_or(false);
         if !on_current {
             continue;
@@ -2743,8 +2743,8 @@ fn route_ipc_with_startup_folder(msg: String, ours: bool, startup_dir: Option<Pa
                 // desktop, a download manager), so this program is not the one in front and a plain request to come forward was
                 // refused (issue 379). The switcher's way to the front tries harder and flashes the button at worst.
                 let hwnd = crate::look::window::hwnd_of(window);
-                rf_win::window::reveal_workspace(hwnd);
-                if hwnd == 0 || rf_win::switcher::activate::activate(&mut rf_win::switcher::activate::Win32Ops, hwnd) == rf_win::switcher::activate::Outcome::Gone {
+                rf_linux::window::reveal_workspace(hwnd);
+                if hwnd == 0 || rf_linux::switcher::activate::activate(&mut rf_linux::switcher::activate::Win32Ops, hwnd) == rf_linux::switcher::activate::Outcome::Gone {
                     window.activate_window();
                 }
             })
@@ -2778,8 +2778,8 @@ pub(crate) fn bring_forward_open_window(cx: &mut App) -> bool {
         let ok = handle
             .update(cx, |_, window, _| {
                 let hwnd = crate::look::window::hwnd_of(window);
-                rf_win::window::reveal_workspace(hwnd);
-                if hwnd == 0 || rf_win::switcher::activate::activate(&mut rf_win::switcher::activate::Win32Ops, hwnd) == rf_win::switcher::activate::Outcome::Gone {
+                rf_linux::window::reveal_workspace(hwnd);
+                if hwnd == 0 || rf_linux::switcher::activate::activate(&mut rf_linux::switcher::activate::Win32Ops, hwnd) == rf_linux::switcher::activate::Outcome::Gone {
                     window.activate_window();
                 }
             })
@@ -3109,7 +3109,7 @@ mod new_tab_tests {
 /// the UI thread for seconds); a folder merely named like an archive goes without the button.
 pub(crate) fn tab_terminal_dir(loc: &Location) -> Option<PathBuf> {
     let Location::Path(p) = loc else { return None };
-    (!rf_core::hyperdrive::is_cloud(p) && !rf_win::ftp::is_remote(p) && rf_win::network::server_root(p).is_none() && !crate::nav_touch::may_hold_archive(p))
+    (!rf_core::hyperdrive::is_cloud(p) && !rf_linux::ftp::is_remote(p) && rf_linux::network::server_root(p).is_none() && !crate::nav_touch::may_hold_archive(p))
         .then(|| p.clone())
 }
 
@@ -3121,9 +3121,9 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Self {
         // a press on a file leaves the window behind until it is not a drag, as in Explorer (issue 169)
-        rf_win::press_activate::install(crate::look::window::hwnd_of(window));
+        rf_linux::press_activate::install(crate::look::window::hwnd_of(window));
         // the portable copy: a taskbar pin of this window starts its launcher, which updates keep (issue 184)
-        rf_win::portable::mark_window(crate::look::window::hwnd_of(window), crate::installer::window_app_id());
+        rf_linux::portable::mark_window(crate::look::window::hwnd_of(window), crate::installer::window_app_id());
         if let Some(mut rx) = ipc {
             cx.spawn_in(window, async move |this, cx| {
                 use futures::StreamExt;
@@ -3229,7 +3229,7 @@ impl Workspace {
                 if text.trim().to_lowercase().starts_with("shell:") {
                     // resolve in the background (shell namespace), then navigate
                     let t = text.trim().to_string();
-                    let work = cx.background_spawn(async move { rf_win::shell::resolve_shell_path(&t) });
+                    let work = cx.background_spawn(async move { rf_linux::shell::resolve_shell_path(&t) });
                     cx.spawn_in(window, async move |this, cx| {
                         if let Some(p) = work.await {
                             let _ = this.update_in(cx, |ws, window, cx| ws.navigate(Location::Path(p), window, cx));
@@ -3429,7 +3429,7 @@ impl Workspace {
             }
             // (a drag picture left on the screen after a drag goes when rustyfiles comes to the front: issue 80)
             if window.is_window_active() {
-                rf_win::dnd::sweep_drag_images();
+                rf_linux::dnd::sweep_drag_images();
                 if this.picker.is_none() {
                     cx.default_global::<LastActiveWorkspace>().0 = Some((window.window_handle(), cx.entity().downgrade()));
                 }
@@ -3511,7 +3511,7 @@ impl Workspace {
             glass_failed: false,
             glass_shown: false,
             glass_cloaked: false,
-            glass_capture: rf_win::glass::CaptureMode::Off,
+            glass_capture: rf_linux::glass::CaptureMode::Off,
             glass_gen: 0,
             sidebar_lens: false,
             sidebar_lens_claimed: std::cell::Cell::new(false),
@@ -3546,7 +3546,7 @@ impl Workspace {
             rail_peek_closing: false,
             rail_peek_serial: 0,
             rail_hovering: false,
-            rail_intent: rf_win::dock::thin::Intent::default(),
+            rail_intent: rf_linux::dock::thin::Intent::default(),
             preview_w: prefs.preview_width.clamp(PREVIEW_MIN, PREVIEW_MAX),
             floating_preview_row: None,
             preview_dock: preview_dock::Dock::new(prefs.preview_height),
@@ -3906,7 +3906,7 @@ impl Workspace {
         pk.filter_ix.set(ix);
         let patterns = pk.patterns();
         // Save: the name's extension follows the chosen type, as in Windows' own dialog (issue 424)
-        if pk.req.mode == rustyfiles_dialog::proto::Mode::Save {
+        if pk.req.mode == crate::picker::Mode::Save {
             let typed = pk.name.read(cx).value().to_string();
             if let Some(name) = crate::picker::renamed_for_type(&typed, &before, &patterns) {
                 pk.name.update(cx, |st, cx| st.set_value(name, window, cx));
@@ -4243,7 +4243,7 @@ impl Workspace {
                 if let Some(other) = this.other_pane(emitter) {
                     let dest = match other.read(cx).location() {
                         loc if loc.cloud_address().is_some() => loc.cloud_address().map(Path::to_path_buf),
-                        Location::Path(p) if !rf_core::hyperdrive::is_cloud(p) && !rf_win::ftp::is_remote(p) && rf_win::network::server_root(p).is_none() => Some(p.clone()),
+                        Location::Path(p) if !rf_core::hyperdrive::is_cloud(p) && !rf_linux::ftp::is_remote(p) && rf_linux::network::server_root(p).is_none() => Some(p.clone()),
                         // a phone's (portable device's) folder: Windows' engine copies into it by its parsing name, as a paste does
                         loc @ Location::Shell { parsing, .. } if is_device_folder(loc) => Some(PathBuf::from(parsing)),
                         _ => None,
@@ -4888,7 +4888,7 @@ impl Workspace {
         if let Some(Location::Path(dir)) = self.tabs.get(ix).map(|t| t.view().read(cx).location().clone())
             && !rf_core::hyperdrive::is_cloud(&dir)
         {
-            std::thread::spawn(move || rf_win::shell::note_recent(&dir));
+            std::thread::spawn(move || rf_linux::shell::note_recent(&dir));
         }
         if self.tabs.len() <= 1 {
             // the window can stay, its tab going Home (issue 456); a Home tab stays as it is
@@ -5296,8 +5296,8 @@ impl Workspace {
                 Item::action(t!("Dosya Gezgini'nde aç"), MenuIcon::Lucide(L::FolderOpen), move |_, cx| {
                     let dir = in_explorer.clone();
                     cx.background_spawn(async move {
-                        rf_win::explorer_catch::quiet_for(std::time::Duration::from_secs(5));
-                        rf_win::default_fm::open_place_in_explorer(&dir.to_string_lossy());
+                        rf_linux::explorer_catch::quiet_for(std::time::Duration::from_secs(5));
+                        rf_linux::default_fm::open_place_in_explorer(&dir.to_string_lossy());
                     })
                     .detach();
                 }),
@@ -5357,10 +5357,10 @@ impl Workspace {
         // List on a worker (can stall on network/optical drives); the shell thread only shows the menu.
         let listing = cx.background_spawn(async move {
             let mut entries: Vec<(String, PathBuf)> = match &dir {
-                None => rf_win::drives::visible_drives().into_iter().map(|d| (crate::places::drive_name(&d), d.root)).collect(),
+                None => rf_linux::drives::visible_drives().into_iter().map(|d| (crate::places::drive_name(&d), d.root)).collect(),
                 Some(d) => {
                     let mut v = Vec::new();
-                    let _ = rf_win::list_dir(d, 4096, &|| false, &mut |b| {
+                    let _ = rf_linux::list_dir(d, 4096, &|| false, &mut |b| {
                         for e in b {
                             if e.is_dir() && !e.is_hidden() {
                                 v.push((e.name.to_string(), d.join(&*e.name)));
@@ -5785,14 +5785,14 @@ impl Workspace {
         cx.stop_propagation();
         match k {
             TcKey::Copy | TcKey::Move if dual && cx.global::<crate::settings::Settings>().tc_confirm_ops => {
-                let kind = if k == TcKey::Copy { rf_win::fileops::Transfer::Copy } else { rf_win::fileops::Transfer::Move };
+                let kind = if k == TcKey::Copy { rf_linux::fileops::Transfer::Copy } else { rf_linux::fileops::Transfer::Move };
                 let (paths, renaming) = view.update(cx, |v, _| {
                     let paths = if v.location().cloud_address().is_some() { v.transfer_sources() } else { v.selection_paths() };
                     (paths, v.renaming.is_some())
                 });
                 let target = self.other_pane(&view).and_then(|o| match o.read(cx).location() {
                     loc if loc.cloud_address().is_some() => loc.cloud_address().map(|p| p.to_string_lossy().into_owned()),
-                    Location::Path(p) if !rf_core::hyperdrive::is_cloud(p) && !rf_win::ftp::is_remote(p) && rf_win::network::server_root(p).is_none() => Some(p.to_string_lossy().into_owned()),
+                    Location::Path(p) if !rf_core::hyperdrive::is_cloud(p) && !rf_linux::ftp::is_remote(p) && rf_linux::network::server_root(p).is_none() => Some(p.to_string_lossy().into_owned()),
                     _ => None,
                 });
                 match target {
@@ -5803,8 +5803,8 @@ impl Workspace {
                     _ => {}
                 }
             }
-            TcKey::Copy if dual => view.update(cx, |v, cx| v.to_other_pane(rf_win::fileops::Transfer::Copy, cx)),
-            TcKey::Move if dual => view.update(cx, |v, cx| v.to_other_pane(rf_win::fileops::Transfer::Move, cx)),
+            TcKey::Copy if dual => view.update(cx, |v, cx| v.to_other_pane(rf_linux::fileops::Transfer::Copy, cx)),
+            TcKey::Move if dual => view.update(cx, |v, cx| v.to_other_pane(rf_linux::fileops::Transfer::Move, cx)),
             TcKey::Copy | TcKey::Move => {
                 // (where "Move to a folder" is offered: a plain folder, not an archive's inside or an FTP server; told from the names
                 // alone, nothing here waits on the disk)
@@ -5813,7 +5813,7 @@ impl Workspace {
                     (v.selection_paths(), v.location().path().map(|p| p.to_path_buf()).filter(|_| matches!(v.location(), Location::Path(_))))
                 };
                 let Some(dir) = dir else { return };
-                if paths.is_empty() || rf_win::ftp::is_ftp(&dir) || crate::archive_view::is_browsable_path_by_name(&dir) {
+                if paths.is_empty() || rf_linux::ftp::is_ftp(&dir) || crate::archive_view::is_browsable_path_by_name(&dir) {
                     return;
                 }
                 // (one pane: Total Commander's F5 / F6 ask where to; Windows' folder dialog does)
@@ -5851,7 +5851,7 @@ impl Workspace {
         }
         let (mode, return_to_name) = match self.picker() {
             Some(s) => {
-                use rustyfiles_dialog::proto::Mode;
+                use crate::picker::Mode;
                 let m = match s.req.mode {
                     Mode::Open => JumpMode::PickerOpen,
                     Mode::Save => JumpMode::PickerSave,
@@ -5887,7 +5887,7 @@ impl Workspace {
             this.quick_jump = None;
             this._quick_jump_sub = None;
             let to_name = std::mem::take(&mut this.quick_jump_return_to_name);
-            let is_save_picker = this.picker().is_some_and(|s| s.req.mode == rustyfiles_dialog::proto::Mode::Save);
+            let is_save_picker = this.picker().is_some_and(|s| s.req.mode == crate::picker::Mode::Save);
             let restore_focus = |this: &mut Self, window: &mut Window, cx: &mut Context<Self>, prefer_name: bool| {
                 if prefer_name && let Some(s) = this.picker() {
                     s.name.update(cx, |st, cx| st.focus(window, cx));
@@ -6128,7 +6128,7 @@ impl Workspace {
             ShelfEvent::Transfer(kind, items) => {
                 let dest = match self.active_tab().read(cx).location() {
                     Location::Path(p)
-                        if !rf_core::hyperdrive::is_cloud(p) && !rf_win::ftp::is_remote(p) && rf_win::network::server_root(p).is_none() =>
+                        if !rf_core::hyperdrive::is_cloud(p) && !rf_linux::ftp::is_remote(p) && rf_linux::network::server_root(p).is_none() =>
                     {
                         Some(p.clone())
                     }
@@ -6136,7 +6136,7 @@ impl Workspace {
                 };
                 if let Some(dest) = dest {
                     crate::status_center::transfer(cx, *kind, items.clone(), dest);
-                    if *kind == rf_win::fileops::Transfer::Move {
+                    if *kind == rf_linux::fileops::Transfer::Move {
                         // moved items leave their old place; the shelf is done with them
                         self.shelf.update(cx, |s, cx| s.clear(cx));
                     }
@@ -6424,7 +6424,7 @@ impl Workspace {
     pub(crate) fn release_preview_host(window: &Window) {
         if let Some(owner) = Self::hwnd(window) {
             // (without waiting for the shell thread: it may be the one that is busy, see `detach_from`)
-            rf_win::preview_host::detach_from(owner);
+            rf_linux::preview_host::detach_from(owner);
         }
     }
 
@@ -6433,7 +6433,7 @@ impl Workspace {
     /// shutdown never leaves the window standing as if the click had not been taken.
     pub(crate) fn hide_window(window: &Window) {
         if let Some(h) = Self::hwnd(window) {
-            rf_win::window::hide(h);
+            rf_linux::window::hide(h);
         }
     }
 
@@ -6458,21 +6458,21 @@ impl Workspace {
         if let Some(r) = self.compact.take() {
             let (rect, maximized, topmost) = (r.rect, r.maximized, r.topmost);
             cx.spawn(async move |_, _| {
-                rf_win::window::set_min_size(hwnd, None);
-                rf_win::window::place(hwnd, rect);
+                rf_linux::window::set_min_size(hwnd, None);
+                rf_linux::window::place(hwnd, rect);
                 if maximized {
-                    rf_win::window::maximize(hwnd);
+                    rf_linux::window::maximize(hwnd);
                 }
                 if !topmost {
-                    let _ = rf_win::window::set_topmost(hwnd, false);
+                    let _ = rf_linux::window::set_topmost(hwnd, false);
                 }
             })
             .detach();
         } else {
-            let Some((rect, maximized)) = rf_win::window::rect(hwnd) else { return };
+            let Some((rect, maximized)) = rf_linux::window::rect(hwnd) else { return };
             // restore to the normal (not maximized) rectangle later
             let normal = if maximized { None } else { Some(rect) };
-            let topmost = rf_win::window::is_topmost(hwnd);
+            let topmost = rf_linux::window::is_topmost(hwnd);
             let scale = window.scale_factor();
             let (w, h) = ((COMPACT_W * scale) as i32, (COMPACT_H * scale) as i32);
             // keep the top-right corner where it was: the overlay hugs the side it came from
@@ -6484,9 +6484,9 @@ impl Workspace {
             });
             let small = [right - w, top, right, top + h];
             cx.spawn(async move |_, _| {
-                rf_win::window::set_min_size(hwnd, Some((COMPACT_MIN.0, COMPACT_MIN.1)));
-                rf_win::window::place(hwnd, small);
-                let _ = rf_win::window::set_topmost(hwnd, true);
+                rf_linux::window::set_min_size(hwnd, Some((COMPACT_MIN.0, COMPACT_MIN.1)));
+                rf_linux::window::place(hwnd, small);
+                let _ = rf_linux::window::set_topmost(hwnd, true);
             })
             .detach();
             self.compact = Some(CompactRestore { rect: restore, maximized, topmost });
@@ -6499,8 +6499,8 @@ impl Workspace {
         if let Ok(h) = window.window_handle() {
             if let RawWindowHandle::Win32(w) = h.as_raw() {
                 let hwnd = w.hwnd.get();
-                let on = !rf_win::window::is_topmost(hwnd);
-                if let Err(e) = rf_win::window::set_topmost(hwnd, on) {
+                let on = !rf_linux::window::is_topmost(hwnd);
+                if let Err(e) = rf_linux::window::set_topmost(hwnd, on) {
                     log::warn!("always on top: {e}");
                 }
             }
@@ -6545,13 +6545,13 @@ impl Workspace {
             return;
         }
         let expanded = expand_env(text.trim());
-        if rf_core::hyperdrive::is_cloud(Path::new(&expanded)) || !rf_win::complete::completable(&expanded) {
+        if rf_core::hyperdrive::is_cloud(Path::new(&expanded)) || !rf_linux::complete::completable(&expanded) {
             self.clear_suggestions();
             cx.notify();
             return;
         }
         let hidden = cx.global::<crate::settings::Settings>().show_hidden;
-        let work = cx.background_spawn(async move { rf_win::complete::complete_dirs(&expanded, 8, hidden) });
+        let work = cx.background_spawn(async move { rf_linux::complete::complete_dirs(&expanded, 8, hidden) });
         self._addr_task = Some(cx.spawn(async move |this, cx| {
             let list = work.await;
             let _ = this.update(cx, |ws, cx| {
@@ -8094,10 +8094,10 @@ impl Workspace {
                 cx.spawn(async move |cx| {
                     let restored = cx
                         .background_spawn(async {
-                            rf_win::shell::ensure_com();
-                            let last = rf_win::recycle::latest_item();
+                            rf_linux::shell::ensure_com();
+                            let last = rf_linux::recycle::latest_item();
                             match last {
-                                Ok(Some(it)) => match rf_win::recycle::restore(std::slice::from_ref(&it)) {
+                                Ok(Some(it)) => match rf_linux::recycle::restore(std::slice::from_ref(&it)) {
                                     Ok(_) => true,
                                     Err(e) => {
                                         log::warn!("recycle bin: restore the last item: {e:#}");
@@ -8125,8 +8125,8 @@ impl Workspace {
                 crate::recycle_view::confirm_empty(window, cx, |cx| {
                     cx.spawn(async move |cx| {
                         cx.background_spawn(async {
-                            rf_win::shell::ensure_com();
-                            if let Err(e) = rf_win::recycle::empty(false) {
+                            rf_linux::shell::ensure_com();
+                            if let Err(e) = rf_linux::recycle::empty(false) {
                                 log::warn!("recycle bin: empty: {e:#}");
                             }
                         })
@@ -8158,9 +8158,9 @@ impl Workspace {
     /// Disconnect network drive, and the FTP connections. Each Windows window is started off the interface's thread.
     fn network_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         use crate::fluent_menu::{Item, Menu, MenuIcon};
-        use rf_win::network::{NetCmd, run_net_command};
+        use rf_linux::network::{NetCmd, run_net_command};
         let me = cx.entity().downgrade();
-        let net = Location::Shell { parsing: rf_win::shellfolder::NETWORK.to_string(), name: t!("Ağ").to_string() };
+        let net = Location::Shell { parsing: rf_linux::shellfolder::NETWORK.to_string(), name: t!("Ağ").to_string() };
         let go = |f: fn(&mut Workspace, Location, &mut Window, &mut Context<Workspace>), loc: Location| {
             let me = me.clone();
             move |w: &mut Window, cx: &mut App| {
@@ -8189,11 +8189,11 @@ impl Workspace {
             Item::Separator,
             Item::action(t!("Ağ sürücüsüne bağlan…"), MenuIcon::Lucide(L::HardDrive), |w, _| {
                 let owner = Self::hwnd(w).unwrap_or(0);
-                std::thread::spawn(move || rf_win::network::map_drive_dialog(owner));
+                std::thread::spawn(move || rf_linux::network::map_drive_dialog(owner));
             }),
             Item::action(t!("Ağ sürücüsü bağlantısını kes…"), MenuIcon::Lucide(L::HardDrive), |w, _| {
                 let owner = Self::hwnd(w).unwrap_or(0);
-                std::thread::spawn(move || rf_win::network::disconnect_drive_dialog(owner));
+                std::thread::spawn(move || rf_linux::network::disconnect_drive_dialog(owner));
             }),
             Item::Separator,
             cmd(t!("FTP ayarları"), L::Server, NetCmd::AddLocation),
@@ -8209,8 +8209,8 @@ impl Workspace {
         let me = cx.entity().downgrade();
         let other = me.clone();
         let shell_open = |what: &'static str| {
-            move |_: &mut Window, _: &mut App| rf_win::sta::run(move |_| {
-                if let Err(e) = rf_win::shell::open(Path::new(what)) {
+            move |_: &mut Window, _: &mut App| rf_linux::sta::run(move |_| {
+                if let Err(e) = rf_linux::shell::open(Path::new(what)) {
                     log::warn!("cannot open {what}: {e:#}");
                 }
             })
@@ -8228,11 +8228,11 @@ impl Workspace {
             Item::Separator,
             Item::action(t!("Ağ sürücüsüne bağlan…"), MenuIcon::Lucide(L::Network), |w, _| {
                 let owner = Self::hwnd(w).unwrap_or(0);
-                std::thread::spawn(move || rf_win::network::map_drive_dialog(owner));
+                std::thread::spawn(move || rf_linux::network::map_drive_dialog(owner));
             }),
             Item::action(t!("Ağ sürücüsü bağlantısını kes…"), MenuIcon::Lucide(L::Network), |w, _| {
                 let owner = Self::hwnd(w).unwrap_or(0);
-                std::thread::spawn(move || rf_win::network::disconnect_drive_dialog(owner));
+                std::thread::spawn(move || rf_linux::network::disconnect_drive_dialog(owner));
             }),
             Item::Separator,
             Item::action(t!("Bilgisayarı yönet"), MenuIcon::Lucide(L::Wrench), shell_open("compmgmt.msc")),
@@ -8253,7 +8253,7 @@ impl Workspace {
             // where no terminal can start. (Made here, on the interface's thread, as `show_native_menu` makes its rows.)
             const TERMINAL: u32 = 1;
             const TERMINAL_ADMIN: u32 = 2;
-            let row = |id: u32, label: &str| rf_win::ctxmenu::ExtraItem { id, label: label.to_string(), enabled: true };
+            let row = |id: u32, label: &str| rf_linux::ctxmenu::ExtraItem { id, label: label.to_string(), enabled: true };
             let extra = if crate::ctx_menu::can_open_terminal(&path) {
                 let (open, admin) = crate::ctx_menu::terminal_labels();
                 vec![row(TERMINAL, open), row(TERMINAL_ADMIN, admin)]
@@ -8261,7 +8261,7 @@ impl Workspace {
                 Vec::new()
             };
             let p2 = path.clone();
-            rf_win::sta::run(move |owner| {
+            rf_linux::sta::run(move |owner| {
                 #[cfg(windows)]
                 let pos = {
                     let mut pt = windows::Win32::Foundation::POINT::default();
@@ -8272,9 +8272,9 @@ impl Workspace {
                 };
                 #[cfg(not(windows))]
                 let pos = (0, 0);
-                match rf_win::ctxmenu::show_for_one(owner, &p2, pos, true, &extra) {
-                    Ok(rf_win::ctxmenu::MenuOutcome::Custom(TERMINAL)) => crate::ctx_menu::open_terminal(p2.clone()),
-                    Ok(rf_win::ctxmenu::MenuOutcome::Custom(TERMINAL_ADMIN)) => crate::ctx_menu::open_terminal_admin(p2.clone()),
+                match rf_linux::ctxmenu::show_for_one(owner, &p2, pos, true, &extra) {
+                    Ok(rf_linux::ctxmenu::MenuOutcome::Custom(TERMINAL)) => crate::ctx_menu::open_terminal(p2.clone()),
+                    Ok(rf_linux::ctxmenu::MenuOutcome::Custom(TERMINAL_ADMIN)) => crate::ctx_menu::open_terminal_admin(p2.clone()),
                     Ok(_) => {}
                     Err(e) => log::warn!("sidebar menu: {e:#}"),
                 }
@@ -8364,7 +8364,7 @@ impl Workspace {
         ]);
         // Linux: a network place GVfs connected (the sidebar's Network section) is disconnected from here
         #[cfg(target_os = "linux")]
-        if rf_win::gvfs::mount_label(&path).is_some() {
+        if rf_linux::gvfs::mount_label(&path).is_some() {
             items.push(Item::action(t!("Disconnect"), MenuIcon::Lucide(L::Eject), with(|ws, p, w, cx| ws.disconnect_network_place(p, w, cx))));
         }
         // (a folder pinned from inside an archive, a pinned FTP folder: no terminal can start there)
@@ -8380,7 +8380,7 @@ impl Workspace {
             }));
         }
         // a drive's disk usage, in a tab of its own (it was offered only on Home: a Discord report)
-        if path.parent().is_none() && !rf_win::localized::is_network(&path) {
+        if path.parent().is_none() && !rf_linux::localized::is_network(&path) {
             items.push(Item::action(t!("Disk kullanımını göster"), MenuIcon::Lucide(L::ChartPie), with(|ws, p, w, cx| ws.open_tab_beside(Location::DiskUsage(p), None, true, w, cx))));
         }
         // Windows' own Map / Disconnect network drive, on a drive's row (discussion 1063: they were in the command palette only, and
@@ -8388,12 +8388,12 @@ impl Workspace {
         if path.parent().is_none() {
             items.push(Item::action(t!("Ağ sürücüsüne bağlan…"), MenuIcon::Lucide(L::Network), with(|_, _, w, _| {
                 let owner = Self::hwnd(w).unwrap_or(0);
-                std::thread::spawn(move || rf_win::network::map_drive_dialog(owner));
+                std::thread::spawn(move || rf_linux::network::map_drive_dialog(owner));
             })));
-            if rf_win::localized::is_network(&path) {
+            if rf_linux::localized::is_network(&path) {
                 items.push(Item::action(t!("Ağ sürücüsü bağlantısını kes…"), MenuIcon::Lucide(L::Network), with(|_, _, w, _| {
                     let owner = Self::hwnd(w).unwrap_or(0);
-                    std::thread::spawn(move || rf_win::network::disconnect_drive_dialog(owner));
+                    std::thread::spawn(move || rf_linux::network::disconnect_drive_dialog(owner));
                 })));
             }
         }
@@ -8424,10 +8424,10 @@ impl Workspace {
         // Windows' own property sheet (General, Sharing, Security, Location, Previous versions, Customize). A known folder (Downloads,
         // Pictures, Music, Videos...) is opened by the shell's item for it, so its Location tab is there. Not for a server's folder or
         // the inside of an archive: Windows has nothing to show for them. Not on Linux, which has no such sheet.
-        if !cfg!(target_os = "linux") && !rf_win::ftp::is_remote(&path) && crate::archive_view::split_inside(&path).is_none() {
+        if !cfg!(target_os = "linux") && !rf_linux::ftp::is_remote(&path) && crate::archive_view::split_inside(&path).is_none() {
             items.push(Item::action(t!("Windows özellikleri…"), MenuIcon::Lucide(L::ExternalLink), with(|_, p, _, _| {
                 std::thread::spawn(move || {
-                    if let Err(e) = rf_win::shell::properties(&p) {
+                    if let Err(e) = rf_linux::shell::properties(&p) {
                         log::warn!("Windows properties of {}: {e:#}", p.display());
                     }
                 });
@@ -8478,21 +8478,21 @@ impl Workspace {
         // the folders at the left pane"). A drive's root can be pasted into, not cut, renamed or deleted.
         let quick = {
             use crate::fluent_menu::Quick;
-            let clip = |kind: rf_win::fileops::Transfer| {
+            let clip = |kind: rf_linux::fileops::Transfer| {
                 let p = path.clone();
                 move |_: &mut Window, _: &mut App| {
                     let p = p.clone();
-                    rf_win::sta::run(move |owner| {
-                        if let Err(e) = rf_win::clipboard::set_files(owner, &[p], kind) {
+                    rf_linux::sta::run(move |owner| {
+                        if let Err(e) = rf_linux::clipboard::set_files(owner, &[p], kind) {
                             log::warn!("clipboard: {e:#}");
                         }
                     });
                 }
             };
             let mut quick = vec![
-                Quick::new(L::Scissors, t!("Kes  (Ctrl+X)"), !root, clip(rf_win::fileops::Transfer::Move)),
-                Quick::new(L::Copy, t!("Kopyala  (Ctrl+C)"), true, clip(rf_win::fileops::Transfer::Copy)),
-                Quick::new(L::ClipboardPaste, t!("Yapıştır  (Ctrl+V)"), rf_win::clipboard::can_paste(), with(|ws, p, w, cx| {
+                Quick::new(L::Scissors, t!("Kes  (Ctrl+X)"), !root, clip(rf_linux::fileops::Transfer::Move)),
+                Quick::new(L::Copy, t!("Kopyala  (Ctrl+C)"), true, clip(rf_linux::fileops::Transfer::Copy)),
+                Quick::new(L::ClipboardPaste, t!("Yapıştır  (Ctrl+V)"), rf_linux::clipboard::can_paste(), with(|ws, p, w, cx| {
                     ws.active_tab().clone().update(cx, |v, cx| v.paste_to(p, w, cx))
                 })),
                 Quick::new(L::TextCursorInput, t!("Yeniden adlandır  (F2)"), !root, with(|ws, p, w, cx| ws.rename_place(p, w, cx))),
@@ -8531,7 +8531,7 @@ impl Workspace {
             crate::fluent_menu::show(Menu { quick, items }, at, window, cx)
         };
         let view = self.active_tab().downgrade();
-        crate::ctx_menu::load_shell_more(menu.downgrade(), rf_win::ctxmenu::ShellTarget::One(path), view, cx);
+        crate::ctx_menu::load_shell_more(menu.downgrade(), rf_linux::ctxmenu::ShellTarget::One(path), view, cx);
     }
 
     /// Renames a folder of the sidebar or the folder tree (its menu's Rename, issue 53): asks the new name, renames it off the
@@ -8539,7 +8539,7 @@ impl Workspace {
     fn rename_place(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         // (a pin on a server is renamed by the server, as F2 in its list does: handed to Windows' rename, an SFTP address was taken
         // for a web page and Windows answered with its own "a file with the same name" dialog, Discord 2026-12-13)
-        let remote = rf_win::ftp::is_remote(&path);
+        let remote = rf_linux::ftp::is_remote(&path);
         let Some(old) = path.file_name().map(|n| n.to_string_lossy().into_owned()) else { return };
         let me = cx.entity().downgrade();
         crate::prompt::show(
@@ -8568,9 +8568,9 @@ impl Workspace {
                         let (from, name) = (from.clone(), name.clone());
                         async move {
                             if remote {
-                                rf_win::remote::rename(&from.to_string_lossy(), &name).map(|()| true).map_err(Into::into)
+                                rf_linux::remote::rename(&from.to_string_lossy(), &name).map(|()| true).map_err(Into::into)
                             } else {
-                                rf_win::fileops::rename(&from, &name)
+                                rf_linux::fileops::rename(&from, &name)
                             }
                         }
                     });
@@ -8738,7 +8738,7 @@ impl Workspace {
                 revert_snapped_tab(snap, cx);
             }
             if let Some(hwnd) = popup_hwnd {
-                cx.spawn(async move |_, _| rf_win::dock::panel::hide(hwnd)).detach();
+                cx.spawn(async move |_, _| rf_linux::dock::panel::hide(hwnd)).detach();
             }
             return;
         }
@@ -8748,7 +8748,7 @@ impl Workspace {
         // Over this window the release can still be another window's (issue 4266). The window under the pointer is found as the drag's
         // pill finds it (`show_tab_drag_popup`): at the pointer, leaving the pill out, without a message to any window.
         let on_top = if inside {
-            rf_win::dock::panel::cursor().map_or(0, |c| rf_win::window::root_window_at_screen_excluding(c.0, c.1, popup_hwnd.unwrap_or(0)))
+            rf_linux::dock::panel::cursor().map_or(0, |c| rf_linux::window::root_window_at_screen_excluding(c.0, c.1, popup_hwnd.unwrap_or(0)))
         } else {
             0
         };
@@ -8770,7 +8770,7 @@ impl Workspace {
                 revert_snapped_tab(snap, cx);
             }
             if let Some(hwnd) = popup_hwnd {
-                cx.spawn(async move |_, _| rf_win::dock::panel::hide(hwnd)).detach();
+                cx.spawn(async move |_, _| rf_linux::dock::panel::hide(hwnd)).detach();
             }
             return;
         }
@@ -8782,7 +8782,7 @@ impl Workspace {
         // If the tab already snapped live into another window's tab bar, keep it there and just remove it from this window.
         if let Some(snap) = snapped {
             if let Some(hwnd) = popup_hwnd {
-                cx.spawn(async move |_, _| rf_win::dock::panel::hide(hwnd)).detach();
+                cx.spawn(async move |_, _| rf_linux::dock::panel::hide(hwnd)).detach();
             }
             if self.tabs.len() <= 1 {
                 Self::hide_window(window);
@@ -8801,9 +8801,9 @@ impl Workspace {
         // Hide the drag popup and query WindowFromPoint outside the App borrow: both send synchronous Win32 messages to GPUI windows.
         cx.spawn_in(window, async move |this, cx| {
             if let Some(hwnd) = popup_hwnd {
-                rf_win::dock::panel::hide(hwnd);
+                rf_linux::dock::panel::hide(hwnd);
             }
-            let Some((under, at)) = rf_win::window::root_window_at(own, x, y) else { return };
+            let Some((under, at)) = rf_linux::window::root_window_at(own, x, y) else { return };
             // over this window, the tab goes to the window found on top of it above, the one its pill was over: WindowFromPoint can find
             // another there, such as a cloaked window, which that search leaves out (issue 4266)
             let under = if on_top != 0 { on_top } else { under };
@@ -9243,7 +9243,7 @@ impl Workspace {
         let rotatable_sel = has_sel
             && sel <= 200
             && cx.global::<crate::settings::Settings>().toolbar_extra.iter().any(|k| k == "rotateleft" || k == "rotateright")
-            && tab.selection_paths().iter().all(|p| rf_win::rotate::can_rotate(p) && !crate::archive_view::is_browsable_path_by_name(p));
+            && tab.selection_paths().iter().all(|p| rf_linux::rotate::can_rotate(p) && !crate::archive_view::is_browsable_path_by_name(p));
         let preview_open = self.preview_open && !self.preview_no_room;
         let windows_theme = cx.global::<crate::settings::Settings>().windows_file_explorer_theme;
         let command_width = if windows_theme && self.viewport_w >= 1200. { toolbar::WIDE_COMMAND_WIDTH } else { toolbar::COMMAND_WIDTH };
@@ -9255,9 +9255,9 @@ impl Workspace {
         let renamable_sel = has_sel && !in_shell || cloud && sel == 1;
         let transfer_sel = has_sel || cloud && sel > 0;
         let paste_ok = if cloud {
-            crate::ops::cloud_clipboard() || rf_win::clipboard::has_files()
+            crate::ops::cloud_clipboard() || rf_linux::clipboard::has_files()
         } else {
-            in_folder && crate::ops::cloud_clipboard() || (in_folder || in_shell) && rf_win::clipboard::can_paste()
+            in_folder && crate::ops::cloud_clipboard() || (in_folder || in_shell) && rf_linux::clipboard::can_paste()
         };
         // (Settings > Appearance > Toolbar buttons: the pictures' size, issue 248)
         let icon_px = px(crate::toolbar_layout::icon_px(cx.global::<crate::settings::Settings>().toolbar_icon_size));
@@ -9424,13 +9424,13 @@ impl Workspace {
                 }),
                 "cut" => on("cut").then(|| {
                     cmd("cb-cut", L::Scissors, "Kes  (Ctrl+X)", transfer_sel, look("cut"), cx, |this, w, cx| {
-                        this.with_tab(cx, |v, cx| v.copy_to_clipboard(rf_win::fileops::Transfer::Move, w, cx))
+                        this.with_tab(cx, |v, cx| v.copy_to_clipboard(rf_linux::fileops::Transfer::Move, w, cx))
                     })
                     .into_any_element()
                 }),
                 "copy" => on("copy").then(|| {
                     cmd("cb-copy", L::Copy, "Kopyala  (Ctrl+C)", transfer_sel, look("copy"), cx, |this, w, cx| {
-                        this.with_tab(cx, |v, cx| v.copy_to_clipboard(rf_win::fileops::Transfer::Copy, w, cx))
+                        this.with_tab(cx, |v, cx| v.copy_to_clipboard(rf_linux::fileops::Transfer::Copy, w, cx))
                     })
                     .into_any_element()
                 }),
@@ -10090,7 +10090,7 @@ impl Workspace {
     /// The letter of the drive `path` is the root of, if it can be ejected: a USB drive, a disc.
     fn ejectable_drive(&self, path: &Path, cx: &App) -> Option<char> {
         let drives = &self.places.read(cx).drives;
-        drives.iter().find(|d| d.root == path && (matches!(d.kind, rf_win::DriveKind::Removable | rf_win::DriveKind::Optical) || d.external)).map(|d| d.letter)
+        drives.iter().find(|d| d.root == path && (matches!(d.kind, rf_linux::DriveKind::Removable | rf_linux::DriveKind::Optical) || d.external)).map(|d| d.letter)
     }
 
     /// The eject button of a drive's row, and Eject in its menu: removed the way Explorer removes it (the shell's verb, on the shell
@@ -10107,7 +10107,7 @@ impl Workspace {
             let done = cx
                 .background_executor()
                 .spawn(async move {
-                    let r = rf_win::sta::call(std::time::Duration::from_secs(30), move || rf_win::volume::eject(letter).map_err(|e| e.to_string()));
+                    let r = rf_linux::sta::call(std::time::Duration::from_secs(30), move || rf_linux::volume::eject(letter).map_err(|e| e.to_string()));
                     // Windows takes the drive away a moment after it says yes: looked at at once, an eject that worked was reported as
                     // "in use" (issue 622's log: "could not be removed safely: Some(Ok(())) (still there: true)")
                     let root = format!("{letter}:\\");
@@ -10873,7 +10873,7 @@ impl Workspace {
         // The Windows look's wide scrollbar with its track and arrows only where Windows itself draws scrollbars always (Settings ›
         // Accessibility › Visual effects); otherwise the thin one that shows while scrolling, as Explorer's own and our list's (issue
         // 419: it stood there wide whatever that setting said). Not on the rail, which keeps no room for it.
-        let classic_bar = explorer_look && !rail && sidebar_scrollable && rf_win::scrollbars::always_shown();
+        let classic_bar = explorer_look && !rail && sidebar_scrollable && rf_linux::scrollbars::always_shown();
         // the room at the right is the wide scrollbar's track: the thin one is drawn over the rows and needs none, and with room kept
         // for it anyway the rows, their highlight and the drives' bars stopped 20 px short of the sidebar's edge (issue 4608)
         let bar_room = if classic_bar { f32::from(scroll::CLASSIC_TRACK) } else { 0. };
@@ -11111,7 +11111,7 @@ impl Workspace {
             }
             let named: Vec<(String, &Path)> = list
                 .iter()
-                .map(|f| (rf_win::localized::label_if_known(f).map_or_else(|| rf_core::history::display_name(f), |l| l.to_string()), f.as_path()))
+                .map(|f| (rf_linux::localized::label_if_known(f).map_or_else(|| rf_core::history::display_name(f), |l| l.to_string()), f.as_path()))
                 .collect();
             for (i, name) in crate::places::pin_labels(&named).into_iter().enumerate() {
                 let loc = Location::Path(list[i].clone());
@@ -11170,10 +11170,10 @@ impl Workspace {
         // their pictures are their "This PC" items', as Explorer shows them: the folder's path gives a plain folder once the folder is
         // in a sync folder that left its desktop.ini out (a Nextcloud user: all six were plain yellow folders).
         if cx.global::<crate::settings::Settings>().sidebar_user_folders {
-            let mut folders: Vec<(String, rf_win::KnownFolder, places::Pinned)> =
+            let mut folders: Vec<(String, rf_linux::KnownFolder, places::Pinned)> =
                 self.places.read(cx).user_folders.iter().map(|(k, f)| (crate::i18n::td(&f.title), *k, f.clone())).collect();
             let turkish = crate::i18n::is_tr();
-            folders.sort_by(|(a, ..), (b, ..)| rf_win::dock::startlist::compare(a, b, turkish));
+            folders.sort_by(|(a, ..), (b, ..)| rf_linux::dock::startlist::compare(a, b, turkish));
             if !folders.is_empty() {
                 col = col.child(header(t!("Kullanıcı klasörleri")));
             }
@@ -11203,7 +11203,7 @@ impl Workspace {
         let drive_places: Vec<PathBuf> = if shown("drives") { cx.global::<crate::settings::Settings>().drive_places.clone() } else { Vec::new() };
         // network drives under Network instead (discussion 1174): their rows are made with the others and put there below
         let net_apart = shown("network") && cx.global::<crate::settings::Settings>().sidebar_network_drives_apart;
-        let is_net = |d: &rf_win::drives::Drive| net_apart && d.kind == rf_win::drives::DriveKind::Network;
+        let is_net = |d: &rf_linux::drives::Drive| net_apart && d.kind == rf_linux::drives::DriveKind::Network;
         if drives.iter().any(|d| !is_net(d)) || !drive_places.is_empty() || !stopped.is_empty() {
             col = col.child(self.sidebar_fold(header(t!("Sürücüler")), t!("Sürücüler"), "drives", drives_folded, rail, p, cx));
         }
@@ -11442,7 +11442,7 @@ impl Workspace {
         if shown("network") && !folded("network") {
             // Windows' Network folder first: the computers on the network, each opening to its shares (issue 468: "I don't see
             // Network like in Explorer. I see only network mapped drives")
-            let net = Location::Shell { parsing: rf_win::shellfolder::NETWORK.to_string(), name: t!("Ağ").to_string() };
+            let net = Location::Shell { parsing: rf_linux::shellfolder::NETWORK.to_string(), name: t!("Ağ").to_string() };
             let active = cur == net;
             col = col.child(self.sidebar_item("sb-net-all".into(), L::Network, p.text_secondary, t!("Ağ").to_string(), net, active, false, None, p, cx, &["network-workgroup", "network-server", "folder-remote"]));
             for (i, (name, target)) in network.into_iter().enumerate() {
@@ -12182,7 +12182,7 @@ fn has_local_dir(paths: &[PathBuf], cancel: &std::sync::atomic::AtomicBool) -> b
         if cancel.load(std::sync::atomic::Ordering::Relaxed) {
             return false;
         }
-        if !rf_win::ftp::is_remote(p) && p.is_dir() {
+        if !rf_linux::ftp::is_remote(p) && p.is_dir() {
             return true;
         }
     }
@@ -12191,7 +12191,7 @@ fn has_local_dir(paths: &[PathBuf], cancel: &std::sync::atomic::AtomicBool) -> b
 
 /// Filters `paths` down to existing non-remote directories (run on a background executor).
 fn filter_local_dirs(paths: Vec<PathBuf>) -> Vec<PathBuf> {
-    paths.into_iter().filter(|p| !rf_win::ftp::is_remote(p) && p.is_dir()).collect()
+    paths.into_iter().filter(|p| !rf_linux::ftp::is_remote(p) && p.is_dir()).collect()
 }
 
 #[cfg(test)]
@@ -12320,7 +12320,7 @@ fn recycle_drop_items(paths: &[PathBuf]) -> Vec<PathBuf> {
     if crate::archive_view::dropped_from_inside(paths) {
         return Vec::new();
     }
-    paths.iter().filter(|p| !rf_win::ftp::is_remote(p) && !rf_win::recycle::in_bin(p)).cloned().collect()
+    paths.iter().filter(|p| !rf_linux::ftp::is_remote(p) && !rf_linux::recycle::in_bin(p)).cloned().collect()
 }
 
 /// `None` is the virtual bin, never a path passed to file or bookmark operations.
@@ -12614,12 +12614,12 @@ fn inactive_tab_paint(p: &Palette, style: InactiveTabStyle, black: bool, show_di
 /// past 1 while the spring swings, by a few px). Never narrower than the rail.
 impl Workspace {
     /// One look at the pointer on the rail (`pos`: window coordinates): the full sidebar opens once it has kept within
-    /// `INTENT_SLACK` units of one place for `INTENT_MS` (`rf_win::dock::thin::Intent`, the Dock's rule).
+    /// `INTENT_SLACK` units of one place for `INTENT_MS` (`rf_linux::dock::thin::Intent`, the Dock's rule).
     fn rail_intent_look(&mut self, pos: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         let s = window.scale_factor();
         let (x, y) = ((f32::from(pos.x) * s) as i32, (f32::from(pos.y) * s) as i32);
-        let slack = (rf_win::dock::thin::INTENT_SLACK * s).round() as i32;
-        if self.rail_intent.inside(rf_win::process_age_ms(), x, y, slack) {
+        let slack = (rf_linux::dock::thin::INTENT_SLACK * s).round() as i32;
+        if self.rail_intent.inside(rf_linux::process_age_ms(), x, y, slack) {
             self.open_rail_peek(window, cx);
         }
     }
@@ -12636,7 +12636,7 @@ impl Workspace {
             let dark = Palette::for_window(window).dark;
             // (over glass the screen shows the desktop behind the window, not the window's tint; before a new dialog finishes
             // presenting, it can show the caller app behind it, issue 851)
-            self.rail_peek_bg = rf_win::window::screen_color(crate::look::window::hwnd_of(window), at(x), at(110.), at(height - 60.))
+            self.rail_peek_bg = rf_linux::window::screen_color(crate::look::window::hwnd_of(window), at(x), at(110.), at(height - 60.))
                 .filter(|_| self.glass_hwnd == 0)
                 .map(|[r, g, b]| Hsla::from(gpui::rgb(u32::from(r) << 16 | u32::from(g) << 8 | u32::from(b))))
                 .filter(|c| rail_peek_color_matches(*c, dark));
@@ -12900,7 +12900,7 @@ pub fn edit_in_text_editor(paths: Vec<PathBuf>, editor: String) {
         // a "notepad.exe" picked then from Settings' old button counts as no choice)
         #[cfg(target_os = "linux")]
         if editor.is_empty() || Path::new(&editor).file_name().is_some_and(|n| n.eq_ignore_ascii_case("notepad.exe")) {
-            if let Err(e) = rf_win::openwith::open_in_text_editor(&files) {
+            if let Err(e) = rf_linux::openwith::open_in_text_editor(&files) {
                 log::warn!("edit in text editor: {e:#}");
             }
             return;
@@ -12940,12 +12940,12 @@ pub fn open_in_ide(dir: PathBuf, ide: String) {
         #[cfg(windows)]
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         #[cfg(windows)]
-        use rf_win::editors::folder_args;
+        use rf_linux::editors::folder_args;
         #[cfg(not(windows))]
         let folder_args = |_: &std::path::Path, dir: &PathBuf| [dir.clone()];
         let r = if ide.is_empty() {
-            // "automatic": the first of the editors we know that is installed (`rf_win::editors`; looked for here, on this thread)
-            match rf_win::editors::installed().first() {
+            // "automatic": the first of the editors we know that is installed (`rf_linux::editors`; looked for here, on this thread)
+            match rf_linux::editors::installed().first() {
                 Some(editor) => std::process::Command::new(&editor.exe).args(folder_args(&editor.exe, &dir)).spawn(),
                 // None of them: `code` on the PATH, as it always was. Looked for on the PATH only and started by its full path, with the
                 // folder as an argument: `cmd /c code .` run inside the folder found a `code.cmd` or `code.exe` IN that folder first (cmd
@@ -12995,14 +12995,14 @@ pub(crate) fn drop_files_then(paths: &ExternalPaths, dest: PathBuf, cx: &mut App
     // own folder (`drop_with_keys`) did not know them: let go in the archive folder they came from, they were added to it a second
     // time as "x (2)". Told by the members themselves, such a drop does nothing, as it does for files in a plain folder.
     let inside = crate::archive_view::dropped_from_inside(&sources).then(|| sources.clone());
-    if inside.or_else(|| crate::archive_view::dragged_members(&sources)).is_some_and(|m| rf_win::dnd::is_invalid_drop(&m, &dest)) {
+    if inside.or_else(|| crate::archive_view::dragged_members(&sources)).is_some_and(|m| rf_linux::dnd::is_invalid_drop(&m, &dest)) {
         return;
     }
     // items of the Recycle Bin, dragged from our bin page or from File Explorer's (issue 1817): the drop names their `$R` entries, so
-    // the shell restores them here under their own names (`rf_win::recycle::drop_into`); our engine would move them as `$R…`
-    if sources.iter().any(|p| rf_win::recycle::in_bin(p)) {
-        rf_win::sta::run(move |owner| {
-            if let Err(e) = rf_win::recycle::drop_into(owner, &dest, &sources) {
+    // the shell restores them here under their own names (`rf_linux::recycle::drop_into`); our engine would move them as `$R…`
+    if sources.iter().any(|p| rf_linux::recycle::in_bin(p)) {
+        rf_linux::sta::run(move |owner| {
+            if let Err(e) = rf_linux::recycle::drop_into(owner, &dest, &sources) {
                 log::warn!("drop from the Recycle Bin: {e:#}");
             }
         });
@@ -13046,7 +13046,7 @@ fn ask_drop(sources: Vec<PathBuf>, dest: PathBuf, after: Box<dyn FnOnce(Vec<Path
     if allowed & gpui_platform_windows::dnd_hint::MOVE != 0 {
         items.push(item(t!("Buraya taşı"), L::Scissors, (false, true, false)));
     }
-    if allowed & gpui_platform_windows::dnd_hint::LINK != 0 && !rf_win::ftp::is_remote(&dest) {
+    if allowed & gpui_platform_windows::dnd_hint::LINK != 0 && !rf_linux::ftp::is_remote(&dest) {
         items.push(item(t!("Kısayolları burada oluştur"), L::Link, (false, false, true)));
     }
     // A mapped drive may take seconds to answer a directory check.
@@ -13058,7 +13058,7 @@ fn ask_drop(sources: Vec<PathBuf>, dest: PathBuf, after: Box<dyn FnOnce(Vec<Path
     // window input and then for one more frame. A menu opened sooner is closed by the parting (issue 2714).
     cx.spawn(async move |cx| {
         let began = std::time::Instant::now();
-        while rf_win::dnd::our_drag_running() && began.elapsed() < std::time::Duration::from_secs(5) {
+        while rf_linux::dnd::our_drag_running() && began.elapsed() < std::time::Duration::from_secs(5) {
             cx.background_executor().timer(std::time::Duration::from_millis(16)).await;
         }
         cx.background_executor().timer(std::time::Duration::from_millis(16)).await;
@@ -13090,7 +13090,7 @@ fn ask_drop(sources: Vec<PathBuf>, dest: PathBuf, after: Box<dyn FnOnce(Vec<Path
 /// Shown only when every dropped item is a supported archive and `dest` is a real local directory.
 #[cfg(any(windows, test))]
 fn drop_extract_labels(sources: &[PathBuf], dest: &std::path::Path) -> Option<(String, String)> {
-    if sources.is_empty() || rf_win::ftp::is_remote(dest) || !sources.iter().all(|p| rf_archive::is_supported(p)) {
+    if sources.is_empty() || rf_linux::ftp::is_remote(dest) || !sources.iter().all(|p| rf_archive::is_supported(p)) {
         return None;
     }
     if !dest.is_dir() || sources.iter().any(|p| p.is_dir()) {
@@ -13157,7 +13157,7 @@ fn drop_with_keys(sources: Vec<PathBuf>, dest: PathBuf, ctrl: bool, shift: bool,
         return;
     }
     // Alt or Ctrl+Shift: shortcuts to the items, made in the folder (a phone's or an FTP folder takes no shortcut: the items go as usual)
-    if crate::ops::drop_makes_links(ctrl, shift, alt, gpui_platform_windows::dnd_hint::allowed()) && !rf_win::ftp::is_remote(&dest) && dest.is_dir() {
+    if crate::ops::drop_makes_links(ctrl, shift, alt, gpui_platform_windows::dnd_hint::allowed()) && !rf_linux::ftp::is_remote(&dest) && dest.is_dir() {
         cx.spawn(async move |cx| {
             cx.background_spawn(async move { crate::ops::make_shortcuts(&sources, &dest) }).await;
             cx.update(|cx| after(Vec::new(), cx));
@@ -13166,11 +13166,11 @@ fn drop_with_keys(sources: Vec<PathBuf>, dest: PathBuf, ctrl: bool, shift: bool,
         return;
     }
     // (a copy into the items' own folder is a duplicate of them, issue 219; a move there is nothing)
-    if rf_win::dnd::is_invalid_drop_as(&sources, &dest, crate::ops::drop_transfer(&sources, &dest, ctrl, shift)) {
+    if rf_linux::dnd::is_invalid_drop_as(&sources, &dest, crate::ops::drop_transfer(&sources, &dest, ctrl, shift)) {
         return;
     }
     // FileZilla's and WinSCP's stand-in folder (issues 5064 and 4376): copied now, before the drop returns
-    if crate::ops::drop_transfer(&sources, &dest, ctrl, shift) == rf_win::fileops::Transfer::Copy
+    if crate::ops::drop_transfer(&sources, &dest, ctrl, shift) == rf_linux::fileops::Transfer::Copy
         && crate::status_center::copy_hook_stand_ins(&sources, &std::env::temp_dir())
         && let Some(arrived) = copy_stand_ins_now(&sources, &dest)
     {
@@ -13209,9 +13209,9 @@ fn copy_stand_ins_now(sources: &[PathBuf], dest: &Path) -> Option<Vec<PathBuf>> 
     let (tx, rx) = std::sync::mpsc::sync_channel(1);
     std::thread::spawn(move || {
         let targets: Vec<PathBuf> = from.iter().filter_map(|s| Some(to.join(s.file_name()?))).filter(|t| !t.exists()).collect();
-        let done = match rf_win::fileops::copy_quietly(&from, &to) {
+        let done = match rf_linux::fileops::copy_quietly(&from, &to) {
             // (a hook that took the folder over ends the copy as stopped: that is how it should go)
-            Err(e) if e.is::<rf_win::engine_guard::NoShellEngine>() => None,
+            Err(e) if e.is::<rf_linux::engine_guard::NoShellEngine>() => None,
             Err(e) => {
                 log::info!("drop of a stand-in folder: {e:#}");
                 Some(Vec::new())
@@ -13549,10 +13549,10 @@ fn breadcrumbs(path: &Path, real: bool) -> Vec<(String, Location)> {
     }
     // A server without a share (`\\synology`) is no UNC prefix to Rust: its parts are a root and a name, and rebuilt from them
     // the crumb led to `\synology`, which a pin then kept (discussion 737). It is one crumb, the server itself.
-    if let Some(server) = rf_win::network::server_root(path) {
+    if let Some(server) = rf_linux::network::server_root(path) {
         return vec![(rf_core::history::redact_credentials(&server), Location::Path(path.to_path_buf()))];
     }
-    if rf_win::ftp::is_remote(path) {
+    if rf_linux::ftp::is_remote(path) {
         return remote_breadcrumbs(path);
     }
     let mut out = Vec::new();
@@ -13568,7 +13568,7 @@ fn breadcrumbs(path: &Path, real: bool) -> Vec<(String, Location)> {
             continue;
         }
         // (the cache only: this runs while drawing; FolderView::warm_labels fills it from a worker)
-        let label = match rf_win::localized::label_if_known(&acc).filter(|_| !real) {
+        let label = match rf_linux::localized::label_if_known(&acc).filter(|_| !real) {
             Some(l) => l.to_string(),
             None => rf_core::history::redact_credentials(comp.as_os_str().to_string_lossy().trim_end_matches('\\')),
         };
@@ -13625,7 +13625,7 @@ fn parse_location(text: &str) -> Option<Location> {
     // a shell folder's parsing name, which the address box shows for a folder that has no address by names (issue 5694). The Control
     // Panel and its like are no folders to list
     #[cfg(windows)]
-    if t.starts_with("::{") && !rf_win::shellfolder::is_applet(t) {
+    if t.starts_with("::{") && !rf_linux::shellfolder::is_applet(t) {
         return Some(parse_launch(t).0);
     }
     // Environment variables like %USERPROFILE%; a drive or server path written as Explorer writes it (e:/ -> E:\)
@@ -13693,10 +13693,10 @@ impl Workspace {
     fn start_glass(&mut self, dark: bool, window: &mut Window, cx: &mut Context<Self>) {
         let hwnd = crate::look::window::hwnd_of(window);
         self.glass_gen = self.glass_gen.wrapping_add(1);
-        let attached = hwnd != 0 && rf_win::glass::attach(hwnd, dark);
+        let attached = hwnd != 0 && rf_linux::glass::attach(hwnd, dark);
         if !attached {
-            let why = match rf_win::glass::state(hwnd) {
-                rf_win::glass::GlassState::Failed(why) => why,
+            let why = match rf_linux::glass::state(hwnd) {
+                rf_linux::glass::GlassState::Failed(why) => why,
                 _ => "the window has no handle".into(),
             };
             self.glass_hwnd = hwnd;
@@ -13708,7 +13708,7 @@ impl Workspace {
         self.rail_peek_bg = None;
         // this is a window the user works in: its glass may freeze while it is not in front, if the setting is on (a dock island or a
         // menu never does)
-        rf_win::glass::set_freezable(hwnd, true);
+        rf_linux::glass::set_freezable(hwnd, true);
         // The engine reports from its own thread, so ask it: every 50 ms until it has drawn (then the window turns see-through), and
         // after that every 500 ms, so a glass that is lost later (a removed graphics device) is noticed within half a second.
         let generation = self.glass_gen;
@@ -13738,17 +13738,17 @@ impl Workspace {
         if generation != self.glass_gen || self.glass_hwnd == 0 {
             return false;
         }
-        match rf_win::glass::state(self.glass_hwnd) {
-            rf_win::glass::GlassState::Failed(why) => {
+        match rf_linux::glass::state(self.glass_hwnd) {
+            rf_linux::glass::GlassState::Failed(why) => {
                 self.give_up_glass(why, cx);
                 false
             }
             // taken off from elsewhere
-            rf_win::glass::GlassState::Off => {
+            rf_linux::glass::GlassState::Off => {
                 self.reveal_after_glass(window);
                 false
             }
-            rf_win::glass::GlassState::Running => {
+            rf_linux::glass::GlassState::Running => {
                 if !self.glass_shown {
                     // the glass is on the window: now the scene may be see-through
                     self.glass_shown = true;
@@ -13758,7 +13758,7 @@ impl Workspace {
                     cx.notify();
                     self.reveal_after_glass(window);
                 }
-                let mode = rf_win::glass::capture_mode();
+                let mode = rf_linux::glass::capture_mode();
                 if mode != self.glass_capture {
                     self.glass_capture = mode;
                     cx.notify(); // the settings page tells whether the windows show in screenshots
@@ -13766,7 +13766,7 @@ impl Workspace {
                 true
             }
             // still starting: the window keeps its Mica
-            rf_win::glass::GlassState::Starting => true,
+            rf_linux::glass::GlassState::Starting => true,
         }
     }
 
@@ -13774,8 +13774,8 @@ impl Workspace {
     fn reveal_after_glass(&mut self, window: &mut Window) {
         if std::mem::take(&mut self.glass_cloaked) {
             let hwnd = crate::look::window::hwnd_of(window);
-            rf_win::glass::set_opening(hwnd, false);
-            rf_win::window::set_cloaked(hwnd, false);
+            rf_linux::glass::set_opening(hwnd, false);
+            rf_linux::window::set_cloaked(hwnd, false);
             crate::start_mark(if self.glass_shown { "revealed with the glass" } else { "revealed without the glass" });
         }
     }
@@ -13786,11 +13786,11 @@ impl Workspace {
         log::warn!("glass: giving up on this window, Acrylic is used: {why}");
         crate::glass::note_failure(&why);
         if std::mem::take(&mut self.glass_cloaked) && self.glass_hwnd != 0 {
-            rf_win::glass::set_opening(self.glass_hwnd, false);
-            rf_win::window::set_cloaked(self.glass_hwnd, false);
+            rf_linux::glass::set_opening(self.glass_hwnd, false);
+            rf_linux::window::set_cloaked(self.glass_hwnd, false);
         }
         if self.glass_hwnd != 0 {
-            rf_win::glass::detach(self.glass_hwnd);
+            rf_linux::glass::detach(self.glass_hwnd);
             crate::glass::set_shown(self.glass_hwnd, false);
             crate::glass::forget_window(self.glass_hwnd); // the engine drops the lenses with the glass
         }
@@ -13807,7 +13807,7 @@ impl Workspace {
         self.reveal_after_glass(window);
         self.glass_gen = self.glass_gen.wrapping_add(1);
         if self.glass_hwnd != 0 {
-            rf_win::glass::detach(self.glass_hwnd);
+            rf_linux::glass::detach(self.glass_hwnd);
             crate::glass::set_shown(self.glass_hwnd, false);
             crate::glass::forget_window(self.glass_hwnd); // the engine drops the lenses with the glass
             self.glass_hwnd = 0;
@@ -13823,8 +13823,8 @@ impl Drop for Workspace {
     fn drop(&mut self) {
         // the window closed
         if self.glass_hwnd != 0 {
-            rf_win::glass::set_opening(self.glass_hwnd, false);
-            rf_win::glass::detach(self.glass_hwnd);
+            rf_linux::glass::set_opening(self.glass_hwnd, false);
+            rf_linux::glass::detach(self.glass_hwnd);
             crate::glass::set_shown(self.glass_hwnd, false);
             crate::glass::forget_window(self.glass_hwnd); // the engine drops the lenses with the glass
         }
@@ -13839,13 +13839,13 @@ impl Render for Workspace {
         }
         // each window's first render in the hand-over's time marks (a window now and then showed 115 ms later than the others
         // in twenty handed-over opens, 2026-12-11: whether its render or its showing is late)
-        if rf_win::handover::tracing() {
+        if rf_linux::handover::tracing() {
             static SEEN: std::sync::Mutex<Vec<gpui::EntityId>> = std::sync::Mutex::new(Vec::new());
             let id = cx.entity_id();
             let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
             if !seen.contains(&id) {
                 seen.push(id);
-                rf_win::handover::trace("window: first render");
+                rf_linux::handover::trace("window: first render");
             }
         }
         crate::image_cache::set_ui_scale(window.scale_factor());
@@ -13939,7 +13939,7 @@ impl Render for Workspace {
                 BackdropPref::Glass => WindowBackgroundAppearance::MicaBackdrop,
             }));
             // (a main window keeps the system's corners whatever the material: Acrylic asks for a popup's small ones, issue 385)
-            rf_win::window::set_system_corners(crate::look::window::hwnd_of(window));
+            rf_linux::window::set_system_corners(crate::look::window::hwnd_of(window));
             if backdrop == BackdropPref::Glass {
                 // A window that opens with the glass stays off the screen (cloaked by itself) until the glass has drawn, at most
                 // `GLASS_REVEAL_WAIT`: it came up with its solid fill and turned to glass about 50-70 ms later, seen as a black flash.
@@ -13947,8 +13947,8 @@ impl Render for Workspace {
                 if first_backdrop {
                     let hwnd = crate::look::window::hwnd_of(window);
                     if hwnd != 0 {
-                        rf_win::glass::set_opening(hwnd, true);
-                        rf_win::window::set_cloaked(hwnd, true);
+                        rf_linux::glass::set_opening(hwnd, true);
+                        rf_linux::window::set_cloaked(hwnd, true);
                         self.glass_cloaked = true;
                     }
                 }
@@ -13958,7 +13958,7 @@ impl Render for Workspace {
         // the theme changed: the glass changes its tint
         if self.glass_hwnd != 0 && self.glass_dark != Some(p.dark) {
             self.glass_dark = Some(p.dark);
-            rf_win::glass::set_dark(self.glass_hwnd, p.dark);
+            rf_linux::glass::set_dark(self.glass_hwnd, p.dark);
         }
         // background color tint and picture (under everything)
         let mut backdrop_layers: Vec<AnyElement> = Vec::new();
@@ -13985,7 +13985,7 @@ impl Render for Workspace {
             use raw_window_handle::{HasWindowHandle, RawWindowHandle};
             if let Ok(h) = window.window_handle() {
                 if let RawWindowHandle::Win32(w) = h.as_raw() {
-                    rf_win::window::set_dark_mode(w.hwnd.get(), p.dark);
+                    rf_linux::window::set_dark_mode(w.hwnd.get(), p.dark);
                 }
             }
         }
@@ -14167,7 +14167,7 @@ impl Render for Workspace {
             panel
                 .with_animation(
                     ("rail-peek-move", serial as usize),
-                    Animation::new(std::time::Duration::from_millis(ms)).with_easing(move |t| rf_win::dock::spring::curve_with(t, bounce)),
+                    Animation::new(std::time::Duration::from_millis(ms)).with_easing(move |t| rf_linux::dock::spring::curve_with(t, bounce)),
                     move |el, t| {
                         let shown = if opening { t } else { 1.0 - t };
                         // (the width alone moves: over Mica/Solid the panel is matte; over HyperGlass the rail and overlapped content are hidden/clipped)
@@ -14238,7 +14238,7 @@ impl Render for Workspace {
                     .on_click(move |_, _, cx| {
                         if star {
                             std::thread::spawn(|| {
-                                let _ = rf_win::shell::open(std::path::Path::new(crate::installer::REPO));
+                                let _ = rf_linux::shell::open(std::path::Path::new(crate::installer::REPO));
                             });
                         }
                         crate::settings::update(cx, crate::suggest::star_answered);
@@ -14288,7 +14288,7 @@ impl Render for Workspace {
                     .on_click(move |_, _, cx| {
                         if kind == 0 {
                             std::thread::spawn(|| {
-                                let _ = rf_win::shell::open(std::path::Path::new(crate::installer::DONATE));
+                                let _ = rf_linux::shell::open(std::path::Path::new(crate::installer::DONATE));
                             });
                         }
                         crate::settings::update(cx, |s| {
@@ -14594,7 +14594,7 @@ impl Render for Workspace {
         self.preview.update(cx, |pv, _| pv.set_occluded(covered));
         // the window the shell engine's questions belong to (issue 187: they opened behind it)
         if window.is_window_active() {
-            rf_win::fileops::set_dialog_owner(crate::look::window::hwnd_of(window));
+            rf_linux::fileops::set_dialog_owner(crate::look::window::hwnd_of(window));
         }
         // an open QuickLook preview follows the focused item too (`quicklook::selection_is` sends only what changed)
         if cx.global::<crate::settings::Settings>().space_quicklook
@@ -14741,7 +14741,7 @@ impl Render for Workspace {
             }))
             // (and on any click in the window: issue 80)
             .capture_any_mouse_down(cx.listener(|this, ev: &MouseDownEvent, _, cx| {
-                rf_win::dnd::sweep_drag_images();
+                rf_linux::dnd::sweep_drag_images();
                 if this.recent_picked && ev.click_count > 1 {
                     cx.stop_propagation();
                 } else {
@@ -14771,12 +14771,12 @@ impl Render for Workspace {
             .text_color(p.text)
             // Windows 10 draws no top edge on a window without a title bar (Windows 11 does): the line is drawn here, as Windows
             // Terminal does (issue 990: "a line is missing from the top of the window"), but not on a maximized window, which has none
-            .when(rf_win::osver::build() < 22000 && !window.is_maximized(), |d| d.border_t_1().border_color(p.border))
+            .when(rf_linux::osver::build() < 22000 && !window.is_maximized(), |d| d.border_t_1().border_color(p.border))
             // the pointer coming over the window gives its glass back the full rate (and thaws it): one event on entering, none while
             // it moves
             .on_hover(cx.listener(|this, over: &bool, _, _| {
                 if *over && this.glass_hwnd != 0 {
-                    rf_win::glass::pointer_over(this.glass_hwnd);
+                    rf_linux::glass::pointer_over(this.glass_hwnd);
                 }
             }))
             .on_action(cx.listener(|this, _: &GoBack, window, cx| this.nav_history(window, cx, |v, cx| v.back(cx))))
@@ -14788,11 +14788,11 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &SaveSession, window, cx| this.save_named_session(window, cx)))
             .on_action(cx.listener(|_, _: &MapNetworkDrive, window, _| {
                 let owner = Self::hwnd(window).unwrap_or(0);
-                std::thread::spawn(move || rf_win::network::map_drive_dialog(owner));
+                std::thread::spawn(move || rf_linux::network::map_drive_dialog(owner));
             }))
             .on_action(cx.listener(|_, _: &DisconnectNetworkDrive, window, _| {
                 let owner = Self::hwnd(window).unwrap_or(0);
-                std::thread::spawn(move || rf_win::network::disconnect_drive_dialog(owner));
+                std::thread::spawn(move || rf_linux::network::disconnect_drive_dialog(owner));
             }))
             .on_action(cx.listener(|this, _: &GoForward, window, cx| this.nav_history(window, cx, |v, cx| v.forward(cx))))
             .on_action(cx.listener(|this, _: &GoUp, window, cx| this.nav_history(window, cx, |v, cx| v.up(cx))))
@@ -15125,7 +15125,7 @@ impl Render for Workspace {
                                         return;
                                     }
                                     let Some(s) = this.picker() else { return };
-                                    use rustyfiles_dialog::proto::Mode;
+                                    use crate::picker::Mode;
                                     match (k.key.as_str(), s.req.mode) {
                                         ("s", Mode::Save | Mode::Folder) | ("o", Mode::Open | Mode::Folder) => {
                                             cx.stop_propagation();
@@ -15154,7 +15154,7 @@ impl Render for Workspace {
                                 let (ms, bounce) = if opening { (RAIL_OUT_MS, RAIL_BOUNCE) } else { (RAIL_IN_MS, 0.0) };
                                 let inner_el = from_rail_edge(inner_box, 0., rtl).with_animation(
                                     ("content-peek-inner", serial as usize),
-                                    Animation::new(std::time::Duration::from_millis(ms)).with_easing(move |t| rf_win::dock::spring::curve_with(t, bounce)),
+                                    Animation::new(std::time::Duration::from_millis(ms)).with_easing(move |t| rf_linux::dock::spring::curve_with(t, bounce)),
                                     move |el, t| {
                                         let shown = if opening { t } else { 1.0 - t };
                                         from_rail_edge(el, -rail_peek_overlap(full_w, shown), rtl)
@@ -15164,7 +15164,7 @@ impl Render for Workspace {
                                     .child(inner_el)
                                     .with_animation(
                                         ("content-peek-clip", serial as usize),
-                                        Animation::new(std::time::Duration::from_millis(ms)).with_easing(move |t| rf_win::dock::spring::curve_with(t, bounce)),
+                                        Animation::new(std::time::Duration::from_millis(ms)).with_easing(move |t| rf_linux::dock::spring::curve_with(t, bounce)),
                                         move |el, t| {
                                             let shown = if opening { t } else { 1.0 - t };
                                             from_rail_edge(el, rail_peek_overlap(full_w, shown), rtl)
@@ -15396,11 +15396,11 @@ mod tests {
     #[test]
     fn crumbs() {
         // the names are read on a worker in the app (FolderView::warm_labels); here the same call, first
-        rf_win::localized::warm(crate::nav_touch::label_paths(Path::new(r"C:\Users\demo")));
+        rf_linux::localized::warm(crate::nav_touch::label_paths(Path::new(r"C:\Users\demo")));
         let c = breadcrumbs(Path::new(r"C:\Users\demo"), false);
         let labels: Vec<_> = c.iter().map(|(l, _)| l.as_str()).collect();
         // C:\Users shows Explorer's localized name ("Kullanıcılar" on Turkish Windows)
-        let users = rf_win::localized::label_if_known(Path::new(r"C:\Users")).map_or("Users".to_string(), |l| l.to_string());
+        let users = rf_linux::localized::label_if_known(Path::new(r"C:\Users")).map_or("Users".to_string(), |l| l.to_string());
         assert_eq!(labels, vec!["C:", users.as_str(), "demo"]);
         // with the disk's names (issue 442)
         let real: Vec<String> = breadcrumbs(Path::new(r"C:\Users\demo"), true).into_iter().map(|(l, _)| l).collect();
@@ -16312,7 +16312,7 @@ impl DriveSpace {
     }
 
     /// Whether this drive has the bar and whether it has the line of text (the numbers, or the word on a cloud drive's quota).
-    fn shown(self, d: &rf_win::drives::Drive) -> (bool, bool) {
+    fn shown(self, d: &rf_linux::drives::Drive) -> (bool, bool) {
         if crate::places::is_google_drive_mount(d) {
             return (false, self.numbers);
         }
@@ -16320,7 +16320,7 @@ impl DriveSpace {
     }
 
     /// The bar (it can be switched off, discussion 830) and the numbers (issue 167) of this drive, or nothing.
-    fn lines(self, d: &rf_win::drives::Drive, p: &Palette) -> Option<AnyElement> {
+    fn lines(self, d: &rf_linux::drives::Drive, p: &Palette) -> Option<AnyElement> {
         let (bar, text) = self.shown(d);
         let frac = d.used_fraction();
         let cloud = crate::places::is_google_drive_mount(d);
@@ -16794,7 +16794,7 @@ fn filter_button_enabled(filter_open: bool, loc: &Location) -> bool {
 /// WHY (issue 2059): asking the shell or filesystem for `\\wsl.localhost\<distro>` wakes a stopped WSL2 VM on startup even when
 /// the user never opens WSL.
 fn should_probe_sidebar_path(path: &Path) -> bool {
-    !rf_win::fastcopy::on_wsl(path)
+    !rf_linux::fastcopy::on_wsl(path)
 }
 
 #[cfg(test)]

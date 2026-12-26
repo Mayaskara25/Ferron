@@ -7,7 +7,7 @@
 //! runs a program as administrator, Esc closes. What is opened often comes first, and what was chosen
 //! for the same typed letters before comes first of all ("En iyi eşleşme": see `Picks`).
 //!
-//! The hotkey is registered by the running rustyfiles (`rf_win::hotkey`); with "keep running in
+//! The hotkey is registered by the running rustyfiles (`rf_linux::hotkey`); with "keep running in
 //! the background" on it works while no window is open.
 
 use std::collections::HashMap;
@@ -62,7 +62,7 @@ const APPS_STALE: Duration = Duration::from_secs(300);
 // The hotkey
 
 /// The shortcut held now (None: none) and whether registering it failed.
-static HELD: Mutex<Option<(Option<String>, Option<rf_win::hotkey::HotkeyError>)>> = Mutex::new(None);
+static HELD: Mutex<Option<(Option<String>, Option<rf_linux::hotkey::HotkeyError>)>> = Mutex::new(None);
 
 static NO_HOTKEY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -125,7 +125,7 @@ pub fn sync(s: &Settings) {
     if held.as_ref().is_some_and(|(k, e)| *k == want && e.is_none()) {
         return;
     }
-    let r = rf_win::hotkey::set(want.as_deref());
+    let r = rf_linux::hotkey::set(want.as_deref());
     if let Err(e) = &r {
         log::warn!("quick search hotkey {want:?}: {e:?}");
     }
@@ -143,12 +143,12 @@ pub fn release_for_capture() {
     if !hotkey_owner() {
         return;
     }
-    let _ = rf_win::hotkey::set(None);
+    let _ = rf_linux::hotkey::set(None);
     *HELD.lock().unwrap() = Some((None, None));
 }
 
 /// Why the configured hotkey does not work, if it doesn't.
-pub fn problem() -> Option<rf_win::hotkey::HotkeyError> {
+pub fn problem() -> Option<rf_linux::hotkey::HotkeyError> {
     HELD.lock().unwrap().as_ref().and_then(|(_, e)| e.clone())
 }
 
@@ -158,7 +158,7 @@ pub fn init(cx: &mut App) {
         return;
     }
     let (tx, mut rx) = futures::channel::mpsc::unbounded::<()>();
-    rf_win::hotkey::set_handler(move || {
+    rf_linux::hotkey::set_handler(move || {
         let _ = tx.unbounded_send(());
     });
     cx.spawn(async move |cx| {
@@ -186,12 +186,12 @@ pub fn init(cx: &mut App) {
 // ---------------------------------------------------------------------------------------------
 // Sources
 
-static APPS: Mutex<Option<(Instant, Arc<Vec<rf_win::apps::App>>)>> = Mutex::new(None);
+static APPS: Mutex<Option<(Instant, Arc<Vec<rf_linux::apps::App>>)>> = Mutex::new(None);
 /// One enumeration at a time (each keystroke's search would start its own).
 static LISTING: Mutex<()> = Mutex::new(());
 /// Flipped when a Start Menu `Programs` folder changes so the next Start/HyperSearch read gets the new app (issue 2662).
 static APPS_DIRTY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-static APPS_WATCHES: std::sync::OnceLock<Vec<rf_win::watch::DirWatch>> = std::sync::OnceLock::new();
+static APPS_WATCHES: std::sync::OnceLock<Vec<rf_linux::watch::DirWatch>> = std::sync::OnceLock::new();
 
 fn start_menu_program_dirs() -> Vec<PathBuf> {
     let mut dirs = Vec::new();
@@ -211,7 +211,7 @@ fn ensure_apps_watches() {
             if !dir.is_dir() {
                 continue;
             }
-            match rf_win::watch::watch_dir_tree(&dir, Duration::from_millis(500), invalidate_apps) {
+            match rf_linux::watch::watch_dir_tree(&dir, Duration::from_millis(500), invalidate_apps) {
                 Ok(w) => out.push(w),
                 Err(e) => log::warn!("quick search: Start menu folder {} not watched: {e}", dir.display()),
             }
@@ -262,7 +262,7 @@ fn read_apps_once_more() {
 }
 
 /// Holds `l` as "All apps" and, when it is not the list held before, writes it down for the next start ([`saved_apps`]).
-fn keep_apps(l: Vec<rf_win::apps::App>) -> Arc<Vec<rf_win::apps::App>> {
+fn keep_apps(l: Vec<rf_linux::apps::App>) -> Arc<Vec<rf_linux::apps::App>> {
     let list = Arc::new(l);
     let before = APPS.lock().unwrap().replace((Instant::now(), list.clone()));
     if !list.is_empty() && before.is_none_or(|(_, b)| *b != *list) {
@@ -280,7 +280,7 @@ fn apps_path() -> Option<PathBuf> {
     crate::settings::app_dir().map(|d| d.join("apps.json"))
 }
 
-fn save_apps(list: &[rf_win::apps::App]) {
+fn save_apps(list: &[rf_linux::apps::App]) {
     let Some(path) = apps_path() else { return };
     // (one writer at a time in this process; the dock and the main app write under names of their own)
     static WRITE: Mutex<()> = Mutex::new(());
@@ -291,24 +291,24 @@ fn save_apps(list: &[rf_win::apps::App]) {
     }
 }
 
-fn saved_apps() -> Option<Vec<rf_win::apps::App>> {
+fn saved_apps() -> Option<Vec<rf_linux::apps::App>> {
     apps_from_json(&std::fs::read(apps_path()?).ok()?)
 }
 
-fn apps_to_json(list: &[rf_win::apps::App]) -> Vec<u8> {
+fn apps_to_json(list: &[rf_linux::apps::App]) -> Vec<u8> {
     let pairs: Vec<(&str, &str)> = list.iter().map(|a| (a.name.as_str(), a.id.as_str())).collect();
     serde_json::to_vec(&pairs).unwrap_or_default()
 }
 
 /// `None` for a file that cannot be read or holds no app: the shell is asked then, as without a file.
-fn apps_from_json(json: &[u8]) -> Option<Vec<rf_win::apps::App>> {
+fn apps_from_json(json: &[u8]) -> Option<Vec<rf_linux::apps::App>> {
     let pairs: Vec<(String, String)> = serde_json::from_slice(json).ok()?;
-    let list: Vec<_> = pairs.into_iter().map(|(name, id)| rf_win::apps::App { name, id }).collect();
+    let list: Vec<_> = pairs.into_iter().map(|(name, id)| rf_linux::apps::App { name, id }).collect();
     (!list.is_empty()).then_some(list)
 }
 
 /// The first ask of this process: the list of the last run, with a fresh one read behind it. `None` when none was saved.
-fn apps_from_last_run() -> Option<Arc<Vec<rf_win::apps::App>>> {
+fn apps_from_last_run() -> Option<Arc<Vec<rf_linux::apps::App>>> {
     let saved = Arc::new(saved_apps()?);
     let mut held = APPS.lock().unwrap();
     // (the shell's own answer came in between: that one is newer)
@@ -337,7 +337,7 @@ fn tell_apps_changed() {
     APPS_LISTENERS.lock().unwrap().retain(|tx| tx.unbounded_send(()).is_ok());
 }
 
-fn refresh_apps_now() -> Option<Arc<Vec<rf_win::apps::App>>> {
+fn refresh_apps_now() -> Option<Arc<Vec<rf_linux::apps::App>>> {
     let _one = LISTING.lock().unwrap();
     if !APPS_DIRTY.load(std::sync::atomic::Ordering::Acquire)
         && let Some((at, list)) = APPS.lock().unwrap().clone()
@@ -356,9 +356,9 @@ fn refresh_apps_now() -> Option<Arc<Vec<rf_win::apps::App>>> {
 }
 
 /// Reads "All apps" from the shell. In the dock process this runs on the one shell thread that pumps messages: a worker thread that
-/// asks the shell becomes an apartment that never pumps, and several of those asking at once hang the shell (see `rf_win::sta::call`).
+/// asks the shell becomes an apartment that never pumps, and several of those asking at once hang the shell (see `rf_linux::sta::call`).
 /// The main app has always asked from its own worker threads and keeps doing so.
-fn read_apps() -> anyhow::Result<Vec<rf_win::apps::App>> {
+fn read_apps() -> anyhow::Result<Vec<rf_linux::apps::App>> {
     let asked = Instant::now();
     let read = ask_shell_for_apps();
     // (said with its time: a slow "Loading apps…" can then be told from the log)
@@ -369,22 +369,22 @@ fn read_apps() -> anyhow::Result<Vec<rf_win::apps::App>> {
     read
 }
 
-fn ask_shell_for_apps() -> anyhow::Result<Vec<rf_win::apps::App>> {
+fn ask_shell_for_apps() -> anyhow::Result<Vec<rf_linux::apps::App>> {
     if crate::background::DOCK_PROCESS.load(std::sync::atomic::Ordering::Relaxed) {
         let limit = Duration::from_secs(20);
-        return rf_win::sta::call(limit, rf_win::apps::list).unwrap_or_else(|| anyhow::bail!("the shell did not list the apps in {limit:?}"));
+        return rf_linux::sta::call(limit, rf_linux::apps::list).unwrap_or_else(|| anyhow::bail!("the shell did not list the apps in {limit:?}"));
     }
-    rf_win::apps::list()
+    rf_linux::apps::list()
 }
 
 /// "All apps" if it has been read already (stale or not); never waits for the shell.
-pub(crate) fn apps_if_read() -> Option<Arc<Vec<rf_win::apps::App>>> {
+pub(crate) fn apps_if_read() -> Option<Arc<Vec<rf_linux::apps::App>>> {
     APPS.lock().ok()?.as_ref().map(|(_, l)| l.clone())
 }
 
 /// "All apps": cached; a stale list, or the one of the last run, is served while a fresh one is read. Blocks while the very first
 /// list on this PC is read (a second or more): not on the UI thread.
-pub(crate) fn apps() -> Arc<Vec<rf_win::apps::App>> {
+pub(crate) fn apps() -> Arc<Vec<rf_linux::apps::App>> {
     ensure_apps_watches();
     let dirty = APPS_DIRTY.load(std::sync::atomic::Ordering::Acquire);
     let cached = APPS.lock().unwrap().clone();
@@ -914,7 +914,7 @@ pub enum Target {
     Url { url: String },
     Web { query: String },
     /// A page of Windows' Settings, a setting on one, or a Control Panel task or tool (`settings_rows.rs`): how it is opened, as
-    /// `rf_win::settingscat::Launch` writes it, and its name.
+    /// `rf_linux::settingscat::Launch` writes it, and its name.
     Setting { launch: String, name: String },
     /// The answer to a typed calculation (`calc.rs`): copied, never opened or remembered.
     Calc { result: String },
@@ -1120,7 +1120,7 @@ pub(crate) fn calc_item(result: String) -> Item {
 
 /// Whether the app `id` is among the installed apps. An empty list (not read yet, or the read failed) keeps everything: nothing is
 /// taken away on a guess.
-fn still_installed(id: &str, installed: &[rf_win::apps::App]) -> bool {
+fn still_installed(id: &str, installed: &[rf_linux::apps::App]) -> bool {
     installed.is_empty() || installed.iter().any(|a| a.id.eq_ignore_ascii_case(id))
 }
 
@@ -1261,7 +1261,7 @@ pub(crate) fn search_files(query: &str, index_on: bool) -> FilesFound {
     let q = fold(query.trim());
     let (used, lift) = lifts(query);
     let mut index_building = false;
-    let status = rf_win::indexer::status();
+    let status = rf_linux::indexer::status();
     // on in Settings but not started yet (it starts a few seconds after rustyfiles): coming
     let index_off = !index_on;
     if index_on && status.is_empty() {
@@ -1284,8 +1284,8 @@ pub(crate) fn search_files(query: &str, index_on: bool) -> FilesFound {
     };
     for (root, state, _, _) in status {
         match state {
-            rf_win::indexer::State::Ready => {}
-            rf_win::indexer::State::Building => {
+            rf_linux::indexer::State::Ready => {}
+            rf_linux::indexer::State::Building => {
                 index_building = true;
                 continue;
             }
@@ -1295,7 +1295,7 @@ pub(crate) fn search_files(query: &str, index_on: bool) -> FilesFound {
         // tens of thousands of files)
         let rank = |name: &str| if glob { Some(500) } else { file_score(name, &q) };
         let hidden = INCLUDE_HIDDEN.load(std::sync::atomic::Ordering::Relaxed);
-        if let Some(found) = rf_win::indexer::search_ranked(index_query(query), &root, hidden, MAX_FILE_RESULT_LIMIT, &rank) {
+        if let Some(found) = rf_linux::indexer::search_ranked(index_query(query), &root, hidden, MAX_FILE_RESULT_LIMIT, &rank) {
             for (_, p) in found {
                 add(p, &mut hits);
             }
@@ -1327,7 +1327,7 @@ pub(crate) fn search_files(query: &str, index_on: bool) -> FilesFound {
 fn matching_history<'a>(used: &'a HashMap<String, Use>, query: &str) -> impl Iterator<Item = &'a PathBuf> {
     let q = fold(query.trim());
     // Index hits already matched the wildcard, but a history entry has not.
-    let glob = query.contains(['*', '?']).then(|| rf_win::search::name_matcher(query));
+    let glob = query.contains(['*', '?']).then(|| rf_linux::search::name_matcher(query));
     used.values().filter_map(move |u| match &u.target {
         Target::Path { path, .. } => {
             let name = file_name(path);
@@ -1412,7 +1412,7 @@ pub fn close(cx: &mut App) {
 /// the Dock or another topmost window does not cover it while it holds the keyboard.
 pub fn preview_closed(cx: &mut App) {
     if let Some(w) = host(cx).window {
-        let _ = w.update(cx, |this, _, _| rf_win::look::win::set_topmost(this.hwnd, true));
+        let _ = w.update(cx, |this, _, _| rf_linux::look::win::set_topmost(this.hwnd, true));
     }
 }
 
@@ -1446,7 +1446,7 @@ pub fn toggle(cx: &mut App) {
     // A full screen game or video keeps the screen unless the user opts in (issues 4248, 5667). Closing an open
     // window above still works. A maximised window is not full screen and still opens the search.
     let allow_over_fullscreen = cx.try_global::<Settings>().is_some_and(|s| s.quick_search_allow_fullscreen);
-    if blocked_by_fullscreen(allow_over_fullscreen, rf_win::dock::fullscreen::foreground_is_fullscreen()) {
+    if blocked_by_fullscreen(allow_over_fullscreen, rf_linux::dock::fullscreen::foreground_is_fullscreen()) {
         log::info!("quick search: a full screen program is in front and the window stays closed");
         return;
     }
@@ -1459,7 +1459,7 @@ pub fn toggle(cx: &mut App) {
         }
     };
     // centered on the screen under the pointer, in its upper part (where the eyes are)
-    let work = rf_win::look::win::work_area_at_cursor();
+    let work = rf_linux::look::win::work_area_at_cursor();
     let bar = cx.try_global::<Settings>().is_some_and(|s| s.quick_search_bar);
     let (origin, max_h) = if bar {
         let moved = cx.global::<Settings>().quick_search_bar_moved.unwrap_or_default();
@@ -1514,22 +1514,22 @@ pub fn toggle(cx: &mut App) {
             // the card draws its own corners and edge: the system's would be around the transparent margin
             let hwnd = crate::look::window::hwnd_of(window);
             #[cfg(windows)]
-            rf_win::window::set_no_system_frame(hwnd);
+            rf_linux::window::set_no_system_frame(hwnd);
             hwnd
         } else {
             theme::style_popup(window, cx, Palette::for_window(window).dark, false)
         };
         if opaque {
-            rf_win::window::set_rounded_no_border(hwnd);
+            rf_linux::window::set_rounded_no_border(hwnd);
             if black {
                 // black on black needs an edge: the palette's border (white at 14%) over black
-                rf_win::window::set_border_color(hwnd, 0x0024_2424);
+                rf_linux::window::set_border_color(hwnd, 0x0024_2424);
             }
         }
         crate::glass::keep_out_of_capture(hwnd);
         // (the dock is another process: it finds the open search by this, issue 5321)
         #[cfg(windows)]
-        rf_win::dock::searchmark::mark(hwnd);
+        rf_linux::dock::searchmark::mark(hwnd);
         // summoned from another app: take the keyboard (the hotkey press allows it)
         if drawn_first {
             // A hidden window draws its first frame as it is shown, before it is on the screen, but only while the app is free. From
@@ -1538,14 +1538,14 @@ pub fn toggle(cx: &mut App) {
             let handle = window.window_handle();
             cx.spawn(async move |cx| {
                 if handle.update(cx, |_, _, _| ()).is_ok() {
-                    rf_win::window::set_cloaked(hwnd, true);
-                    rf_win::window::bring_to_front(hwnd);
-                    rf_win::window::set_cloaked(hwnd, false);
+                    rf_linux::window::set_cloaked(hwnd, true);
+                    rf_linux::window::bring_to_front(hwnd);
+                    rf_linux::window::set_cloaked(hwnd, false);
                 }
             })
             .detach();
         } else if !test {
-            rf_win::window::bring_to_front(hwnd);
+            rf_linux::window::bring_to_front(hwnd);
         }
         cx.new(|cx| QuickSearch::new(images, ready, max_h, glassy, bar, origin, window, cx))
     }) {
@@ -1616,7 +1616,7 @@ impl QuickSearch {
         })];
         subs.push(cx.observe_window_activation(window, |this, window, cx| {
             if !window.is_window_active() {
-                if this.dragging || rf_win::dnd::our_drag_running() {
+                if this.dragging || rf_linux::dnd::our_drag_running() {
                     return;
                 }
                 let wid = window.window_handle().window_id();
@@ -1633,12 +1633,12 @@ impl QuickSearch {
                     let mut front = 0;
                     for _ in 0..4 {
                         cx.background_executor().timer(Duration::from_millis(120)).await;
-                        front = rf_win::window::foreground();
+                        front = rf_linux::window::foreground();
                         if front != 0 {
                             break;
                         }
                     }
-                    if rf_win::dnd::our_drag_running() || this.read_with(cx, |me, _| me.dragging).unwrap_or(false) {
+                    if rf_linux::dnd::our_drag_running() || this.read_with(cx, |me, _| me.dragging).unwrap_or(false) {
                         return;
                     }
                     if stays_open(me, front) {
@@ -1698,7 +1698,7 @@ impl QuickSearch {
     /// The window's top left corner, logical px.
     fn corner(&self, window: &Window) -> Point<Pixels> {
         #[cfg(windows)]
-        if let Some(([l, t, ..], _)) = rf_win::window::rect(self.hwnd) {
+        if let Some(([l, t, ..], _)) = rf_linux::window::rect(self.hwnd) {
             return point(px(l as f32 / window.scale_factor()), px(t as f32 / window.scale_factor()));
         }
         window.bounds().origin
@@ -1724,11 +1724,11 @@ impl QuickSearch {
         let (x, y, _) = bar_look::place([b.origin.x, b.origin.y, b.size.width, b.size.height].map(f32::from), [0., 0.]);
         let home = point(px(x - bar_look::MARGIN), px(y - bar_look::MARGIN));
         #[cfg(windows)]
-        if let Some(([l, t, r, b], _)) = rf_win::window::rect(self.hwnd) {
+        if let Some(([l, t, r, b], _)) = rf_linux::window::rect(self.hwnd) {
             let by = (home - self.corner(window) - self.frame.unwrap_or_default()).map(|d| (f32::from(d) * window.scale_factor()).round() as i32);
             let hwnd = self.hwnd;
             // (outside the update: moving the window calls back into GPUI)
-            cx.spawn(async move |_, _| rf_win::window::place_quietly(hwnd, [l + by.x, t + by.y, r + by.x, b + by.y])).detach();
+            cx.spawn(async move |_, _| rf_linux::window::place_quietly(hwnd, [l + by.x, t + by.y, r + by.x, b + by.y])).detach();
         }
         self.placed = home;
         // (elsewhere an open window cannot be moved from here: it stays until it closes, and opens in its own place the next time)
@@ -1799,9 +1799,9 @@ impl QuickSearch {
             (Target::App { id, name }, How::ShowInFolder) => {
                 // Ctrl+Enter on an app shows its program in its folder, as Start does (issue 4096: it started the app). The program
                 // is found on the shell thread; a Store app has none to show, and is not started instead
-                let app = rf_win::apps::App { id: id.clone(), name: name.clone() };
+                let app = rf_linux::apps::App { id: id.clone(), name: name.clone() };
                 cx.spawn(async move |_, cx| {
-                    let loc = cx.background_executor().spawn(async move { rf_win::dock::startapps::location(&app) }).await;
+                    let loc = cx.background_executor().spawn(async move { rf_linux::dock::startapps::location(&app) }).await;
                     match loc {
                         Some(p) => {
                             let msg = format!("{}{}", crate::workspace::SELECT_HERE_PREFIX, p.display());
@@ -1813,12 +1813,12 @@ impl QuickSearch {
                 .detach();
             }
             (Target::App { id, name }, _) => {
-                let app = rf_win::apps::App { id: id.clone(), name: name.clone() };
+                let app = rf_linux::apps::App { id: id.clone(), name: name.clone() };
                 launch(move || {
                     // through the shell thread, ahead of its queue, as Start starts an app (issue 3234: picks were not started for
                     // minutes while the shell thread was busy, then all at once; a worker thread asking the shell itself is what the
                     // shell thread's own comment warns about)
-                    if let Err(e) = rf_win::dock::startapps::launch(&app) {
+                    if let Err(e) = rf_linux::dock::startapps::launch(&app) {
                         log::warn!("quick search: start {}: {e:#}", app.name);
                     }
                 });
@@ -1832,8 +1832,8 @@ impl QuickSearch {
                 // windows, so it sat under the search (issue 4399). The search leaves the topmost band until the preview closes
                 // (`preview_closed`); it keeps the keyboard, so the arrows and Shift+Enter still pick the next file, and it still
                 // closes when another window takes the foreground
-                rf_win::look::win::set_topmost(self.hwnd, false);
-                rf_win::look::win::allow_any_foreground();
+                rf_linux::look::win::set_topmost(self.hwnd, false);
+                rf_linux::look::win::allow_any_foreground();
                 crate::look::ipc::send(crate::look::ipc::Msg::Show(path.clone(), crate::look::ShowOpts::default()), true);
             }
             (Target::Path { path, dir: true }, How::Open) => {
@@ -1844,7 +1844,7 @@ impl QuickSearch {
             (Target::Path { path, dir: false }, How::Open) => {
                 let p = path.clone();
                 launch(move || {
-                    if let Err(e) = rf_win::openrules::open(&p) {
+                    if let Err(e) = rf_linux::openrules::open(&p) {
                         log::warn!("quick search: open {}: {e:#}", p.display());
                     }
                 });
@@ -1928,10 +1928,10 @@ impl QuickSearch {
         };
         #[cfg(not(windows))]
         let ui_thread = 0u32;
-        rf_win::dnd::drag_asked();
+        rf_linux::dnd::drag_asked();
         let (tx, rx) = futures::channel::oneshot::channel::<Result<u32, String>>();
-        rf_win::sta::run_drag(move |owner| {
-            let done = rf_win::dnd::drag_out(owner, ui_thread, &[path]).map(|effect| effect.0).map_err(|e| format!("{e:#}"));
+        rf_linux::sta::run_drag(move |owner| {
+            let done = rf_linux::dnd::drag_out(owner, ui_thread, &[path]).map(|effect| effect.0).map_err(|e| format!("{e:#}"));
             let _ = tx.send(done);
         });
         let item = press.item;
@@ -1953,7 +1953,7 @@ impl QuickSearch {
                 if effect != 0 {
                     remember_for(&query, &item);
                 }
-                if should_close_after_drag(effect, me_hwnd, rf_win::window::foreground()) && host(cx).window.is_some_and(|w| w.window_id() == wid) {
+                if should_close_after_drag(effect, me_hwnd, rf_linux::window::foreground()) && host(cx).window.is_some_and(|w| w.window_id() == wid) {
                     close_later(cx);
                 }
                 cx.notify();
@@ -1993,7 +1993,7 @@ impl How {
 fn runs_as_admin(target: &Target) -> bool {
     match target {
         Target::App { .. } => true,
-        Target::Path { path, dir: false } => path.extension().and_then(|e| e.to_str()).is_some_and(|e| rf_win::dock::startpane::is_program_ext(&e.to_ascii_lowercase())),
+        Target::Path { path, dir: false } => path.extension().and_then(|e| e.to_str()).is_some_and(|e| rf_linux::dock::startpane::is_program_ext(&e.to_ascii_lowercase())),
         _ => false,
     }
 }
@@ -2006,10 +2006,10 @@ fn runs_as_admin(_target: &Target) -> bool {
 /// Windows shows its own consent prompt: the user asked for it with the keys. "No" there is not an error.
 #[cfg(windows)]
 fn run_as_admin(target: Target) {
-    use rf_win::dock::startapps;
+    use rf_linux::dock::startapps;
     launch(move || {
         let started = match target {
-            Target::App { id, name } => startapps::launch_as_admin(&rf_win::apps::App { id, name }),
+            Target::App { id, name } => startapps::launch_as_admin(&rf_linux::apps::App { id, name }),
             Target::Path { path, .. } => startapps::launch_file_as_admin(&path),
             _ => return,
         };
@@ -2026,7 +2026,7 @@ fn run_as_admin(_target: Target) {}
 
 fn open_url(url: String) {
     launch(move || {
-        if let Err(e) = rf_win::shell::open(Path::new(&url)) {
+        if let Err(e) = rf_linux::shell::open(Path::new(&url)) {
             log::warn!("quick search: open url: {e:#}");
         }
     });
@@ -2040,7 +2040,7 @@ fn stays_open(me: isize, front: isize) -> bool {
 
 fn drag_path(target: &Target) -> Option<PathBuf> {
     match target {
-        // `rf_win::dnd::data_object` requires a parent folder, so drive roots (e.g. `C:\`) cannot be dragged as items.
+        // `rf_linux::dnd::data_object` requires a parent folder, so drive roots (e.g. `C:\`) cannot be dragged as items.
         Target::Path { path, .. } if path.parent().is_some() => Some(path.clone()),
         _ => None,
     }
@@ -2079,7 +2079,7 @@ fn window_owner(hwnd: isize) -> String {
     let class = String::from_utf16_lossy(&buf[..n.min(buf.len())]);
     let mut pid = 0u32;
     unsafe { GetWindowThreadProcessId(h, Some(&mut pid)) };
-    let exe = rf_win::switcher::source::exe_of(pid).and_then(|p| p.file_name().map(|f| f.to_string_lossy().into_owned())).unwrap_or_else(|| format!("pid {pid}"));
+    let exe = rf_linux::switcher::source::exe_of(pid).and_then(|p| p.file_name().map(|f| f.to_string_lossy().into_owned())).unwrap_or_else(|| format!("pid {pid}"));
     format!("{class} of {exe}")
 }
 
@@ -2110,7 +2110,7 @@ impl QuickSearch {
     fn icon(&self, item: &Item, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let img = match &item.target {
             Target::App { id, name } => {
-                let parsing = rf_win::apps::App { id: id.clone(), name: name.clone() }.parsing();
+                let parsing = rf_linux::apps::App { id: id.clone(), name: name.clone() }.parsing();
                 self.images.update(cx, |c, cx| c.shell_icon(&parsing, crate::image_cache::ICON_PX, cx))
             }
             Target::Path { path, dir } => {
@@ -2501,7 +2501,7 @@ impl Render for QuickSearch {
                                 .when(crate::seasonal::on(cx), |d| {
                                     let corner = if bar {
                                         bar_look::RADIUS
-                                    } else if rf_win::osver::build() >= 22000 { f32::from(theme::RADIUS) } else { 0. };
+                                    } else if rf_linux::osver::build() >= 22000 { f32::from(theme::RADIUS) } else { 0. };
                                     d.child(crate::seasonal::frost_corners(corner, 0., p.dark))
                                 })
                                 .when(!bar, |d| d.child(Icon::new(L::Search).size(icon::XL).text_color(p.text_secondary)))
@@ -2703,7 +2703,7 @@ mod tests {
     #[test]
     fn the_saved_list_of_apps_comes_back_as_it_was_and_a_broken_or_empty_one_is_no_list() {
         use super::{apps_from_json, apps_to_json};
-        use rf_win::apps::App;
+        use rf_linux::apps::App;
         let list = vec![
             App { name: "Hesap Makinesi".into(), id: "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App".into() },
             App { name: "Say \"hi\"".into(), id: r"C:\ProgramData\Start Menu\Programs\hi.lnk".into() },
@@ -3140,7 +3140,7 @@ mod installed_tests {
 
     #[test]
     fn an_app_that_is_gone_is_not_offered_again() {
-        let app = |id: &str| rf_win::apps::App { id: id.into(), name: String::new() };
+        let app = |id: &str| rf_linux::apps::App { id: id.into(), name: String::new() };
         let list = vec![app(r"{6D809377-6AF0-444B-8957-A3773F02200E}\Image-Line\FL Studio 2026\FL64.exe")];
         assert!(!still_installed(r"{6D809377-6AF0-444B-8957-A3773F02200E}\Image-Line\FL Studio 2025\FL64.exe", &list));
         assert!(still_installed(r"{6d809377-6af0-444b-8957-a3773f02200e}\Image-Line\FL Studio 2026\FL64.exe", &list), "letters' case does not matter");

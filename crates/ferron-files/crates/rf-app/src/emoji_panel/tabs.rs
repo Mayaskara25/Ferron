@@ -1,7 +1,7 @@
 //! Text choices keep their exact spacing and punctuation when pasted.
 
-use rf_win::shellhost::input_panel::View;
-use rf_win::winkey::{ClipKey, PanelMode};
+use rf_linux::shellhost::input_panel::View;
+use rf_linux::winkey::{ClipKey, PanelMode};
 use super::grid::{Grid, Layout, SEARCH};
 use crate::t;
 
@@ -110,7 +110,7 @@ impl TextGrid {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rf_win::cliphist::caret::{Anchor, AnchorKind};
+    use rf_linux::cliphist::caret::{Anchor, AnchorKind};
 
     #[test]
     fn tabs_wrap_and_mirror() {

@@ -182,11 +182,11 @@ pub fn send(msg: Msg, start: bool) {
     if msg.grants_foreground() {
         // Grant foreground permission synchronously while rustyfiles still holds the foreground
         // lock so DirectLook can activate its window after a previous auto-close (issue 4445).
-        rf_win::look::win::allow_any_foreground();
+        rf_linux::look::win::allow_any_foreground();
     }
     std::thread::spawn(move || {
         let text = msg.encode();
-        if rf_win::single_instance::send_to(&app_name(), &text) {
+        if rf_linux::single_instance::send_to(&app_name(), &text) {
             return;
         }
         if !start {

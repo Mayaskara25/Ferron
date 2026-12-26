@@ -1,6 +1,6 @@
 //! The USB stop hotkey (#3065, off by default): one global shortcut whose press toggles the first removable USB drive —
 //! force-stops it (the drive leaves the active list and stays greyed in the sidebar), or, while a stopped drive is held,
-//! reconnects that drive instead. The press works whichever app is in front (`rf_win::hotkey`'s second hotkey), and the
+//! reconnects that drive instead. The press works whichever app is in front (`rf_linux::hotkey`'s second hotkey), and the
 //! wiring mirrors the quick search's (`quick_search.rs`): a channel from the hotkey thread to GPUI, `sync` on settings
 //! apply, `problem` for the Settings hint.
 
@@ -16,7 +16,7 @@ use crate::t;
 pub const CAPTURE_ACTION: &str = "@usb-stop";
 
 /// The shortcut held now (None: none) and whether registering it failed.
-static HELD: Mutex<Option<(Option<String>, Option<rf_win::hotkey::HotkeyError>)>> = Mutex::new(None);
+static HELD: Mutex<Option<(Option<String>, Option<rf_linux::hotkey::HotkeyError>)>> = Mutex::new(None);
 
 /// A stop or a reconnect started by this hotkey is still running: a second press meanwhile does nothing (the drives are
 /// read in the background first, so the gap before `busy` is set needs a guard of its own).
@@ -34,7 +34,7 @@ pub fn sync(s: &Settings) {
     if held.as_ref().is_some_and(|(k, e)| *k == want && e.is_none()) {
         return;
     }
-    let r = rf_win::hotkey::set_second(want.as_deref());
+    let r = rf_linux::hotkey::set_second(want.as_deref());
     if let Err(e) = &r {
         log::warn!("usb stop hotkey {want:?}: {e:?}");
     }
@@ -52,12 +52,12 @@ pub fn release_for_capture() {
     if !crate::quick_search::hotkey_owner() {
         return;
     }
-    let _ = rf_win::hotkey::set_second(None);
+    let _ = rf_linux::hotkey::set_second(None);
     *HELD.lock().unwrap() = Some((None, None));
 }
 
 /// Why the configured hotkey does not work, if it doesn't.
-pub fn problem() -> Option<rf_win::hotkey::HotkeyError> {
+pub fn problem() -> Option<rf_linux::hotkey::HotkeyError> {
     HELD.lock().unwrap().as_ref().and_then(|(_, e)| e.clone())
 }
 
@@ -67,7 +67,7 @@ pub fn init(cx: &mut App) {
         return;
     }
     let (tx, mut rx) = futures::channel::mpsc::unbounded::<()>();
-    rf_win::hotkey::set_second_handler(move || {
+    rf_linux::hotkey::set_second_handler(move || {
         let _ = tx.unbounded_send(());
     });
     cx.spawn(async move |cx| {
@@ -115,7 +115,7 @@ pub fn toggle(cx: &mut App) {
         WORKING.store(false, Ordering::Relaxed);
         return;
     }
-    let work = cx.background_spawn(async move { rf_win::volume::removable_drives() });
+    let work = cx.background_spawn(async move { rf_linux::volume::removable_drives() });
     cx.spawn(async move |cx| {
         let removable = work.await;
         cx.update(|cx| act(cx, removable));

@@ -194,19 +194,6 @@ fn match_tag(tag: &str) -> Lang {
         .map_or(Lang::En, |i| Lang::Other(i as u16))
 }
 
-/// The Windows UI language's best translation (English when there is none).
-#[cfg(windows)]
-fn system_lang() -> Lang {
-    use windows::Win32::Globalization::{GetUserDefaultUILanguage, LCIDToLocaleName};
-    let mut buf = [0u16; 85];
-    let n = unsafe { LCIDToLocaleName(GetUserDefaultUILanguage() as u32, Some(&mut buf), 0) };
-    if n <= 1 {
-        return Lang::En;
-    }
-    match_tag(&String::from_utf16_lossy(&buf[..n as usize - 1]))
-}
-
-#[cfg(not(windows))]
 fn system_lang() -> Lang {
     for var in ["LC_ALL", "LC_MESSAGES", "LANG"] {
         if let Ok(val) = std::env::var(var) {

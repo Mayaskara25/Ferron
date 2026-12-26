@@ -16,7 +16,7 @@ use gpui::*;
 use rf_core::format;
 use rf_core::transfer::{self as xfer, Outcome, Ring, Stage, Strip};
 use rf_ui::{FluentBuilder as _, h_flex, v_flex};
-use rf_win::fastcopy::Resolve;
+use rf_linux::fastcopy::Resolve;
 
 use crate::settings::TransferProgress;
 use crate::status_center::{OpPhase, OpView, Ops, RingState};
@@ -752,7 +752,7 @@ mod tests {
     #[test]
     fn exactly_the_answer_the_setting_names_is_highlighted() {
         use crate::settings::ConflictPrimary as C;
-        use rf_win::fastcopy::Resolve as R;
+        use rf_linux::fastcopy::Resolve as R;
         for (chosen, want) in [(C::KeepBoth, R::KeepBoth), (C::Replace, R::Replace), (C::Skip, R::Skip)] {
             let lit: Vec<R> = [R::Replace, R::Skip, R::KeepBoth].into_iter().filter(|r| is_primary(r, chosen)).collect();
             assert_eq!(lit, vec![want], "{chosen:?}");

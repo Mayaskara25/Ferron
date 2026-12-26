@@ -107,7 +107,7 @@ pub fn set_busy(letter: Option<char>, cx: &mut App) {
 
 /// Removes from the stopped list every drive letter that is present among the active drives again (a replugged or reconnected
 /// drive), so its greyed disconnected row goes away once the drive is back.
-pub fn retain_present(active: &[rf_win::drives::Drive], cx: &mut App) {
+pub fn retain_present(active: &[rf_linux::drives::Drive], cx: &mut App) {
     if !cx.has_global::<StoppedDrives>() {
         return;
     }

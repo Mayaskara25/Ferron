@@ -251,7 +251,7 @@ impl FolderView {
             .fold(0., f32::max);
         // git: the states this folder's items have now (a new state is a new status, and the column is measured again)
         let git_w = match (&self.git, dir) {
-            (Some(g), Some(d)) => rf_win::git::states_in(g, d).into_iter().map(|s| width(super::git_label(s), sm)).fold(0., f32::max),
+            (Some(g), Some(d)) => rf_linux::git::states_in(g, d).into_iter().map(|s| width(super::git_label(s), sm)).fold(0., f32::max),
             _ => 0.,
         };
         let sort_number = ["1", "2", "3"].iter().map(|n| width(n, px(10.))).fold(0., f32::max);

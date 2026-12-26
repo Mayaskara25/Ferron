@@ -99,7 +99,7 @@ pub(crate) fn takes_drops(path: &Path) -> bool {
     {
         return yes;
     }
-    let yes = rf_win::fileactions::has_drop_handler(path);
+    let yes = rf_linux::fileactions::has_drop_handler(path);
     seen.insert(ext, (yes, Instant::now()));
     yes
 }
@@ -111,7 +111,7 @@ pub(crate) fn launch(program: PathBuf, arguments: Vec<Arg>, folder: Option<PathB
     use std::os::windows::process::CommandExt as _;
     let uses_paths = arguments.iter().any(|a| matches!(a, Arg::Path(_)));
     let (exe, existing, working_dir) = if program.extension().is_some_and(|e| e.eq_ignore_ascii_case("lnk")) {
-        let shortcut = rf_win::shortcut::resolve(&program)?;
+        let shortcut = rf_linux::shortcut::resolve(&program)?;
         if shortcut.target.is_dir() {
             return Ok(Some(shortcut.target));
         }
@@ -119,7 +119,7 @@ pub(crate) fn launch(program: PathBuf, arguments: Vec<Arg>, folder: Option<PathB
     } else {
         (program, Vec::new(), None)
     };
-    anyhow::ensure!(exe.is_absolute() && accepts_program(&exe) && rf_win::runfind::is_program_file(&exe),
+    anyhow::ensure!(exe.is_absolute() && accepts_program(&exe) && rf_linux::runfind::is_program_file(&exe),
         "{}", tx("Program bulunamadı.", "Program not found."));
     // Command can quote paths for an executable or a batch file. Explicit shell command
     // evaluation has its own syntax and must not interpret characters from filenames: cmd gets
@@ -163,7 +163,7 @@ pub(crate) fn launch(program: PathBuf, arguments: Vec<Arg>, folder: Option<PathB
     }
     // (a console program dropped on from the desktop showed nothing: issue 5824)
     #[cfg(windows)]
-    rf_win::stdhandles::drop_null_std_handles();
+    rf_linux::stdhandles::drop_null_std_handles();
     command.spawn()?;
     Ok(None)
 }
@@ -218,7 +218,7 @@ mod tests {
         let shortcut = dir.join("receive.lnk");
         std::fs::write(&input, "test data").unwrap();
         std::fs::write(&batch, b"@copy /Y \"%~1\" \"%~dp0copied.txt\" >nul\r\n").unwrap();
-        rf_win::shortcut::create(&shortcut, &batch).unwrap();
+        rf_linux::shortcut::create(&shortcut, &batch).unwrap();
         assert_eq!(launch(shortcut, vec![Arg::Path(input.into_os_string())], None).unwrap(), None);
         let until = std::time::Instant::now() + std::time::Duration::from_secs(4);
         let copied = loop {

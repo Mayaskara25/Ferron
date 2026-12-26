@@ -1,7 +1,7 @@
 //! The sync status of a cloud folder's items (the Status column, and the mark beside the name while the column is off), as File
 //! Explorer shows it: icons, with their text in the tooltip.
 //!
-//! The entry's attributes give a first answer at once; Windows' own (`rf_win::syncstatus`) replaces it when it is in. Only the rows
+//! The entry's attributes give a first answer at once; Windows' own (`rf_linux::syncstatus`) replaces it when it is in. Only the rows
 //! drawn are asked, off this thread, the last ones drawn first: an item takes about 10 ms with OneDrive.
 //!
 //! The end of an upload changes nothing on the disk that the folder watcher could see (measured with OneDrive: an edited file has the
@@ -185,7 +185,7 @@ impl FolderView {
                 };
                 let strings: Vec<String> = names.iter().map(|n| n.to_string()).collect();
                 let stop = cancel.clone();
-                let got = cx.background_spawn(async move { rf_win::syncstatus::read(&dir, strings, stop) }).await;
+                let got = cx.background_spawn(async move { rf_linux::syncstatus::read(&dir, strings, stop) }).await;
                 if cancel.load(Ordering::Relaxed) {
                     return;
                 }

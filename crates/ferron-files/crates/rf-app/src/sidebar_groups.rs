@@ -195,7 +195,7 @@ pub fn delete_dialog(name: String, window: &mut Window, cx: &mut App) {
 pub fn add_dropped(name: String, paths: Vec<PathBuf>, cx: &mut App) {
     cx.spawn(async move |cx| {
         let dirs: Vec<PathBuf> =
-            cx.background_spawn(async move { paths.into_iter().filter(|p| !rf_win::ftp::is_remote(p) && p.is_dir()).collect() }).await;
+            cx.background_spawn(async move { paths.into_iter().filter(|p| !rf_linux::ftp::is_remote(p) && p.is_dir()).collect() }).await;
         if !dirs.is_empty() {
             let _ = cx.update(|cx| update(cx, |g| {
                 add_folders(g, &name, &dirs);

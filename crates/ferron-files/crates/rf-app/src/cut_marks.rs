@@ -9,7 +9,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use rf_win::fileops::Transfer;
+use rf_linux::fileops::Transfer;
 
 struct Marks {
     paths: HashSet<PathBuf>,
@@ -32,7 +32,7 @@ pub fn written(paths: &[PathBuf]) {
         && marks.seq.is_none()
         && paths.iter().all(|p| marks.paths.contains(p))
     {
-        marks.seq = Some(rf_win::clipboard::sequence());
+        marks.seq = Some(rf_linux::clipboard::sequence());
     }
 }
 
@@ -41,7 +41,7 @@ pub fn any() -> bool {
     let mut m = MARKS.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(marks) = m.as_ref()
         && let Some(seq) = marks.seq
-        && seq != rf_win::clipboard::sequence()
+        && seq != rf_linux::clipboard::sequence()
     {
         *m = None;
     }
@@ -61,7 +61,7 @@ pub fn cancel() -> bool {
         let mut m = MARKS.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(marks) = m.as_ref()
             && let Some(seq) = marks.seq
-            && seq != rf_win::clipboard::sequence()
+            && seq != rf_linux::clipboard::sequence()
         {
             *m = None;
         }
@@ -98,10 +98,10 @@ fn forget(paths: &[PathBuf]) {
 /// thread. Reading the clipboard inside the job also covers a cut whose write is still queued ahead of it on the same
 /// thread, and one changed in between.
 fn empty_if_cut(paths: Vec<PathBuf>) {
-    rf_win::sta::run_clipboard(move |owner| {
-        let clip = rf_win::clipboard::get_files(owner).map_err(|e| log::warn!("clipboard: {e:#}")).ok().flatten();
+    rf_linux::sta::run_clipboard(move |owner| {
+        let clip = rf_linux::clipboard::get_files(owner).map_err(|e| log::warn!("clipboard: {e:#}")).ok().flatten();
         if clip.is_some_and(|(clip, kind)| is_our_cut(&clip, kind, &paths))
-            && let Err(e) = rf_win::clipboard::clear(owner)
+            && let Err(e) = rf_linux::clipboard::clear(owner)
         {
             log::warn!("clipboard: {e:#}");
         }

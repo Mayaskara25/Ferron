@@ -55,7 +55,7 @@ fn host_file(settings: &crate::settings::Settings, data: &Path, me: Option<&Path
 pub fn register_host_with(settings: &crate::settings::Settings) {
     let (Some(exe), Some(data)) = (crate::addons::program(ID), data_dir()) else { return };
     let Some(dir) = exe.parent() else { return };
-    let me = std::env::current_exe().ok().map(|e| rf_win::package::launch_path(&e));
+    let me = std::env::current_exe().ok().map(|e| rf_linux::package::launch_path(&e));
     let host = host_file(settings, &data, me.as_deref());
     let _ = std::fs::write(dir.join("host.json"), serde_json::to_vec_pretty(&host).unwrap_or_default());
     let origins: Vec<String> = EXTENSION_IDS.iter().map(|id| format!("chrome-extension://{id}/")).collect();
@@ -231,14 +231,14 @@ fn torrent_notice(gid: &str, title: &str, name: &str, watch: Option<(PathBuf, St
     let tag = format!("hd-{gid}");
     let mut buttons = Vec::new();
     if watch.is_some() {
-        buttons.push(rf_win::toast_post::Button { label: crate::t!("İzle").to_string(), argument: "watch".into() });
+        buttons.push(rf_linux::toast_post::Button { label: crate::t!("İzle").to_string(), argument: "watch".into() });
     }
     if done.is_some() {
-        buttons.push(rf_win::toast_post::Button { label: crate::t!("Klasörde göster").to_string(), argument: "show".into() });
+        buttons.push(rf_linux::toast_post::Button { label: crate::t!("Klasörde göster").to_string(), argument: "show".into() });
     }
     let launch = if watch.is_some() { "watch" } else if done.is_some() { "show" } else { "" };
-    let toast = rf_win::toast_post::Toast { tag: &tag, title, lines: &[name], launch, buttons: &buttons, stays: false };
-    let r = rf_win::toast_post::show(crate::installer::APP_ID, &toast, move |arg| match arg.as_str() {
+    let toast = rf_linux::toast_post::Toast { tag: &tag, title, lines: &[name], launch, buttons: &buttons, stays: false };
+    let r = rf_linux::toast_post::show(crate::installer::APP_ID, &toast, move |arg| match arg.as_str() {
         "watch" => {
             if let Some((p, live, file)) = &watch {
                 // hyperdownload's own player when it has one, else DirectLook (this runs on Windows' thread: no app context here)
@@ -609,7 +609,7 @@ pub fn download_source(source: Source, dir: PathBuf, cx: &mut gpui::App) {
     let id = crate::status_center::start_with_id(
         cx,
         title,
-        move |t: Arc<rf_win::fileops::Tracker>| {
+        move |t: Arc<rf_linux::fileops::Tracker>| {
             let card = card_of_thread;
             let rpc = match connect() {
                 Ok(r) => r,

@@ -1,5 +1,5 @@
 //! What happens when the last main window is gone: the app ends, or stays in the notification area. Also looked at again when a
-//! second launch's request (see `rf_win::handover`) held back a quit and then left no window open (GitHub issue 15).
+//! second launch's request (see `rf_linux::handover`) held back a quit and then left no window open (GitHub issue 15).
 
 use gpui::App;
 
@@ -24,7 +24,7 @@ fn log_gpu(when: &str) {
     if std::env::var_os("RUSTYFILES_GPU_LOG").is_none() {
         return;
     }
-    match rf_win::memory::gpu_memory() {
+    match rf_linux::memory::gpu_memory() {
         Some(g) => log::info!("{when}: dedicated {} MB, shared {} MB", mb(g.dedicated), mb(g.shared)),
         None => log::info!("{when}: DXGI would not say"),
     }
@@ -98,7 +98,7 @@ pub(crate) fn settle(cx: &mut App, switcher_preview: bool) {
                 let still_idle = cx.update(|cx| !crate::workspace::any_main_window(cx) && !crate::shell::desktop::window_open(cx));
                 if still_idle {
                     log_gpu("gpu: 20 s in the tray, before the working set trim");
-                    cx.background_executor().spawn(async { rf_win::memory::trim_working_set() }).await;
+                    cx.background_executor().spawn(async { rf_linux::memory::trim_working_set() }).await;
                     log_gpu("gpu: 20 s in the tray, after the working set trim");
                 }
             })

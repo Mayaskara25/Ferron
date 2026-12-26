@@ -38,7 +38,7 @@ pub enum MenuIcon {
     Image(Arc<RenderImage>),
     /// A monochrome shell mask (1-bit check-mark bitmap such as 7-Zip's logo), tinted in the
     /// menu's text colour when drawn so it fits both light and dark themes (issue 397).
-    Mask(Arc<rf_win::ctxmenu::ShellIcon>),
+    Mask(Arc<rf_linux::ctxmenu::ShellIcon>),
     /// A colored dot (tags).
     Dot(Hsla),
 }
@@ -574,16 +574,16 @@ pub fn current(window: &Window, cx: &App) -> Option<Entity<MenuView>> {
 
 /// The screen rectangle of a window of ours (device px); `None` when it is gone.
 #[cfg(windows)]
-fn screen_rect(w: AnyWindowHandle, cx: &mut App) -> Option<rf_win::dock::layout::Rect> {
+fn screen_rect(w: AnyWindowHandle, cx: &mut App) -> Option<rf_linux::dock::layout::Rect> {
     let hwnd = w.update(cx, |_, window, _| crate::look::window::hwnd_of(window)).ok()?;
     let mut r = windows::Win32::Foundation::RECT::default();
     // SAFETY: a plain read of a window's rectangle.
     unsafe { windows::Win32::UI::WindowsAndMessaging::GetWindowRect(windows::Win32::Foundation::HWND(hwnd as *mut _), &mut r).ok()? };
-    Some(rf_win::dock::layout::Rect { left: r.left, top: r.top, right: r.right, bottom: r.bottom })
+    Some(rf_linux::dock::layout::Rect { left: r.left, top: r.top, right: r.right, bottom: r.bottom })
 }
 
 #[cfg(not(windows))]
-fn screen_rect(_w: AnyWindowHandle, _cx: &mut App) -> Option<rf_win::dock::layout::Rect> {
+fn screen_rect(_w: AnyWindowHandle, _cx: &mut App) -> Option<rf_linux::dock::layout::Rect> {
     None
 }
 
@@ -608,8 +608,8 @@ fn front_is_ours() -> bool {
 /// pop-up of ours that loses the foreground to it stays, to be in the picture, as Windows' own menus and the dock's panels do
 /// (`dock::panel::watch_once`); it closed, and so could never be in a screenshot.
 pub(crate) fn capture_in_front() -> bool {
-    let fg = rf_win::dock::foreground_root();
-    fg != 0 && rf_win::dock::fullscreen::is_capture_overlay(fg)
+    let fg = rf_linux::dock::foreground_root();
+    fg != 0 && rf_linux::dock::fullscreen::is_capture_overlay(fg)
 }
 
 /// `observe_window_activation` for a pop-up of ours that goes when its window stops being the active one: `lost` runs then. Under a
@@ -624,7 +624,7 @@ pub(crate) fn observe_lost<T: 'static>(window: &mut Window, cx: &mut Context<T>,
         }
         // (no window in front: the foreground is changing hands, perhaps to the overlay; the next look, one ORPHAN_LOOK later, decides,
         // and a foreground that is still none then, UAC's secure desktop, is no capture)
-        if rf_win::dock::foreground_root() != 0 && !capture_in_front() {
+        if rf_linux::dock::foreground_root() != 0 && !capture_in_front() {
             lost(this, window, cx);
             return;
         }
@@ -662,7 +662,7 @@ fn menu_put_away(passive: bool, outside: bool, front_is_ours: bool, open_ms: u64
     if passive {
         outside
     } else {
-        rf_win::dock::panel::menu_orphaned(outside, front_is_ours, open_ms)
+        rf_linux::dock::panel::menu_orphaned(outside, front_is_ours, open_ms)
     }
 }
 
@@ -670,7 +670,7 @@ fn menu_put_away(passive: bool, outside: bool, front_is_ours: bool, open_ms: u64
 /// never got the foreground is never told that it lost it). A look every [`ORPHAN_LOOK`] while this menu is the open one; nothing
 /// runs once it is closed.
 fn watch_orphan(view: Entity<MenuView>, cx: &mut App) {
-    use rf_win::dock::panel as geo;
+    use rf_linux::dock::panel as geo;
     let opened = Instant::now();
     cx.spawn(async move |cx| {
         let mut was_down = geo::any_button_down();
@@ -771,7 +771,7 @@ fn close_inner(restore_window: bool, window: &mut Window, cx: &mut App) {
                     })
                     .unwrap_or(0);
                 if hwnd != 0 {
-                    cx.spawn(async move |_| rf_win::window::bring_to_front_quietly(hwnd)).detach();
+                    cx.spawn(async move |_| rf_linux::window::bring_to_front_quietly(hwnd)).detach();
                 }
             }
             AfterClose::Restore | AfterClose::RefreshMain => {
@@ -835,7 +835,7 @@ fn run_in_main(run: Run, window: &mut Window, cx: &mut App) {
                 if should_reactivate_menu_owner(host(cx).is_some(), &before, &now, passive) {
                     let hwnd = main.update(cx, |_, window, _| crate::look::window::hwnd_of(window)).unwrap_or(0);
                     if hwnd != 0 {
-                        cx.spawn(async move |_| rf_win::window::bring_to_front_quietly(hwnd)).detach();
+                        cx.spawn(async move |_| rf_linux::window::bring_to_front_quietly(hwnd)).detach();
                     }
                 }
             });
@@ -905,7 +905,7 @@ fn open_level(
     // Settings › "ClearType text": an opaque menu's window is opaque too, and Windows rounds its corners. Only Windows 11 rounds a
     // window's corners: on Windows 10 that opaque square window showed its four corners white around the rounded panel (issue 4333),
     // so there the menu keeps the transparent window whose corners clear, as the flyouts do.
-    let os_corners = crate::settings::solid_cleartype() && rf_win::osver::build() >= 22000;
+    let os_corners = crate::settings::solid_cleartype() && rf_linux::osver::build() >= 22000;
     let opts = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         display_id: display,
@@ -929,20 +929,20 @@ fn open_level(
         // DWM faded the new window in over the list although its menu was already on the screen: the menu flickered when the
         // shell's rows came after it had opened (issue 5499).
         if replaces {
-            rf_win::window::set_no_transitions(hwnd);
+            rf_linux::window::set_no_transitions(hwnd);
         }
         if surface == Popup::Card && os_corners {
-            rf_win::window::set_rounded_no_border(hwnd);
+            rf_linux::window::set_rounded_no_border(hwnd);
         }
         if passive {
             // a passive menu stands over a full-screen program: a click must reach the menu without
             // activating its window and taking the foreground at the press
-            rf_win::window::answer_no_activate(hwnd);
+            rf_linux::window::answer_no_activate(hwnd);
         }
         crate::glass::keep_out_of_capture(hwnd);
         // A submenu never takes the focus, and Windows draws an inactive window's Acrylic flat grey.
         if !focus {
-            rf_win::window::look_active(hwnd);
+            rf_linux::window::look_active(hwnd);
         }
         cx.new(|cx| LevelView::new(view, level, surface, dark, passive, w, cx))
     });
@@ -1072,7 +1072,7 @@ fn cached_bgra_image(
     Some(img)
 }
 
-pub fn shell_icon(icon: &rf_win::ctxmenu::ShellIcon, cx: &mut App) -> Option<Arc<RenderImage>> {
+pub fn shell_icon(icon: &rf_linux::ctxmenu::ShellIcon, cx: &mut App) -> Option<Arc<RenderImage>> {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
     (icon.width, icon.height, false).hash(&mut h);
@@ -1082,7 +1082,7 @@ pub fn shell_icon(icon: &rf_win::ctxmenu::ShellIcon, cx: &mut App) -> Option<Arc
 
 /// Converts a shell context-menu icon into a [`MenuIcon`]: monochrome 1-bit masks keep their mask
 /// so they are tinted in the active menu palette's text colour when drawn (issue 397).
-pub fn shell_menu_icon(icon: &rf_win::ctxmenu::ShellIcon, cx: &mut App) -> MenuIcon {
+pub fn shell_menu_icon(icon: &rf_linux::ctxmenu::ShellIcon, cx: &mut App) -> MenuIcon {
     if icon.monochrome {
         MenuIcon::Mask(Arc::new(icon.clone()))
     } else {
@@ -1108,7 +1108,7 @@ fn tint_monochrome_bgra(mask_bgra: &[u8], color: Hsla) -> Vec<u8> {
     out
 }
 
-fn shell_mask_image(icon: &rf_win::ctxmenu::ShellIcon, color: Hsla, cx: &mut App) -> Option<Arc<RenderImage>> {
+fn shell_mask_image(icon: &rf_linux::ctxmenu::ShellIcon, color: Hsla, cx: &mut App) -> Option<Arc<RenderImage>> {
     use std::hash::{Hash, Hasher};
     let c: gpui::Rgba = color.into();
     let ch = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;

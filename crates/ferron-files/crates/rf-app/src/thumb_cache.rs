@@ -8,7 +8,7 @@
 //! a disk, and nothing waits.
 //!
 //! THE DISK PART: finished thumbnails are also kept in files of rustyfiles' own under its data
-//! folder (`rf_win::thumb_disk`, written and read by the thumbnail workers, never on the interface
+//! folder (`rf_linux::thumb_disk`, written and read by the thumbnail workers, never on the interface
 //! thread), so that a folder opened again, or after a restart, reads its pictures instead of making
 //! them. This module only shows it: the switch, its limit, its size as the last background look found
 //! it, and the clear, which hands the deleting to a thread of its own.
@@ -106,7 +106,7 @@ pub fn clear_all(cx: &mut App) -> Cleared {
     let total = clear_memory(cx);
     cx.default_global::<Registry>().last_clear = Some(total);
     // our own thumbnail files too (on a thread of its own: there can be tens of thousands)
-    rf_win::thumb_disk::clear_async(crate::settings::local_data_dir().map(|d| d.join("thumbcache")));
+    rf_linux::thumb_disk::clear_async(crate::settings::local_data_dir().map(|d| d.join("thumbcache")));
     total
 }
 
@@ -119,7 +119,7 @@ pub fn cards(p: &Palette, s: &Settings, cx: &App) -> Vec<AnyElement> {
         // (each window has its own cache with its own share of the limit: the sum can pass it)
         now = format!("{now} · {caches} {}", t!("önbellek toplamı"));
     }
-    if let Some((files, disk_bytes)) = rf_win::thumb_disk::usage().filter(|_| s.thumb_disk_cache) {
+    if let Some((files, disk_bytes)) = rf_linux::thumb_disk::usage().filter(|_| s.thumb_disk_cache) {
         now = format!("{now}. {}: {} {} · {}", t!("Diskte"), files, t!("dosya"), rf_core::format::size(disk_bytes));
     }
     if let Some(c) = cx.try_global::<Registry>().and_then(|r| r.last_clear) {

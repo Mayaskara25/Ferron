@@ -11,7 +11,7 @@ use rf_ui::{Icon, IconName as L, tokens::icon};
 use gpui::*;
 use rf_ui::{FluentBuilder as _, h_flex, v_flex};
 use parking_lot::Mutex;
-use rf_win::bench::{App as BenchApp, AppKind, Machine, OpenResult};
+use rf_linux::bench::{App as BenchApp, AppKind, Machine, OpenResult};
 
 use crate::bench::{AppRuns, OpenResults, OpenTest, Progress, Results};
 use crate::settings::{self, Settings};
@@ -47,7 +47,7 @@ impl Global for State {}
 
 fn state(cx: &mut App) -> &mut State {
     if !cx.has_global::<State>() {
-        let detected = rf_win::bench::detect();
+        let detected = rf_linux::bench::detect();
         cx.set_global(State {
             detected,
             machine: None,
@@ -62,7 +62,7 @@ fn state(cx: &mut App) -> &mut State {
         });
         // the machine line reads the registry and asks the disk: not on the UI thread
         cx.spawn(async move |cx| {
-            let m = cx.background_spawn(async { rf_win::bench::machine(&crate::bench::bench_dir()) }).await;
+            let m = cx.background_spawn(async { rf_linux::bench::machine(&crate::bench::bench_dir()) }).await;
             cx.update(|cx| {
                 cx.global_mut::<State>().machine = Some(m);
                 cx.refresh_windows();
@@ -502,7 +502,7 @@ fn enc(s: &str) -> String {
 
 fn open_url(url: String) {
     std::thread::spawn(move || {
-        let _ = rf_win::shell::open(std::path::Path::new(&url));
+        let _ = rf_linux::shell::open(std::path::Path::new(&url));
     });
 }
 
@@ -748,16 +748,16 @@ fn copy_picture(window: &Window, cx: &mut App) {
     let svg = card_svg(&r);
     // drawn off the UI thread: the first drawing also reads the system's fonts, which took long enough to freeze the window
     cx.spawn(async move |cx| {
-        let pic = cx.background_executor().spawn(async move { rf_win::bench::render_card(&svg, 1.0, crate::brand::FONTS) }).await;
+        let pic = cx.background_executor().spawn(async move { rf_linux::bench::render_card(&svg, 1.0, crate::brand::FONTS) }).await;
         let _ = cx.update(|cx| match pic {
             Ok(pic) => {
                 // also kept as a file next to the results, for attaching
                 let path = crate::bench::bench_dir().join("rustyfiles-speed-test.png");
                 let _ = std::fs::write(&path, &pic.png);
                 #[cfg(windows)]
-                let ok = owner.is_some_and(|h| rf_win::clipboard::set_image(windows::Win32::Foundation::HWND(h as *mut _), pic.width, pic.height, &pic.rgba, &pic.png).is_ok());
+                let ok = owner.is_some_and(|h| rf_linux::clipboard::set_image(windows::Win32::Foundation::HWND(h as *mut _), pic.width, pic.height, &pic.rgba, &pic.png).is_ok());
                 #[cfg(not(windows))]
-                let ok = rf_win::clipboard::set_image(owner.unwrap_or(0), pic.width, pic.height, &pic.rgba, &pic.png).is_ok();
+                let ok = rf_linux::clipboard::set_image(owner.unwrap_or(0), pic.width, pic.height, &pic.rgba, &pic.png).is_ok();
                 note(if ok { t!("Sonuç kartı panoya kopyalandı") } else { t!("Panoya kopyalanamadı") }, cx);
             }
             Err(e) => {
@@ -774,11 +774,11 @@ fn save_picture(cx: &mut App) {
     let Some(r) = state(cx).results.clone() else { return };
     let svg = card_svg(&r);
     std::thread::spawn(move || {
-        let Ok(pic) = rf_win::bench::render_card(&svg, 1.0, crate::brand::FONTS) else { return };
-        let dir = rf_win::known::KnownFolder::Downloads.path().unwrap_or_else(std::env::temp_dir);
-        let path = rf_win::fileops::unique_name(&dir, "rustyfiles speed test", ".png");
+        let Ok(pic) = rf_linux::bench::render_card(&svg, 1.0, crate::brand::FONTS) else { return };
+        let dir = rf_linux::known::KnownFolder::Downloads.path().unwrap_or_else(std::env::temp_dir);
+        let path = rf_linux::fileops::unique_name(&dir, "rustyfiles speed test", ".png");
         if std::fs::write(&path, &pic.png).is_ok() {
-            let _ = rf_win::shell::open(&path);
+            let _ = rf_linux::shell::open(&path);
         }
     });
     note(t!("Kart İndirilenler klasörüne kaydedildi"), cx);
@@ -1295,7 +1295,7 @@ mod tests {
         let pid = hot.runs[0].pid;
         std::thread::sleep(std::time::Duration::from_millis(500));
         assert!(std::process::Command::new("tasklist").args(["/FI", &format!("PID eq {pid}"), "/NH"]).output().map(|o| !String::from_utf8_lossy(&o.stdout).contains("rustyfiles")).unwrap(), "the background copy was ended");
-        let pic = rf_win::bench::render_card(&super::card_svg(&r), 1.0, crate::brand::FONTS).unwrap();
+        let pic = rf_linux::bench::render_card(&super::card_svg(&r), 1.0, crate::brand::FONTS).unwrap();
         std::fs::write(std::env::temp_dir().join("rf-bench-card-background.png"), &pic.png).unwrap();
     }
 
@@ -1307,11 +1307,11 @@ mod tests {
     #[test]
     #[ignore]
     fn quick_versus() {
-        use rf_win::bench::AppKind;
+        use rf_linux::bench::AppKind;
         let last = crate::bench::bench_dir().join("results.json");
         let kept = std::fs::read(&last).ok();
         let mut apps = vec![crate::bench::rustyfiles_app(), crate::bench::rustyfiles_warm_app()];
-        apps.extend(rf_win::bench::detect().into_iter().filter(|a| matches!(a.kind, AppKind::Explorer | AppKind::Arke)));
+        apps.extend(rf_linux::bench::detect().into_iter().filter(|a| matches!(a.kind, AppKind::Explorer | AppKind::Arke)));
         let plan = crate::bench::Plan { apps, open: vec![crate::bench::OpenTest::Files100k], copy: false, engines: false };
         let r = crate::bench::run(&plan, &|_| {}, &std::sync::atomic::AtomicBool::new(false)).unwrap();
         match kept {
@@ -1324,7 +1324,7 @@ mod tests {
             let runs: Vec<String> = a.runs.iter().map(|x| format!("{:.0}{}", x.settled_ms, if x.shared { "*" } else { "" })).collect();
             eprintln!("{:?} {:?}: median {:?} ms, memory {:?} MB, runs [{}] {:?}", a.app, a.version, a.median().map(|m| m.settled_ms.round()), a.median().map(|m| m.private_ws >> 20), runs.join(", "), a.error);
         }
-        let pic = rf_win::bench::render_card(&super::card_svg(&r), 1.0, crate::brand::FONTS).unwrap();
+        let pic = rf_linux::bench::render_card(&super::card_svg(&r), 1.0, crate::brand::FONTS).unwrap();
         std::fs::write(std::env::temp_dir().join("rf-bench-card-quick.png"), &pic.png).unwrap();
     }
 
@@ -1333,7 +1333,7 @@ mod tests {
     fn card_renders() {
         for (name, r) in [("rf-bench-card.png", crate::bench::last_results().filter(|r| !r.open.is_empty())), ("rf-bench-card-sample.png", Some(sample()))] {
             let Some(r) = r else { continue };
-            let pic = rf_win::bench::render_card(&super::card_svg(&r), 1.0, crate::brand::FONTS).unwrap();
+            let pic = rf_linux::bench::render_card(&super::card_svg(&r), 1.0, crate::brand::FONTS).unwrap();
             assert_eq!((pic.width, pic.height), (1200, 675));
             std::fs::write(std::env::temp_dir().join(name), &pic.png).unwrap();
         }
@@ -1342,7 +1342,7 @@ mod tests {
     /// Results with every part of the card filled (numbers of a real run, rounded).
     fn sample() -> crate::bench::Results {
         use crate::bench::{AppRuns, Engines, OpenResults, OpenTest, Results, Versus};
-        use rf_win::bench::{AppKind, Machine, OpenResult};
+        use rf_linux::bench::{AppKind, Machine, OpenResult};
         let run = |ms: f64, mb: u64| OpenResult { settled_ms: ms, private_ws: mb << 20, ..Default::default() };
         let apps = [(AppKind::Rustyfiles, 211.0, 62), (AppKind::Explorer, 1148.0, 87), (AppKind::DoubleCommander, 1395.0, 140), (AppKind::Arke, 358.0, 64), (AppKind::ExplorerPlusPlus, 14913.0, 226)]
             .into_iter()

@@ -1,5 +1,5 @@
 //! The converter's document family in the app: Markdown / HTML / TXT into PDF and DOCX, DOCX / EPUB / ODT into text, Markdown and
-//! HTML, pictures into a PDF, the pages of a PDF into pictures. The work is `rf_convert` (pure) and `rf_win::convert_documents`
+//! HTML, pictures into a PDF, the pages of a PDF into pictures. The work is `rf_convert` (pure) and `rf_linux::convert_documents`
 //! (decoding, Windows' PDF engine); this file is the Status Center jobs, the options dialogs and the menu's questions of which
 //! selection gets which targets. Every job runs on a worker thread, shows its progress by files, can be cancelled, and says what a
 //! conversion could not keep beside its title when it ends.
@@ -69,7 +69,7 @@ impl Report {
 
 /// Runs `work` as a Status Center job titled `title`. The new files are in `dirs`: the panes showing them read them again at the end.
 /// A failed file is said as for the pictures; what could not be kept is added to the card's title.
-fn job(cx: &mut App, title: String, dirs: Vec<PathBuf>, work: impl FnOnce(&Arc<rf_win::fileops::Tracker>) -> anyhow::Result<Report> + Send + 'static) {
+fn job(cx: &mut App, title: String, dirs: Vec<PathBuf>, work: impl FnOnce(&Arc<rf_linux::fileops::Tracker>) -> anyhow::Result<Report> + Send + 'static) {
     let touched = Arc::new(Mutex::new(rf_core::touched::Touched::default()));
     let for_worker = touched.clone();
     let for_done = touched;
@@ -144,7 +144,7 @@ pub fn convert_pictures_to_pdf(cx: &mut App, sources: Vec<PathBuf>, options: Pic
         let mut report = Report::new();
         let progress = |done: u32, total: u32, name: &str| (t.on_progress)(total, done, Some(name.to_string()));
         if one_file {
-            match rf_win::convert_documents::pictures_to_pdf(&sources, &options, &t.cancel, &progress) {
+            match rf_linux::convert_documents::pictures_to_pdf(&sources, &options, &t.cancel, &progress) {
                 Ok(Some(made)) => {
                     for (path, why) in &made.skipped {
                         log::warn!("convert to PDF: {}: {why}", path.display());
@@ -159,7 +159,7 @@ pub fn convert_pictures_to_pdf(cx: &mut App, sources: Vec<PathBuf>, options: Pic
                 Err(e) => report.failed.push((named(&sources), format!("{e:#}"))),
             }
         } else {
-            let outcomes = rf_win::convert_documents::pictures_to_pdfs(&sources, &options, &t.cancel, &progress);
+            let outcomes = rf_linux::convert_documents::pictures_to_pdfs(&sources, &options, &t.cancel, &progress);
             report.complete = outcomes.len() == sources.len();
             for o in outcomes {
                 if let Err(e) = o.result {
@@ -179,7 +179,7 @@ pub fn convert_pdf_pages(cx: &mut App, sources: Vec<PathBuf>, format: PictureFor
     job(cx, title, dirs, move |t| {
         let mut report = Report::new();
         let progress = |done: u32, total: u32, name: &str| (t.on_progress)(total, done, Some(name.to_string()));
-        let outcomes = rf_win::convert_documents::pdf_pages(&sources, format, &options, dpi, &t.cancel, &progress);
+        let outcomes = rf_linux::convert_documents::pdf_pages(&sources, format, &options, dpi, &t.cancel, &progress);
         report.complete = outcomes.len() == sources.len() && !t.cancel.load(Ordering::Relaxed);
         for o in outcomes {
             if let Err(e) = o.result {

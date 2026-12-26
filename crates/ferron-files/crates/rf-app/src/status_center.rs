@@ -15,7 +15,7 @@ use gpui::*;
 use rf_ui::look::Popup;
 use rf_core::transfer::{self as xfer, OpStats, Outcome, Pace, Stage};
 use rf_ui::{FluentBuilder as _, h_flex, v_flex};
-use rf_win::fileops::{self, ByteProgress, Tracker, Transfer};
+use rf_linux::fileops::{self, ByteProgress, Tracker, Transfer};
 
 use crate::theme::{self, Palette};
 #[cfg(target_os = "linux")]
@@ -23,7 +23,7 @@ use crate::gpui_platform_windows;
 
 /// Progress text is usually a file name. The verifying label is the one piece of words the engine sends there so only that label goes through translation (#4425).
 fn progress_current(cur: String) -> String {
-    if cur == rf_win::fastcopy::VERIFYING {
+    if cur == rf_linux::fastcopy::VERIFYING {
         t!("Doğrulanıyor…").to_string()
     } else {
         cur
@@ -94,7 +94,7 @@ pub struct OpState {
 pub struct Question {
     count: usize,
     /// What the dialog lists, kept for "Seç…" on the strip or a card (the dialog is not opened until then).
-    list: Vec<rf_win::fastcopy::Conflict>,
+    list: Vec<rf_linux::fastcopy::Conflict>,
     reply: std::rc::Rc<std::cell::RefCell<Option<crate::conflict_dialog::Reply>>>,
 }
 
@@ -218,11 +218,11 @@ impl Global for OpsGlobal {}
 enum Ev {
     Progress(u32, u32, Option<String>),
     /// The copy thread asks about names that already exist and waits for the reply.
-    Ask(Vec<rf_win::fastcopy::Conflict>, crate::conflict_dialog::Reply),
+    Ask(Vec<rf_linux::fastcopy::Conflict>, crate::conflict_dialog::Reply),
     /// The work thread found items another program holds and waits for the "in use" window's answer (try again or not).
-    InUse(Vec<std::path::PathBuf>, rf_win::fileops::Held, std::sync::mpsc::Sender<bool>),
+    InUse(Vec<std::path::PathBuf>, rf_linux::fileops::Held, std::sync::mpsc::Sender<bool>),
     /// The copy thread found too little room in the folder (bytes needed, bytes free) and waits for the reply.
-    NoRoom(std::path::PathBuf, u64, u64, std::sync::mpsc::Sender<rf_win::fileops::NoRoom>),
+    NoRoom(std::path::PathBuf, u64, u64, std::sync::mpsc::Sender<rf_linux::fileops::NoRoom>),
     /// The work is other than the card says (see `Tracker::retitle`).
     Title(String),
     Done(Result<bool, String>),
@@ -316,8 +316,8 @@ impl Ops {
 
     /// What the taskbar buttons show: the running operations' progress, yellow when all are
     /// paused, red while a failure is unseen.
-    fn taskbar(&self) -> rf_win::taskbar_progress::State {
-        use rf_win::taskbar_progress::State;
+    fn taskbar(&self) -> rf_linux::taskbar_progress::State {
+        use rf_linux::taskbar_progress::State;
         let run: Vec<&OpState> = self.ops.iter().filter(|o| o.phase == OpPhase::Running).collect();
         let Some(v) = self.overall() else { return State::None };
         if run.iter().all(|o| o.total == 0) {
@@ -458,7 +458,7 @@ impl Ops {
     /// Answers operation `id`'s question for every name. Gives back the reply it took (the
     /// dialog showing it is taken away), or `None` when there was nothing to answer: no such
     /// operation, no question, or somebody answered first.
-    fn answered(&mut self, id: u64, r: rf_win::fastcopy::Resolve) -> Option<std::rc::Rc<std::cell::RefCell<Option<crate::conflict_dialog::Reply>>>> {
+    fn answered(&mut self, id: u64, r: rf_linux::fastcopy::Resolve) -> Option<std::rc::Rc<std::cell::RefCell<Option<crate::conflict_dialog::Reply>>>> {
         let q = self.ops.iter_mut().find(|o| o.id == id)?.question.take()?;
         let reply = q.reply.borrow_mut().take()?;
         let _ = reply.send(Some(vec![r; q.count]));
@@ -502,7 +502,7 @@ impl Ops {
     }
 
     /// The same answer for every name the copy asked about, from the strip or a card.
-    pub(crate) fn answer(&mut self, id: u64, r: rf_win::fastcopy::Resolve, cx: &mut Context<Self>) {
+    pub(crate) fn answer(&mut self, id: u64, r: rf_linux::fastcopy::Resolve, cx: &mut Context<Self>) {
         if let Some(reply) = self.answered(id, r) {
             // the dialog (if "Seç…" opened one) is answered by this: take it away
             cx.defer(move |cx| crate::conflict_dialog::dismiss_if(&reply, cx));
@@ -804,7 +804,7 @@ fn start_tracked(
     let rtx = tx.clone();
     let room_cancel = tracker.cancel.clone();
     tracker.no_room = Some(Box::new(move |folder, need, free| {
-        use rf_win::fileops::NoRoom;
+        use rf_linux::fileops::NoRoom;
         let (atx, arx) = std::sync::mpsc::channel();
         if rtx.unbounded_send(Ev::NoRoom(folder.to_path_buf(), need, free, atx)).is_err() {
             return NoRoom::Cancel;
@@ -825,7 +825,7 @@ fn start_tracked(
     std::thread::Builder::new()
         .name("rf-op".into())
         .spawn(move || {
-            rf_win::shell::ensure_com();
+            rf_linux::shell::ensure_com();
             // (a failure the shell's absence causes gets a sentence that says so: shellless.rs)
             let r = work(tracker).map_err(|e| crate::shellless::op_failure_text(&e));
             let _ = tx.unbounded_send(Ev::Done(r));
@@ -916,8 +916,8 @@ fn start_tracked(
                     continue;
                 };
                 let why = match held {
-                    rf_win::fileops::Held::Delete => t!("Başka bir programda açık olduğu için silinemiyor."),
-                    rf_win::fileops::Held::Move => t!("Başka bir programda açık olduğu için taşınamıyor."),
+                    rf_linux::fileops::Held::Delete => t!("Başka bir programda açık olduğu için silinemiyor."),
+                    rf_linux::fileops::Held::Move => t!("Başka bir programda açık olduğu için taşınamıyor."),
                 };
                 cx.spawn(async move |cx| {
                     let again = crate::ops::settle_in_use(items, why, true, w, cx).await;
@@ -1074,7 +1074,7 @@ fn paste_prompt_window(origin: AnyWindowHandle, cx: &App) -> Option<AnyWindowHan
 }
 
 /// Pastes the clipboard's VIRTUAL files into `dest`: files that exist only in the program that copied them, which hands their bytes
-/// over while they are written (`rf_win::vfiles`, which says what is written and what never is). A tracked operation like a copy:
+/// over while they are written (`rf_linux::vfiles`, which says what is written and what never is). A tracked operation like a copy:
 /// its progress is in bytes when the source told the sizes and in files when it did not, and it can be cancelled. Then `after` on
 /// the UI thread with the top-level items that arrived. Not into an archive.
 ///
@@ -1098,12 +1098,12 @@ pub(crate) fn paste_virtual_with_owner(
     let look_in = dest.clone();
     // (OLE wants a thread of its own, as the paste itself has)
     let _ = std::thread::Builder::new().name("rf-vfiles-clash".into()).spawn(move || {
-        let _ = tx.send(rf_win::vfiles::clipboard_clashes(&look_in).unwrap_or_default());
+        let _ = tx.send(rf_linux::vfiles::clipboard_clashes(&look_in).unwrap_or_default());
     });
     cx.spawn(async move |cx| {
         let clashes = rx.await.unwrap_or_default();
         let choice = if clashes.is_empty() {
-            Some(rf_win::vfiles::Clash::KeepBoth)
+            Some(rf_linux::vfiles::Clash::KeepBoth)
         } else {
             let asked = cx.update(|cx| {
                 let window = match paste_window {
@@ -1129,13 +1129,13 @@ pub(crate) fn paste_virtual_with_owner(
             });
             match asked {
                 Some(rx) => match rx.await {
-                    Ok(0) => Some(rf_win::vfiles::Clash::Replace),
-                    Ok(1) => Some(rf_win::vfiles::Clash::Skip),
-                    Ok(2) => Some(rf_win::vfiles::Clash::KeepBoth),
+                    Ok(0) => Some(rf_linux::vfiles::Clash::Replace),
+                    Ok(1) => Some(rf_linux::vfiles::Clash::Skip),
+                    Ok(2) => Some(rf_linux::vfiles::Clash::KeepBoth),
                     _ => None,
                 },
                 // (no window to ask in: nothing is written over)
-                None => Some(rf_win::vfiles::Clash::KeepBoth),
+                None => Some(rf_linux::vfiles::Clash::KeepBoth),
             }
         };
         if let Some(clash) = choice {
@@ -1149,7 +1149,7 @@ fn paste_virtual_as(
     cx: &mut App,
     paste_window: Option<AnyWindowHandle>,
     dest: std::path::PathBuf,
-    clash: rf_win::vfiles::Clash,
+    clash: rf_linux::vfiles::Clash,
     after: impl FnOnce(Vec<std::path::PathBuf>, &mut App) + 'static,
 ) {
     let title = format!("{}: {}", t!("Yapıştırılıyor"), short(&dest));
@@ -1160,7 +1160,7 @@ fn paste_virtual_as(
         cx,
         title,
         move |t| {
-            let got = rf_win::vfiles::paste_clipboard_with(
+            let got = rf_linux::vfiles::paste_clipboard_with(
                 &dest,
                 clash,
                 &mut |p| {
@@ -1319,7 +1319,7 @@ fn transfer_now(
     }
     // onto an FTP server: the server's own upload, folders with all they hold (Windows' FTP folder cannot be reached through its
     // engine, issue 223); a move deletes the local items once they are all up
-    if rf_win::ftp::is_remote(&dest) {
+    if rf_linux::ftp::is_remote(&dest) {
         let url = dest.to_string_lossy().replace('\\', "/");
         let title = format!("{}: {} → {}", t!("Kopyalanıyor"), named(&sources), short(&dest));
         let route = route_of(&sources, &dest);
@@ -1336,15 +1336,15 @@ fn transfer_now(
             move |t| {
                 noted.note(kind, &sources, &dest);
                 // (names already on the server are asked about first, as a copy on this PC asks: an upload wrote over them, #1716)
-                let there = rf_win::remote::list(&url)?;
-                let same = |a: &str, b: &str| rf_win::remote::same_name(&url, a, b);
-                let no_ask = |list: &[rf_win::fastcopy::Conflict]| Some(vec![rf_win::fastcopy::Resolve::KeepBoth; list.len()]);
-                let ask: &dyn Fn(&[rf_win::fastcopy::Conflict]) -> Option<Vec<rf_win::fastcopy::Resolve>> = match &t.ask {
+                let there = rf_linux::remote::list(&url)?;
+                let same = |a: &str, b: &str| rf_linux::remote::same_name(&url, a, b);
+                let no_ask = |list: &[rf_linux::fastcopy::Conflict]| Some(vec![rf_linux::fastcopy::Resolve::KeepBoth; list.len()]);
+                let ask: &dyn Fn(&[rf_linux::fastcopy::Conflict]) -> Option<Vec<rf_linux::fastcopy::Resolve>> = match &t.ask {
                     Some(ask) => ask,
                     None => &no_ask,
                 };
                 let Some(plan) = plan_upload(&sources, &dest, &there, &same, ask) else { return Ok(false) };
-                let Some(sent) = upload_planned(plan, &t.cancel, |s, name| rf_win::remote::upload_tree_as(s, &url, name))? else { return Ok(false) };
+                let Some(sent) = upload_planned(plan, &t.cancel, |s, name| rf_linux::remote::upload_tree_as(s, &url, name))? else { return Ok(false) };
                 // (a move takes away here only what went up: what was skipped stays)
                 if kind == Transfer::Move && !sent.is_empty() {
                     fileops::delete(&sent, false)?;
@@ -1364,8 +1364,8 @@ fn transfer_now(
     let title = format!("{verb}: {} → {}", named(&sources), short(&dest));
     let s = cx.global::<crate::settings::Settings>();
     let (fast, verify, limit, queue_one) = (s.fast_file_ops, s.copy_verify.engine(), u64::from(s.copy_speed_limit) << 20, s.copy_queue_one);
-    rf_win::fastcopy::DROP_WSL_ZONE.store(s.wsl_drop_zone, std::sync::atomic::Ordering::Relaxed);
-    rf_win::fastcopy::set_disk_overrides(s.copy_disk_kinds.iter().map(|(drive, kind)| (drive.clone(), *kind)).collect());
+    rf_linux::fastcopy::DROP_WSL_ZONE.store(s.wsl_drop_zone, std::sync::atomic::Ordering::Relaxed);
+    rf_linux::fastcopy::set_disk_overrides(s.copy_disk_kinds.iter().map(|(drive, kind)| (drive.clone(), *kind)).collect());
     let arrived = Arc::new(std::sync::Mutex::new(Vec::<std::path::PathBuf>::new()));
     let landed = arrived.clone();
     let top = dest.clone();
@@ -1404,9 +1404,9 @@ fn transfer_now(
         }) {
             return Ok(false);
         }
-        let _arriving = Arriving::bringing(&dest, &rf_win::wide::long_names(&sources));
+        let _arriving = Arriving::bringing(&dest, &rf_linux::wide::long_names(&sources));
         // (a drop names items past 260 characters by their short names: the pane they leave is found by the real ones, issue 4924)
-        let mut touched = rf_win::wide::long_names(&sources);
+        let mut touched = rf_linux::wide::long_names(&sources);
         touched.extend(sources.iter().filter(|s| s.to_string_lossy().contains('~')).cloned());
         noted.note(kind, &touched, &dest);
         t.set_verify(verify);
@@ -1416,7 +1416,7 @@ fn transfer_now(
         // (a phone's folder or an FTP server on either side: only Windows' engine reaches them; so does the drag of a remote
         // client that waits for Windows' engine to tell it where its empty stand-in folder was dropped)
         let r = if fast && !is_shell_name(&dest) && !sources.iter().any(|s| is_shell_name(s)) && !copy_hook_stand_ins(&sources, &std::env::temp_dir()) {
-            rf_win::fastcopy::transfer(kind, &sources, &dest, t.clone())
+            rf_linux::fastcopy::transfer(kind, &sources, &dest, t.clone())
         } else {
             fileops::transfer_tracked(kind, &sources, &dest, t.clone())
         };
@@ -1522,7 +1522,7 @@ struct Noted(Arc<std::sync::Mutex<rf_core::touched::Touched>>);
 impl Noted {
     /// Called on the worker, before it begins (it asks the system what kind of drives these are, which the UI thread must not wait for).
     fn note(&self, kind: Transfer, sources: &[std::path::PathBuf], dest: &Path) {
-        *self.0.lock().unwrap() = rf_core::touched::Touched::by_transfer(kind == Transfer::Move, sources, dest, mapped_drives(), rf_win::localized::is_network);
+        *self.0.lock().unwrap() = rf_core::touched::Touched::by_transfer(kind == Transfer::Move, sources, dest, mapped_drives(), rf_linux::localized::is_network);
     }
 
     /// [`Self::note`] for work that makes new items in `dirs` (an archive, what an archive held, converted pictures).
@@ -1532,18 +1532,18 @@ impl Noted {
 
     /// [`Self::note`] for a deletion.
     fn note_delete(&self, paths: &[std::path::PathBuf]) {
-        *self.0.lock().unwrap() = rf_core::touched::Touched::by_delete(paths, mapped_drives(), rf_win::localized::is_network);
+        *self.0.lock().unwrap() = rf_core::touched::Touched::by_delete(paths, mapped_drives(), rf_linux::localized::is_network);
     }
 }
 
 /// What work in `dirs` may have changed, for [`crate::workspace::reread_touched`] (see [`rf_core::touched::Touched::within`]). It asks
 /// the system what kind of drives these are: not on the UI thread.
 pub(crate) fn within(dirs: &[std::path::PathBuf]) -> rf_core::touched::Touched {
-    rf_core::touched::Touched::within(dirs, mapped_drives(), rf_win::localized::is_network)
+    rf_core::touched::Touched::within(dirs, mapped_drives(), rf_linux::localized::is_network)
 }
 
 fn mapped_drives() -> rf_core::touched::Mapped {
-    rf_core::touched::Mapped::new(rf_win::drives::mapped_drives())
+    rf_core::touched::Mapped::new(rf_linux::drives::mapped_drives())
 }
 
 /// A WSL distribution's folder and many network drives send no change notices: after Cut and Paste the moved files stayed in the pane
@@ -1613,7 +1613,7 @@ fn whole_path(p: &Path) -> Option<String> {
         return Some(folder.address().to_string_lossy().into_owned());
     }
     let text = p.to_string_lossy();
-    if rf_win::ftp::is_remote(p) {
+    if rf_linux::ftp::is_remote(p) {
         return Some(rf_core::history::redact_credentials(&text.replace('\\', "/")));
     }
     (!text.starts_with("::")).then(|| text.into_owned())
@@ -1735,7 +1735,7 @@ pub fn offer_resume(cx: &mut App) {
     let found = cx.background_spawn(async {
         // let the window settle first; the scan itself is a directory listing
         std::thread::sleep(std::time::Duration::from_millis(700));
-        rf_win::fastcopy::interrupted()
+        rf_linux::fastcopy::interrupted()
     });
     cx.spawn(async move |cx| {
         let list = found.await;
@@ -1748,7 +1748,7 @@ pub fn offer_resume(cx: &mut App) {
     .detach();
 }
 
-fn ask_resume(job: rf_win::fastcopy::Interrupted, window: &mut gpui::Window, cx: &mut App) {
+fn ask_resume(job: rf_linux::fastcopy::Interrupted, window: &mut gpui::Window, cx: &mut App) {
     use crate::prompt::{Button, Kind};
     let title = match job.kind {
         Transfer::Copy => t!("Yarıda kalan bir kopyalama var"),
@@ -1775,7 +1775,7 @@ fn ask_resume(job: rf_win::fastcopy::Interrupted, window: &mut gpui::Window, cx:
             }),
             Button::new(t!("Vazgeç"), Kind::Normal, move |_, _, cx| {
                 // what was copied stays where it is
-                rf_win::fastcopy::discard(&j2.journal);
+                rf_linux::fastcopy::discard(&j2.journal);
                 offer_resume(cx);
                 Ok(())
             }),
@@ -1787,7 +1787,7 @@ fn ask_resume(job: rf_win::fastcopy::Interrupted, window: &mut gpui::Window, cx:
 }
 
 /// Carries a cut-off job on in the Status Center, with its original plan.
-pub fn resume_job(cx: &mut App, job: rf_win::fastcopy::Interrupted) {
+pub fn resume_job(cx: &mut App, job: rf_linux::fastcopy::Interrupted) {
     let verb = match job.kind {
         Transfer::Copy => t!("Kopyalanıyor"),
         Transfer::Move => t!("Taşınıyor"),
@@ -1799,7 +1799,7 @@ pub fn resume_job(cx: &mut App, job: rf_win::fastcopy::Interrupted) {
     start_with(cx, title, move |t| {
         noted.note(job.kind, &job.sources, &job.dest);
         t.limit.store(limit, Ordering::Relaxed);
-        rf_win::fastcopy::resume(&job.journal, t)
+        rf_linux::fastcopy::resume(&job.journal, t)
     }, Some(on_done));
 }
 
@@ -1904,8 +1904,8 @@ pub fn extract_pick(cx: &mut App, archives: Vec<std::path::PathBuf>) {
     }
     let (tx, rx) = futures::channel::oneshot::channel::<Option<std::path::PathBuf>>();
     let title = t!("Çıkarılacak klasör").to_string();
-    rf_win::sta::run(move |owner| {
-        let _ = tx.send(rf_win::dialogs::pick(owner, &title, rf_win::dialogs::Pick::Folder));
+    rf_linux::sta::run(move |owner| {
+        let _ = tx.send(rf_linux::dialogs::pick(owner, &title, rf_linux::dialogs::Pick::Folder));
     });
     cx.spawn(async move |cx| {
         let Ok(Some(dir)) = rx.await else { return };
@@ -1921,8 +1921,8 @@ pub fn extract_pick(cx: &mut App, archives: Vec<std::path::PathBuf>) {
 pub fn copy_pick(cx: &mut App, sources: Vec<std::path::PathBuf>) {
     let (tx, rx) = futures::channel::oneshot::channel::<Option<std::path::PathBuf>>();
     let title = t!("Klasöre kopyala").to_string();
-    rf_win::sta::run(move |owner| {
-        let _ = tx.send(rf_win::dialogs::pick(owner, &title, rf_win::dialogs::Pick::Folder));
+    rf_linux::sta::run(move |owner| {
+        let _ = tx.send(rf_linux::dialogs::pick(owner, &title, rf_linux::dialogs::Pick::Folder));
     });
     cx.spawn(async move |cx| {
         let Ok(Some(dest)) = rx.await else { return };
@@ -1935,8 +1935,8 @@ pub fn copy_pick(cx: &mut App, sources: Vec<std::path::PathBuf>) {
 pub fn move_pick(cx: &mut App, sources: Vec<std::path::PathBuf>) {
     let (tx, rx) = futures::channel::oneshot::channel::<Option<std::path::PathBuf>>();
     let title = t!("Klasöre taşı").to_string();
-    rf_win::sta::run(move |owner| {
-        let _ = tx.send(rf_win::dialogs::pick(owner, &title, rf_win::dialogs::Pick::Folder));
+    rf_linux::sta::run(move |owner| {
+        let _ = tx.send(rf_linux::dialogs::pick(owner, &title, rf_linux::dialogs::Pick::Folder));
     });
     cx.spawn(async move |cx| {
         let Ok(Some(dest)) = rx.await else { return };
@@ -2085,7 +2085,7 @@ fn extract_now(cx: &mut App, archive: std::path::PathBuf, to: ExtractTo) {
                 links_work.store(stats.skipped, Ordering::Relaxed);
                 *made2.lock() = (result != parent).then_some(result);
                 if recycle && own_file {
-                    *spent2.lock() = extracted_to_recycle(&archive, skipped.load(Ordering::Relaxed) || stats.skipped > 0, &rf_win::fastrecycle::bin_refuses_any);
+                    *spent2.lock() = extracted_to_recycle(&archive, skipped.load(Ordering::Relaxed) || stats.skipped > 0, &rf_linux::fastrecycle::bin_refuses_any);
                 }
                 Ok(true)
             }
@@ -2128,9 +2128,9 @@ fn plan_upload(
     dest: &std::path::Path,
     there: &[rf_core::Entry],
     same: &dyn Fn(&str, &str) -> bool,
-    ask: &dyn Fn(&[rf_win::fastcopy::Conflict]) -> Option<Vec<rf_win::fastcopy::Resolve>>,
+    ask: &dyn Fn(&[rf_linux::fastcopy::Conflict]) -> Option<Vec<rf_linux::fastcopy::Resolve>>,
 ) -> Option<Vec<(std::path::PathBuf, String)>> {
-    use rf_win::fastcopy::{Conflict, Resolve};
+    use rf_linux::fastcopy::{Conflict, Resolve};
     let mut plan: Vec<(std::path::PathBuf, String)> = Vec::new();
     let mut clashes: Vec<(Conflict, String)> = Vec::new();
     for s in sources {
@@ -2172,7 +2172,7 @@ fn plan_upload(
         };
         // (a name neither on the server nor given to another item of this upload)
         let taken = |n: &str| there.iter().any(|e| same(&e.name, n)) || plan.iter().any(|(_, p)| same(p, n));
-        let name = if taken(&wanted) { rf_win::remote::kept_name(&wanted, c.src_dir, &taken) } else { wanted };
+        let name = if taken(&wanted) { rf_linux::remote::kept_name(&wanted, c.src_dir, &taken) } else { wanted };
         plan.push((c.src, name));
     }
     Some(plan)
@@ -2206,7 +2206,7 @@ fn ask_taken(
 ) -> Option<Vec<rf_archive::Taken>> {
     use crate::settings::ExtractTaken as H;
     use rf_archive::Taken;
-    use rf_win::fastcopy::{Conflict, Resolve};
+    use rf_linux::fastcopy::{Conflict, Resolve};
     let all = |a: Taken| Some(vec![a; found.len()]);
     let ask = match (how, &t.ask) {
         (H::Ask, Some(ask)) => ask,
@@ -2300,7 +2300,7 @@ pub fn convert_pictures(cx: &mut App, sources: Vec<std::path::PathBuf>, format: 
         noted.note_made(&sources.iter().filter_map(|p| p.parent().map(|d| d.to_path_buf())).collect::<Vec<_>>());
         let progress = |done: u32, total: u32, name: &str| (t.on_progress)(total, done, Some(name.to_string()));
         let convert = |source: &std::path::Path| crate::convert_cli::menu_picture(source, format, &options);
-        let outcomes = rf_win::convert::pictures_with(&sources, &t.cancel, &progress, &convert);
+        let outcomes = rf_linux::convert::pictures_with(&sources, &t.cancel, &progress, &convert);
         let failed: Vec<(String, String)> = outcomes
             .iter()
             .filter_map(|o| o.result.as_ref().err().map(|e| (rf_core::history::display_name(&o.source), format!("{e:#}"))))
@@ -2476,7 +2476,7 @@ pub fn convert_tables(cx: &mut App, sources: Vec<std::path::PathBuf>, format: rf
 
 /// A place only Windows' own engine reaches: an item of a shell folder (a phone's, `::{...}`) or of an FTP server.
 pub(crate) fn is_shell_name(p: &std::path::Path) -> bool {
-    p.to_string_lossy().starts_with("::") || rf_win::ftp::is_remote(p)
+    p.to_string_lossy().starts_with("::") || rf_linux::ftp::is_remote(p)
 }
 
 /// Whether every source is an empty folder inside the temp folder `temp`: what FileZilla and WinSCP drag out of a server. They
@@ -2582,14 +2582,14 @@ fn delete_now(cx: &mut App, paths: Vec<std::path::PathBuf>, permanent: bool, his
     let id = start_with_id(cx, title, move |t| {
         noted.note_delete(&paths);
         // the preview pane lets go of a file it shows from these first (issue 1134, see `release_paths`)
-        rf_win::preview_host::release_paths(&paths, std::time::Duration::from_secs(2));
+        rf_linux::preview_host::release_paths(&paths, std::time::Duration::from_secs(2));
         // permanent: our parallel delete (the shell takes what it can't); recycle bin: the shell
         let r = if permanent && fast {
-            rf_win::fastdelete::delete_permanent(&paths, t.clone(), rf_win::fastdelete::threads_for(&paths))
+            rf_linux::fastdelete::delete_permanent(&paths, t.clone(), rf_linux::fastdelete::threads_for(&paths))
         } else if !permanent && fast_bin {
-            // the Recycle Bin by renaming where that is sure (rf_win::fastrecycle: 20,000 files in a moment instead of ~47 s); the
+            // the Recycle Bin by renaming where that is sure (rf_linux::fastrecycle: 20,000 files in a moment instead of ~47 s); the
             // rest, and every case it is not sure of, through Windows' engine as before
-            let rest = rf_win::fastrecycle::recycle(&paths, &t);
+            let rest = rf_linux::fastrecycle::recycle(&paths, &t);
             if rest.is_empty() {
                 Ok(true)
             } else {
@@ -2624,7 +2624,7 @@ fn delete_now(cx: &mut App, paths: Vec<std::path::PathBuf>, permanent: bool, his
 fn retitle_if_refused(paths: &[std::path::PathBuf], t: &Arc<Tracker>, title: String) {
     let (paths, t) = (paths.to_vec(), t.clone());
     let _ = std::thread::Builder::new().name("rf-bin-check".into()).spawn(move || {
-        if rf_win::fastrecycle::bin_refuses_any(&paths) {
+        if rf_linux::fastrecycle::bin_refuses_any(&paths) {
             if let Some(retitle) = &t.retitle {
                 retitle(title);
             }
@@ -2637,7 +2637,7 @@ fn retitle_if_refused(paths: &[std::path::PathBuf], t: &Arc<Tracker>, title: Str
 /// Puts the operations' progress on every main window's taskbar button (when it changed by a
 /// tenth of a percent or more).
 pub fn sync_taskbar(ops: &Entity<Ops>, cx: &mut App) {
-    use rf_win::taskbar_progress::State;
+    use rf_linux::taskbar_progress::State;
     thread_local! {
         static LAST: std::cell::Cell<(State, usize)> = const { std::cell::Cell::new((State::None, 0)) };
     }
@@ -2657,7 +2657,7 @@ pub fn sync_taskbar(ops: &Entity<Ops>, cx: &mut App) {
         let _ = w.update(cx, |_, window, _| {
             use raw_window_handle::{HasWindowHandle, RawWindowHandle};
             if let Ok(RawWindowHandle::Win32(h)) = HasWindowHandle::window_handle(window).map(|h| h.as_raw()) {
-                rf_win::taskbar_progress::set(h.hwnd.get(), state);
+                rf_linux::taskbar_progress::set(h.hwnd.get(), state);
             }
         });
     }
@@ -3086,7 +3086,7 @@ mod tests {
     use super::plan_upload;
     use super::{Glance, OpPhase, OpState, Ops, Ordering, Question, fmt_duration_with, glance_of, shown_in};
     use rf_core::transfer::{self as xfer, Stage};
-    use rf_win::fastcopy::Resolve;
+    use rf_linux::fastcopy::Resolve;
     use std::time::{Duration, Instant};
 
     #[test]
@@ -3137,7 +3137,7 @@ mod tests {
 
     #[test]
     fn the_verifying_label_is_translated_and_a_file_name_is_left_alone() {
-        assert_eq!(super::progress_current(rf_win::fastcopy::VERIFYING.to_string()), crate::t!("Doğrulanıyor…"));
+        assert_eq!(super::progress_current(rf_linux::fastcopy::VERIFYING.to_string()), crate::t!("Doğrulanıyor…"));
         assert_eq!(super::progress_current("photo.jpg".to_string()), "photo.jpg");
     }
 
@@ -3535,7 +3535,7 @@ mod tests {
         let exact = |a: &str, b: &str| a == b;
         let sources: Vec<_> = ["a.txt", "new.txt", "b.txt", "c.txt", "d.txt", "docs"].iter().map(|n| src(n)).collect();
         let asked = std::cell::RefCell::new(Vec::new());
-        let ask = |list: &[rf_win::fastcopy::Conflict]| {
+        let ask = |list: &[rf_linux::fastcopy::Conflict]| {
             asked.borrow_mut().extend(list.iter().map(|c| (c.dst.file_name().unwrap().to_string_lossy().into_owned(), c.src_dir, c.dst_dir, c.dst_size)));
             // a.txt kept beside, b.txt skipped, c.txt (a folder there) "replaced", d.txt under a taken name of the user's (numbered from it, as
             // on this PC), docs written into
@@ -3562,7 +3562,7 @@ mod tests {
         // on FTP the case does not tell names apart: new.txt is asked about too
         let any_case = |a: &str, b: &str| a.to_lowercase() == b.to_lowercase();
         let n = std::cell::Cell::new(0);
-        let count = |list: &[rf_win::fastcopy::Conflict]| {
+        let count = |list: &[rf_linux::fastcopy::Conflict]| {
             n.set(list.len());
             Some(vec![Resolve::Skip; list.len()])
         };

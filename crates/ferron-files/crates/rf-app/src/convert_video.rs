@@ -172,7 +172,7 @@ pub fn targets(items: &[PathBuf]) -> Vec<VideoTarget> {
     let exts: Vec<String> = items.iter().map(|p| rf_convert::ext_of(p)).collect();
     // (asked only when a video is there: the question starts a thread the first time)
     if !exts.is_empty() && exts.iter().all(|e| rf_convert::is_video(e)) {
-        video::video_targets(exts.iter().map(String::as_str), rf_win::convert_video::encoders_cached())
+        video::video_targets(exts.iter().map(String::as_str), rf_linux::convert_video::encoders_cached())
     } else {
         Vec::new()
     }

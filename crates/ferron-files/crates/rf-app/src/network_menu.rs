@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 /// Whether `loc` is Windows' Network folder (the sidebar's Network entry, and the crumb of a computer inside it).
 pub fn is_network_root(loc: &rf_core::Location) -> bool {
-    matches!(loc, rf_core::Location::Shell { parsing, .. } if parsing.trim_end_matches('\\').eq_ignore_ascii_case(rf_win::shellfolder::NETWORK))
+    matches!(loc, rf_core::Location::Shell { parsing, .. } if parsing.trim_end_matches('\\').eq_ignore_ascii_case(rf_linux::shellfolder::NETWORK))
 }
 
 /// `target` as an address the app's own FTP client opens (`ftp://host/dir`), when it is one: a network location made with Windows'
@@ -79,7 +79,7 @@ mod tests {
     #[test]
     fn the_network_folder_is_told_by_its_parsing_name() {
         let net = |p: &str| rf_core::Location::Shell { parsing: p.into(), name: String::new() };
-        assert!(is_network_root(&net(rf_win::shellfolder::NETWORK)));
+        assert!(is_network_root(&net(rf_linux::shellfolder::NETWORK)));
         assert!(is_network_root(&net("::{f02c1a0d-be21-4350-88b0-7367fc96ef3c}")));
         assert!(!is_network_root(&net("::{ED7BA470-8E54-465E-825C-99712043E01C}")));
     }

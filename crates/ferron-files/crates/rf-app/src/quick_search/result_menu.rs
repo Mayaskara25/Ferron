@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::fluent_menu::{self, Item as Row, Menu, MenuIcon};
-use rf_win::ctxmenu::{self, MenuOutcome, ShellTarget};
+use rf_linux::ctxmenu::{self, MenuOutcome, ShellTarget};
 use std::rc::Rc;
 
 #[cfg(windows)]
@@ -28,7 +28,7 @@ fn commands(target: &Target, recent: bool) -> Vec<Command> {
             #[cfg(windows)]
             if !dir {
                 let ext = path.extension().and_then(|s| s.to_str()).unwrap_or_default().to_ascii_lowercase();
-                if rf_win::dock::startpane::is_program_ext(&ext) {
+                if rf_linux::dock::startpane::is_program_ext(&ext) {
                     rows.push(Admin);
                 } else {
                     rows.push(OpenWith);
@@ -133,7 +133,7 @@ impl QuickSearch {
         }
         let app = match &item.target {
             #[cfg(windows)]
-            Target::App { id, .. } => Some(PathBuf::from(rf_win::apps::parsing_of(id))),
+            Target::App { id, .. } => Some(PathBuf::from(rf_linux::apps::parsing_of(id))),
             _ => None,
         };
         if app.is_some() {
@@ -164,8 +164,8 @@ impl QuickSearch {
             (Admin, Target::Path { path, dir: false }) => {
                 let p = path.clone();
                 launch(move || {
-                    if let Err(e) = rf_win::dock::startapps::launch_file_as_admin(&p)
-                        && !rf_win::dock::startapps::is_cancelled(&e)
+                    if let Err(e) = rf_linux::dock::startapps::launch_file_as_admin(&p)
+                        && !rf_linux::dock::startapps::is_cancelled(&e)
                     {
                         log::warn!("quick search: run as administrator: {e:#}");
                     }
@@ -174,9 +174,9 @@ impl QuickSearch {
             (Copy, Target::Path { path, .. }) => {
                 let p = path.clone();
                 let guard = LaunchGuard::new();
-                rf_win::sta::run_clipboard(move |owner| {
+                rf_linux::sta::run_clipboard(move |owner| {
                     let _guard = guard;
-                    if let Err(e) = rf_win::clipboard::set_files(owner, &[p], rf_win::fileops::Transfer::Copy) {
+                    if let Err(e) = rf_linux::clipboard::set_files(owner, &[p], rf_linux::fileops::Transfer::Copy) {
                         log::warn!("quick search: copy: {e:#}");
                     }
                 });
@@ -184,9 +184,9 @@ impl QuickSearch {
             (OpenWith | Properties, Target::Path { path, .. }) => {
                 let p = path.clone();
                 let guard = LaunchGuard::new();
-                rf_win::sta::run(move |_| {
+                rf_linux::sta::run(move |_| {
                     let _guard = guard;
-                    let result = if action == OpenWith { rf_win::shell::open_with(&p) } else { rf_win::shell::properties(&p) };
+                    let result = if action == OpenWith { rf_linux::shell::open_with(&p) } else { rf_linux::shell::properties(&p) };
                     if let Err(e) = result {
                         log::warn!("quick search: {action:?}: {e:#}");
                     }
@@ -205,7 +205,7 @@ impl QuickSearch {
 fn shell_command(run: impl FnOnce(MenuOwner) -> anyhow::Result<MenuOutcome> + Send + 'static, cx: &mut App) {
     let guard = LaunchGuard::new();
     let (tx, rx) = futures::channel::oneshot::channel();
-    rf_win::sta::run_menu(move |owner| {
+    rf_linux::sta::run_menu(move |owner| {
         let _ = tx.send(run(owner));
     });
     cx.spawn(async move |cx| {
@@ -215,7 +215,7 @@ fn shell_command(run: impl FnOnce(MenuOwner) -> anyhow::Result<MenuOutcome> + Se
                 let msg = format!("{}{}", crate::workspace::SELECT_HERE_PREFIX, p.display());
                 cx.update(|cx| crate::workspace::route_ipc(msg, cx));
             }
-            Ok(Err(e)) if !rf_win::dock::startapps::is_cancelled(&e) => log::warn!("quick search: shell command: {e:#}"),
+            Ok(Err(e)) if !rf_linux::dock::startapps::is_cancelled(&e) => log::warn!("quick search: shell command: {e:#}"),
             _ => {}
         }
     }).detach();
@@ -228,7 +228,7 @@ struct Session(u64);
 impl Drop for Session {
     fn drop(&mut self) {
         let id = self.0;
-        rf_win::sta::run_menu(move |_| ctxmenu::release(id));
+        rf_linux::sta::run_menu(move |_| ctxmenu::release(id));
     }
 }
 
@@ -247,7 +247,7 @@ fn app_icon(verb: &str) -> Option<L> {
 
 fn load_app_actions(path: PathBuf, screen: (i32, i32), menu: WeakEntity<fluent_menu::MenuView>, mut rows: Vec<Row>, cx: &mut App) {
     let (tx, rx) = futures::channel::oneshot::channel();
-    rf_win::sta::run_menu(move |owner| {
+    rf_linux::sta::run_menu(move |owner| {
         let result = ctxmenu::build_deferring(owner, &ShellTarget::One(path)).ok().map(|(id, items)| (Session(id), items));
         let _ = tx.send(result);
     });

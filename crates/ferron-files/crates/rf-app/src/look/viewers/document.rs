@@ -1,6 +1,6 @@
 //! Documents shown without the program that made them: Word, Excel, PowerPoint and
 //! OpenDocument files, RTF and HTML as formatted text; SQLite databases, crash dumps and
-//! prefetch files as a summary (`rf_win::docs` turns them into Markdown or HTML). Text and
+//! prefetch files as a summary (`rf_linux::docs` turns them into Markdown or HTML). Text and
 //! structure only: no fonts, pictures or page layout.
 //!
 //! The file is read on a background thread; "Opening…" shows until it is ready.
@@ -10,7 +10,7 @@ use rf_ui::text::Markdown;
 
 use crate::look::viewer::{Prepared, Probe, Viewer};
 use crate::t;
-use rf_win::docs::{Doc, Kind};
+use rf_linux::docs::{Doc, Kind};
 
 #[derive(Default)]
 pub struct DocumentViewer {
@@ -55,7 +55,7 @@ fn kind(f: &Probe) -> Option<Kind> {
     if !f.is_file() {
         return None;
     }
-    rf_win::docs::kind_of(&f.ext, &f.head)
+    rf_linux::docs::kind_of(&f.ext, &f.head)
 }
 
 impl Viewer for DocumentViewer {
@@ -72,7 +72,7 @@ impl Viewer for DocumentViewer {
     fn prepare(&mut self, f: &Probe, cx: &mut App) -> Prepared {
         let path = f.path.clone();
         self.view = kind(f).map(|kind| DocView::load(cx, move || {
-            let doc = rf_win::docs::read(&path, kind, &|s| crate::i18n::t(s).to_string()).map_err(|e| format!("{e:#}"))?;
+            let doc = rf_linux::docs::read(&path, kind, &|s| crate::i18n::t(s).to_string()).map_err(|e| format!("{e:#}"))?;
             let source = match doc {
                 Doc::Markdown(md) => md,
                 Doc::Html(html) => super::markdown::html_page_as_text(&html),

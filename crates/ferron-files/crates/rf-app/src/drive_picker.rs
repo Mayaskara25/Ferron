@@ -8,8 +8,8 @@
 use rf_ui::IconName as L;
 use gpui::*;
 use rf_core::Location;
-use rf_win::shellfolder::ShellChild;
-use rf_win::Drive;
+use rf_linux::shellfolder::ShellChild;
+use rf_linux::Drive;
 
 use crate::fluent_menu::{self, Item, Menu, MenuIcon};
 use crate::t;
@@ -175,8 +175,8 @@ impl Workspace {
 mod tests {
     use super::{drive_picker_rows, is_drive_path, path_click_opens_drives, picker_width};
     use rf_core::Location;
-    use rf_win::shellfolder::ShellChild;
-    use rf_win::{Drive, DriveKind};
+    use rf_linux::shellfolder::ShellChild;
+    use rf_linux::{Drive, DriveKind};
     use std::path::PathBuf;
 
     fn drive(letter: char, label: &str, kind: DriveKind) -> Drive {

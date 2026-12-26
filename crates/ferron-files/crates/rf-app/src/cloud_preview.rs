@@ -208,7 +208,7 @@ impl Workspace {
                 let cancel = stop.clone();
                 let (tx, rx) = futures::channel::oneshot::channel();
                 let _ = std::thread::Builder::new().name("hyperdrive-preview".into()).spawn(move || {
-                    let tracker = rf_win::fileops::Tracker::new(Box::new(|_, _, _| {}), cancel);
+                    let tracker = rf_linux::fileops::Tracker::new(Box::new(|_, _, _| {}), cancel);
                     let result = temp::download(key.service, vec![key.file], true, &tracker);
                     let _ = tx.send(result);
                 });

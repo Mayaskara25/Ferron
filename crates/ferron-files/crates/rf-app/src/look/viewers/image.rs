@@ -12,8 +12,8 @@ use std::time::{Duration, Instant};
 
 use gpui::*;
 use rf_ui::{FluentBuilder as _, h_flex, v_flex};
-use rf_win::look::decode::DecodedSource;
-use rf_win::thumbs::Bgra;
+use rf_linux::look::decode::DecodedSource;
+use rf_linux::thumbs::Bgra;
 
 use super::zoom;
 use crate::look::viewer::{MoreItem, Prepared, Probe, ThemeChoice, Viewer};
@@ -47,12 +47,12 @@ impl Viewer for ImageViewer {
     }
     fn can_handle(&self, f: &Probe) -> bool {
         // design files (CorelDRAW, EPS, Krita…): the picture saved inside them
-        f.is_file() && (EXTENSIONS.contains(&f.ext.as_str()) || rf_win::design::sniff(&f.ext, &f.head))
+        f.is_file() && (EXTENSIONS.contains(&f.ext.as_str()) || rf_linux::design::sniff(&f.ext, &f.head))
     }
     fn prepare(&mut self, f: &Probe, cx: &mut App) -> Prepared {
         let name = super::file_name(&f.path);
-        let raw = rf_win::look::decode::is_raw(&f.ext);
-        let dims = if raw { None } else { rf_win::look::decode::dimensions(&f.path) };
+        let raw = rf_linux::look::decode::is_raw(&f.ext);
+        let dims = if raw { None } else { rf_linux::look::decode::dimensions(&f.path) };
         let path = f.path.clone();
         self.cleanup();
         let active = Rc::new(Cell::new(true));
@@ -61,7 +61,7 @@ impl Viewer for ImageViewer {
         let (w, h) = dims.map_or((800.0, 600.0), |(w, h)| (w as f32, h as f32));
         let title = match dims {
             // (a design file's picture is its preview, not the design's size)
-            _ if rf_win::design::is_design_ext(&f.ext) => name,
+            _ if rf_linux::design::is_design_ext(&f.ext) => name,
             Some((w, h)) => format!("{w}×{h}: {name}"),
             None => name,
         };
@@ -153,7 +153,7 @@ impl PendingActions {
 fn detail_improves(current: (u32, u32), candidate: (u32, u32)) -> bool {
     let (w, h) = current;
     let (nw, nh) = candidate;
-    candidate != current && nw >= w && nh >= h && rf_win::look::decode::same_raw_aspect(current, candidate)
+    candidate != current && nw >= w && nh >= h && rf_linux::look::decode::same_raw_aspect(current, candidate)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -249,7 +249,7 @@ impl Ready {
     }
 }
 
-fn ready(d: rf_win::look::decode::Decoded) -> Ready {
+fn ready(d: rf_linux::look::decode::Decoded) -> Ready {
     // A GIF can open on an opaque canvas and clear it before the next frame.
     let has_alpha = d.frames.iter().any(|(b, _)| b.data.chunks_exact(4).any(|p| p[3] < 255));
     let delays = d.frames.iter().map(|(_, ms)| *ms).collect();
@@ -384,7 +384,7 @@ impl ImageView {
         if raw {
             let load = cx.background_spawn(async move {
                 let stamp = FileStamp::read(&path);
-                let preview = rf_win::look::decode::decode_raw_preview(&path, RAW_PREVIEW_SIDE)?;
+                let preview = rf_linux::look::decode::decode_raw_preview(&path, RAW_PREVIEW_SIDE)?;
                 if stamp != FileStamp::read(&path) {
                     return None;
                 }
@@ -415,13 +415,13 @@ impl ImageView {
     }
 
     fn load_with_thumbnail(&mut self, raw: bool, cx: &mut Context<Self>) {
-        use rf_win::look::decode::{decode_full, decode_picture};
-        use rf_win::thumbs::Kind;
+        use rf_linux::look::decode::{decode_full, decode_picture};
+        use rf_linux::thumbs::Kind;
 
         // önce kabuk küçük resmi (çoğunlukla önbellekte, anında)
         let p = self.path.clone();
         let kind = if raw { Kind::ThumbnailOnly } else { Kind::Thumbnail };
-        let thumb = cx.background_spawn(async move { rf_win::thumbs::get_image(&p, 256, kind).ok() });
+        let thumb = cx.background_spawn(async move { rf_linux::thumbs::get_image(&p, 256, kind).ok() });
         self._tasks.push(cx.spawn(async move |this, cx| {
             if let Some(t) = thumb.await {
                 let _ = this.update(cx, |v, cx| {
@@ -513,7 +513,7 @@ impl ImageView {
                 if preview.stamp.is_some() && preview.stamp != before {
                     anyhow::bail!("RAW file changed after the preview was loaded");
                 }
-                let decoded = rf_win::look::decode::decode_raw_detail(&path, MAX_SIDE, preview.orientation, preview.size)?;
+                let decoded = rf_linux::look::decode::decode_raw_detail(&path, MAX_SIDE, preview.orientation, preview.size)?;
                 if before != FileStamp::read(&path) {
                     anyhow::bail!("RAW file changed while loading detail");
                 }
@@ -847,7 +847,7 @@ mod tests {
     use std::fs;
 
     use gpui::Modifiers;
-    use rf_win::thumbs::Bgra;
+    use rf_linux::thumbs::Bgra;
 
     use super::{FileStamp, ImageAction, PendingActions, detail_improves, encode_png, invert_pixels, turn_of_key, turn_pixels, turned_size, turns_left};
 
@@ -901,7 +901,7 @@ mod tests {
     fn transparency_after_an_opaque_first_frame_needs_the_checkerboard() {
         let frame = |alpha| Bgra { width: 1, height: 1, data: vec![0, 0, 255, alpha] };
         for alpha in [255, 0, 128] {
-            let image = super::ready(rf_win::look::decode::Decoded {
+            let image = super::ready(rf_linux::look::decode::Decoded {
                 source: super::DecodedSource::Image,
                 frames: vec![(frame(255), 30), (frame(alpha), 70)],
                 orientation: 1,

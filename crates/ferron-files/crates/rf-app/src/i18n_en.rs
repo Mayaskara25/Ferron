@@ -552,7 +552,7 @@ pub const EN: &[(&str, &str)] = &[
     ("Bir disk veya bellek kartı takın", "Insert a disc or memory card"),
     ("Listeleme hatası", "Listing error"),
     ("kod", "code"),
-    // FTP's reasons (rf_win::ftp::wininet_message), shown after the step that failed: "InternetConnect: zaman aşımı" (issue 376)
+    // FTP's reasons (rf_linux::ftp::wininet_message), shown after the step that failed: "InternetConnect: zaman aşımı" (issue 376)
     ("oturum açılamadı", "could not log in"),
     ("bağlantı kesildi", "the connection was lost"),
     ("bağlantı sunucu tarafından sıfırlandı", "the server reset the connection"),

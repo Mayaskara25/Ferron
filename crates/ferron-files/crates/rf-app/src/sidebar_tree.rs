@@ -16,9 +16,9 @@ use std::time::{Duration, Instant};
 use futures::StreamExt as _;
 use futures::channel::mpsc;
 use rf_core::navtree::{Change, DirItem, ListFailure, LoadRequest, NavTree, NodeId, RootKind, RootSpec, Row, RowKind, SLOW_LOAD_MS, TreeFilter, TreeKey, norm, scroll_goal, visible_range};
-use rf_win::DriveKind;
-use rf_win::listing::ListError;
-use rf_win::watch::DirWatch;
+use rf_linux::DriveKind;
+use rf_linux::listing::ListError;
+use rf_linux::watch::DirWatch;
 
 use super::*;
 use rf_ui::tokens::icon;
@@ -115,7 +115,7 @@ impl Slide {
     fn at(&self, now: Instant) -> (f32, bool) {
         let Some(since) = self.since else { return (self.to, false) };
         let x = now.saturating_duration_since(since).as_secs_f32() * 1000.0 / SLIDE_MS;
-        if x >= 1.0 { (self.to, false) } else { (self.from + (self.to - self.from) * rf_win::dock::spring::curve_with(x, 0.0), true) }
+        if x >= 1.0 { (self.to, false) } else { (self.from + (self.to - self.from) * rf_linux::dock::spring::curve_with(x, 0.0), true) }
     }
 
     /// Sends it to `to`: from where it is at this moment (a slide that is turned around does not jump), or at once.
@@ -341,8 +341,8 @@ const LEAF_PROBES: usize = 512;
 fn list_folders(path: &Path) -> Result<Vec<DirItem>, ListFailure> {
     let mut out = Vec::new();
     let mut leaves = Vec::new();
-    let probe = !rf_win::drives::is_network_path(path);
-    let r = rf_win::list_dir(path, 4096, &|| false, &mut |batch| {
+    let probe = !rf_linux::drives::is_network_path(path);
+    let r = rf_linux::list_dir(path, 4096, &|| false, &mut |batch| {
         for e in batch.iter().filter(|e| e.is_dir()) {
             leaves.push(probe && !e.is_symlink() && !e.is_cloud_placeholder());
             out.push(dir_item(e));
@@ -352,7 +352,7 @@ fn list_folders(path: &Path) -> Result<Vec<DirItem>, ListFailure> {
     for (item, may) in out.iter_mut().zip(leaves) {
         if may && probed < LEAF_PROBES {
             probed += 1;
-            item.leaf = rf_win::has_subfolder(&path.join(&item.name)) == Some(false);
+            item.leaf = rf_linux::has_subfolder(&path.join(&item.name)) == Some(false);
         }
     }
     match r {
@@ -368,7 +368,7 @@ fn read_changes(dir: &Path, names: Vec<String>) -> Result<Vec<Change>, ListError
     names
         .into_iter()
         .map(|n| {
-            rf_win::stat_entry(dir, &n).map(|e| match e {
+            rf_linux::stat_entry(dir, &n).map(|e| match e {
                 Some(e) if e.is_dir() => Change { name: e.name.to_string(), item: Some(dir_item(&e)) },
                 _ => Change { name: n, item: None },
             })
@@ -382,7 +382,7 @@ fn dir_item(e: &rf_core::Entry) -> DirItem {
         label: e.label.as_deref().map(str::to_string),
         hidden: e.is_hidden(),
         system: e.is_system(),
-        own_icon: rf_win::thumbs::folder_has_own_icon(e.attrs),
+        own_icon: rf_linux::thumbs::folder_has_own_icon(e.attrs),
         leaf: false,
     }
 }
@@ -594,7 +594,7 @@ impl SidebarTree {
             // Opening the directory handle can block (an offline share): not on the UI thread.
             let setup = cx.background_spawn(async move {
                 let dir = path.clone();
-                rf_win::watch::watch_dir_changes(&path, Duration::from_millis(250), move |ch| {
+                rf_linux::watch::watch_dir_changes(&path, Duration::from_millis(250), move |ch| {
                     // read on the watcher's own thread: which names are folders now
                     let msg = if ch.rescan || ch.names.is_empty() {
                         Msg::Rescan(dir.clone())
@@ -914,7 +914,7 @@ impl SidebarTree {
     }
 
     /// The drive whose root this folder is.
-    fn drive_at<'a>(&self, path: &Path, cx: &'a App) -> Option<&'a rf_win::drives::Drive> {
+    fn drive_at<'a>(&self, path: &Path, cx: &'a App) -> Option<&'a rf_linux::drives::Drive> {
         self.places.read(cx).drives.iter().find(|d| d.root == path)
     }
 
@@ -1765,7 +1765,7 @@ mod tests {
         assert_eq!(tree.watch_set(), std::slice::from_ref(&d));
         let (tx, rx) = std::sync::mpsc::channel::<Msg>();
         let dir = d.clone();
-        let w = rf_win::watch::watch_dir_changes(&d, Duration::from_millis(100), move |ch| {
+        let w = rf_linux::watch::watch_dir_changes(&d, Duration::from_millis(100), move |ch| {
             let msg = if ch.rescan || ch.names.is_empty() {
                 Msg::Rescan(dir.clone())
             } else {

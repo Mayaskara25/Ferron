@@ -297,7 +297,7 @@ fn action_place(name: &str) -> Option<Place> {
 
 fn open_notes(version: String) {
     std::thread::spawn(move || {
-        let _ = rf_win::shell::open(std::path::Path::new(&format!("{NOTES_URL}{version}")));
+        let _ = rf_linux::shell::open(std::path::Path::new(&format!("{NOTES_URL}{version}")));
     });
 }
 

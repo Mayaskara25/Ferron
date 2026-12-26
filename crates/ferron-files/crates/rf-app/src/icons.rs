@@ -112,7 +112,7 @@ fn windows_theme_font_for_build(build: u32) -> &'static str {
 
 #[cfg(target_os = "windows")]
 pub fn windows_theme_font_family() -> &'static str {
-    windows_theme_font_for_build(rf_win::osver::build())
+    windows_theme_font_for_build(rf_linux::osver::build())
 }
 
 #[cfg(target_os = "windows")]
@@ -333,7 +333,7 @@ pub fn has_cached_thumbnail(e: &Entry) -> bool {
 /// draws it from the file itself, so there is no content thumbnail to ask for; its icon is what the list shows in its row, and the
 /// preview pane shows that same picture instead of the type's glyph (issue 3290).
 pub fn has_own_icon(e: &Entry) -> bool {
-    !e.is_dir() && !e.is_cloud_placeholder() && rf_win::thumbs::has_unique_icon(&e.ext)
+    !e.is_dir() && !e.is_cloud_placeholder() && rf_linux::thumbs::has_unique_icon(&e.ext)
 }
 
 /// The types that are pictured as a matter of course: pictures, videos, PDFs and a few more.
@@ -344,7 +344,7 @@ pub fn has_sure_thumbnail(e: &Entry) -> bool {
 fn sure_thumbnail_type(e: &Entry) -> bool {
     matches!(category(e), Category::Image | Category::Video | Category::Pdf)
         || matches!(&*e.ext, "docx" | "pptx" | "xlsx" | "psd" | "psb" | "pdd" | "blend" | "3mf" | "stl" | "glb")
-        || rf_win::design::is_design_ext(&e.ext)
+        || rf_linux::design::is_design_ext(&e.ext)
 }
 
 /// Any other type a thumbnail provider is registered for with Windows: a sound file's cover, a font's sample, and whatever an
@@ -357,7 +357,7 @@ pub fn may_have_thumbnail(e: &Entry) -> bool {
 
 fn thumbnail_provider(e: &Entry) -> bool {
     category(e) != Category::Executable
-        && (rf_win::thumbs::has_provider(&e.ext) || PACKAGED_PROVIDERS.contains(&&*e.ext))
+        && (rf_linux::thumbs::has_provider(&e.ext) || PACKAGED_PROVIDERS.contains(&&*e.ext))
 }
 
 /// Types whose thumbnail provider comes inside a packaged (MSIX) app: the registry the provider check reads does not name it, but

@@ -99,7 +99,7 @@ fn make(dir: PathBuf, list: Vec<String>, done: Rc<dyn Fn(&mut App)>, cx: &mut Ap
         t!("Yeni klasörler").to_string(),
         move |_| {
             for name in &list {
-                let path = rf_win::fileops::new_folder(&dir, name)?;
+                let path = rf_linux::fileops::new_folder(&dir, name)?;
                 work_made.lock().unwrap().push(path);
             }
             Ok(true)

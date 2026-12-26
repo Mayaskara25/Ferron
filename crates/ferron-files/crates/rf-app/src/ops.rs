@@ -9,8 +9,8 @@ use std::path::PathBuf;
 use futures::channel::oneshot;
 use rf_ui::input::{InputEvent, InputState};
 use gpui::*;
-use rf_win::ctxmenu::MenuOutcome;
-use rf_win::fileops::{self, Transfer};
+use rf_linux::ctxmenu::MenuOutcome;
+use rf_linux::fileops::{self, Transfer};
 #[cfg(windows)]
 use windows::Win32::Foundation::POINT;
 #[cfg(windows)]
@@ -19,7 +19,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_SHIFT};
 use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
 
 use crate::folder_view::{FolderView, RenameInput};
-use rf_win::ctxmenu::ExtraItem;
+use rf_linux::ctxmenu::ExtraItem;
 
 #[cfg(windows)]
 use crate::hyperdrive::transfer::edit::{self, Edit};
@@ -91,7 +91,7 @@ static CLOUD_CLIP: parking_lot::Mutex<Option<CloudClip>> = parking_lot::Mutex::n
 #[cfg(windows)]
 fn current_clip() -> parking_lot::MutexGuard<'static, Option<CloudClip>> {
     let mut clip = CLOUD_CLIP.lock();
-    if clip.as_ref().is_some_and(|c| c.sequence != rf_win::clipboard::sequence() || !crate::hyperdrive::is_current(c.generation)) {
+    if clip.as_ref().is_some_and(|c| c.sequence != rf_linux::clipboard::sequence() || !crate::hyperdrive::is_current(c.generation)) {
         *clip = None;
     }
     clip
@@ -189,13 +189,13 @@ fn classic_outcome_opens_rename(outcome: &MenuOutcome) -> bool {
 }
 
 /// Our "in use" window, for `path` that another program holds (the shell showed its own "File In Use" / "Folder In Use"): it names
-/// the programs that hold it (`rf_win::lockers`: open files, and programs working in a folder), and offers Retry, Close the programs
+/// the programs that hold it (`rf_linux::lockers`: open files, and programs working in a folder), and offers Retry, Close the programs
 /// (as their own close buttons would: they may ask to save) and Cancel. A program that is still there after that (it has no window of
 /// its own, or did not close) is offered for Force close the next time round; Windows' own shell, this program and the system's are
 /// never offered (`lockers::can_close`). Returns whether to try the operation again.
 pub(crate) async fn settle_in_use(paths: Vec<PathBuf>, why: &'static str, skip: bool, handle: AnyWindowHandle, cx: &mut AsyncApp) -> bool {
     use crate::prompt::Kind;
-    use rf_win::lockers;
+    use rf_linux::lockers;
     // the programs were asked to close and some are still there: the button forces them
     let mut force = false;
     loop {
@@ -294,7 +294,7 @@ pub(crate) async fn ask_no_room(folder: PathBuf, need: u64, free: u64, handle: A
 /// (or several items) each held file is a row with its path relative to the folder and the programs holding that file; programs
 /// Windows only names for the folder as a whole stay program rows (Discussion 3029). A single file is the item itself: its rows
 /// are the program rows as before.
-fn in_use_rich(paths: &[PathBuf], holdings: &rf_win::lockers::Holdings) -> crate::prompt::Rich {
+fn in_use_rich(paths: &[PathBuf], holdings: &rf_linux::lockers::Holdings) -> crate::prompt::Rich {
     use rf_ui::IconName as L;
     let Some(path) = paths.first() else { return crate::prompt::Rich { symbol: L::Lock, item: (L::File, SharedString::default(), None), list: None } };
     let mut name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.display().to_string());
@@ -339,13 +339,13 @@ fn in_use_rich(paths: &[PathBuf], holdings: &rf_win::lockers::Holdings) -> crate
 
 /// Whether the dialog is about a single file (the item itself), rather than a folder or several items. Pure: checks the found
 /// items against the target, so it does not depend on the folder still being on disk when the dialog is built.
-fn single_file_target(paths: &[PathBuf], holdings: &rf_win::lockers::Holdings) -> bool {
+fn single_file_target(paths: &[PathBuf], holdings: &rf_linux::lockers::Holdings) -> bool {
     paths.len() == 1 && holdings.files.len() == 1 && holdings.files[0].path == paths[0] && holdings.folder_lockers.is_empty()
 }
 
 /// Why the operation is blocked, plus what the holder list could not tell: programs Windows only names for the folder, and a
 /// folder scan that stopped at its limits (Discussion 3029).
-fn in_use_message(why: &str, holdings: &rf_win::lockers::Holdings, single_file: bool) -> String {
+fn in_use_message(why: &str, holdings: &rf_linux::lockers::Holdings, single_file: bool) -> String {
     let has_holders = !holdings.files.is_empty() || !holdings.folder_lockers.is_empty();
     let mut msg = if has_holders { why.to_string() } else { format!("{why}\n\n{}", t!("Onu kullanan programı ya da pencereyi kapatıp yeniden deneyin.")) };
     if !single_file && !holdings.folder_lockers.is_empty() {
@@ -364,12 +364,12 @@ fn in_use_message(why: &str, holdings: &rf_win::lockers::Holdings, single_file: 
 }
 
 /// One program with its process id: "Microsoft Word (PID 8932)", or "PID 8932" when Windows gave no name.
-fn locker_label(l: &rf_win::lockers::Locker) -> String {
+fn locker_label(l: &rf_linux::lockers::Locker) -> String {
     if l.name.is_empty() { format!("PID {}", l.pid) } else { format!("{} (PID {})", l.name, l.pid) }
 }
 
 /// The right-hand text of a held file's row: every program Windows named for that file, with its process id.
-fn file_holders_text(lockers: &[rf_win::lockers::Locker]) -> String {
+fn file_holders_text(lockers: &[rf_linux::lockers::Locker]) -> String {
     let mut out: Vec<String> = Vec::new();
     for l in lockers {
         let label = locker_label(l);
@@ -401,7 +401,7 @@ fn blocking_display_path(targets: &[PathBuf], file: &std::path::Path) -> String 
 /// The "in use" window's rows: one per program (its name and its process id), the processes of one program on one row with their
 /// count. A browser holding a folder of temp files is a dozen processes, and as many rows pushed the window's buttons off the screen
 /// (Discord, 2026-12-14: eighteen rows of Brave).
-fn holder_rows(holders: &[rf_win::lockers::Locker]) -> Vec<(String, String)> {
+fn holder_rows(holders: &[rf_linux::lockers::Locker]) -> Vec<(String, String)> {
     let mut rows: Vec<(String, Vec<u32>)> = Vec::new();
     for l in holders {
         let name = if l.name.is_empty() { format!("PID {}", l.pid) } else { l.name.clone() };
@@ -574,7 +574,7 @@ async fn move_on_server(urls: Vec<String>, copies: Vec<PathBuf>, url: String, th
     let (tx, done) = oneshot::channel();
     let _ = cx.update(|cx| {
         crate::status_center::start(cx, t!("Moving on the SFTP server").to_string(), move |_| {
-            let r = rf_win::sftp::move_into(&urls, &url);
+            let r = rf_linux::sftp::move_into(&urls, &url);
             for p in &copies {
                 let _ = if p.is_dir() { std::fs::remove_dir_all(p) } else { std::fs::remove_file(p) };
             }
@@ -620,8 +620,8 @@ impl FolderView {
             if paths.is_empty() { return }
             crate::cut_marks::cutting(None);
             let (tx, rx) = oneshot::channel();
-            rf_win::sta::run_clipboard(move |owner| {
-                if let Ok(sequence) = rf_win::clipboard::clear_with_sequence(owner) {
+            rf_linux::sta::run_clipboard(move |owner| {
+                if let Ok(sequence) = rf_linux::clipboard::clear_with_sequence(owner) {
                     *CLOUD_CLIP.lock() = Some(CloudClip { sequence, generation, paths, kind });
                 }
                 let _ = tx.send(());
@@ -634,7 +634,7 @@ impl FolderView {
         }
         if matches!(self.location(), rf_core::Location::Shell { .. }) {
             // items of a phone: copied out with the shell's engine; a cut deletes them from the device once they were pasted
-            crate::shell_view::copy_items(cx, self.selection_shell(), kind == rf_win::fileops::Transfer::Move);
+            crate::shell_view::copy_items(cx, self.selection_shell(), kind == rf_linux::fileops::Transfer::Move);
             return;
         }
         let paths = self.selection_paths();
@@ -643,7 +643,7 @@ impl FolderView {
         }
         // items of an FTP server: as a phone's, fetched by Windows' engine into a temp folder and those copies put on the clipboard
         // (issue 223: the clipboard got the `ftp://` addresses, which no paste can use)
-        if paths.first().is_some_and(|p| rf_win::ftp::is_remote(p)) {
+        if paths.first().is_some_and(|p| rf_linux::ftp::is_remote(p)) {
             crate::shell_view::copy_ftp(cx, self.ftp_items(&paths), kind == Transfer::Move);
             return;
         }
@@ -658,7 +658,7 @@ impl FolderView {
         crate::cut_marks::cutting((kind == Transfer::Move).then_some(paths.as_slice()));
         cx.notify();
         // OpenClipboard can wait on other apps: never on the UI thread.
-        rf_win::sta::run_clipboard(move |owner| match rf_win::clipboard::set_files(owner, &paths, kind) {
+        rf_linux::sta::run_clipboard(move |owner| match rf_linux::clipboard::set_files(owner, &paths, kind) {
             Ok(_) => crate::cut_marks::written(&paths),
             Err(e) => {
                 crate::cut_marks::cutting(None);
@@ -668,7 +668,7 @@ impl FolderView {
     }
 
     /// Ctrl+Shift+C: plain paths, one per line (Ctrl+Alt+C: with quotes, see `copy_path_with`).
-    /// "Kullanan programlar": which programs hold the selected items open (Windows' Restart Manager, see `rf_win::lockers`), told in a
+    /// "Kullanan programlar": which programs hold the selected items open (Windows' Restart Manager, see `rf_linux::lockers`), told in a
     /// notice. The usual reason a delete or a move says another program uses a file; asked here, the program is named (a Discord
     /// request, 2026-11-28).
     pub fn show_lockers(&mut self, paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
@@ -676,7 +676,7 @@ impl FolderView {
             return;
         }
         cx.spawn_in(window, async move |_, cx| {
-            let found = cx.background_spawn(async move { rf_win::lockers::who_holds(&paths) }).await;
+            let found = cx.background_spawn(async move { rf_linux::lockers::who_holds(&paths) }).await;
             let _ = cx.update(|window, cx| {
                 let (title, text) = match found {
                     Ok(list) if list.is_empty() => (t!("Kullanan program yok"), t!("Bu öğeleri şu anda açık tutan bir program yok.").to_string()),
@@ -725,7 +725,7 @@ impl FolderView {
         let paths: Vec<PathBuf> = self
             .selection_paths()
             .into_iter()
-            .filter(|p| rf_win::rotate::can_rotate(p) && crate::archive_view::split(p).is_none())
+            .filter(|p| rf_linux::rotate::can_rotate(p) && crate::archive_view::split(p).is_none())
             .collect();
         if paths.is_empty() {
             return;
@@ -733,7 +733,7 @@ impl FolderView {
         let task = cx.background_spawn(async move {
             let mut errors = Vec::new();
             for p in &paths {
-                if let Err(e) = rf_win::rotate::rotate(p, clockwise) {
+                if let Err(e) = rf_linux::rotate::rotate(p, clockwise) {
                     errors.push(format!("{}: {e:#}", p.file_name().unwrap_or_default().to_string_lossy()));
                 }
             }
@@ -794,7 +794,7 @@ impl FolderView {
                         title,
                         move |_| {
                             for (url, is_dir) in &items {
-                                rf_win::remote::delete(url, *is_dir)?;
+                                rf_linux::remote::delete(url, *is_dir)?;
                             }
                             Ok(true)
                         },
@@ -823,8 +823,8 @@ impl FolderView {
     /// The clipboard's files into the shell folder `dest` (a phone's), then the folder is read again (nothing watches it).
     fn paste_into_shell(&mut self, dest: PathBuf, cx: &mut Context<Self>) {
         let (tx, rx) = oneshot::channel();
-        rf_win::sta::run_clipboard(move |owner| {
-            let _ = tx.send(rf_win::clipboard::get_files(owner).map_err(|e| log::warn!("paste: {e:#}")).ok().flatten());
+        rf_linux::sta::run_clipboard(move |owner| {
+            let _ = tx.send(rf_linux::clipboard::get_files(owner).map_err(|e| log::warn!("paste: {e:#}")).ok().flatten());
         });
         cx.spawn(async move |this, cx| {
             let Ok(Some((paths, kind))) = rx.await else { return };
@@ -932,12 +932,12 @@ impl FolderView {
             return;
         }
         let Some(dir) = self.current_dir() else { return };
-        if rf_win::ftp::is_remote(&dir) {
+        if rf_linux::ftp::is_remote(&dir) {
             return;
         }
         let (tx, rx) = oneshot::channel();
-        rf_win::sta::run_clipboard(move |owner| {
-            let _ = tx.send(rf_win::clipboard::get_files(owner).map_err(|e| log::warn!("paste: {e:#}")).ok().flatten());
+        rf_linux::sta::run_clipboard(move |owner| {
+            let _ = tx.send(rf_linux::clipboard::get_files(owner).map_err(|e| log::warn!("paste: {e:#}")).ok().flatten());
         });
         cx.spawn(async move |this, cx| {
             let Ok(Some((paths, _))) = rx.await else { return };
@@ -950,7 +950,7 @@ impl FolderView {
     pub(crate) fn paste_to(&mut self, dir: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         let origin = window.window_handle();
         // a cut on this same SFTP server whose items are still coming down: moved on the server now, the download stops
-        if rf_win::sftp::is_sftp(&dir) {
+        if rf_linux::sftp::is_sftp(&dir) {
             let url = dir.to_string_lossy().into_owned();
             if let Some(urls) = crate::shell_view::take_pending_server_cut(&url) {
                 cx.spawn(async move |this, cx| move_on_server(urls, Vec::new(), url, this, cx).await).detach();
@@ -975,10 +975,10 @@ impl FolderView {
     fn paste_now(&mut self, dir: PathBuf, origin: AnyWindowHandle, cx: &mut Context<Self>) {
         // GetClipboardData can block on a slow source app (delayed rendering).
         let (tx, rx) = oneshot::channel();
-        let server = rf_win::ftp::is_remote(&dir);
-        rf_win::sta::run_clipboard(move |owner| {
+        let server = rf_linux::ftp::is_remote(&dir);
+        rf_linux::sta::run_clipboard(move |owner| {
             let private = if server { None } else { cloud_paste() };
-            let _ = tx.send(private.or_else(|| rf_win::clipboard::get_files(owner).map_err(|e| log::warn!("paste: {e:#}")).ok().flatten()));
+            let _ = tx.send(private.or_else(|| rf_linux::clipboard::get_files(owner).map_err(|e| log::warn!("paste: {e:#}")).ok().flatten()));
         });
         if rf_core::hyperdrive::is_cloud(&dir) {
             // No shell, text, image or virtual-file fallback for a cloud destination.
@@ -994,7 +994,7 @@ impl FolderView {
             }).detach();
             return;
         }
-        if rf_win::ftp::is_remote(&dir) {
+        if rf_linux::ftp::is_remote(&dir) {
             // FTP or SFTP: upload the clipboard files, folders with all they hold (the panes there are read again when it is over)
             let url = dir.to_string_lossy().into_owned();
             cx.spawn(async move |this, cx| {
@@ -1016,12 +1016,12 @@ impl FolderView {
         cx.spawn(async move |this, cx| {
             let clip = rx.await.ok().flatten();
             // No files with paths: files that live only in the program that copied them (a remote desktop session, a tool that
-            // carries the clipboard between PCs) are pasted from that program's own data (`rf_win::vfiles`).
-            if clip.is_none() && !rf_win::vfiles::clipboard_has() {
+            // carries the clipboard between PCs) are pasted from that program's own data (`rf_linux::vfiles`).
+            if clip.is_none() && !rf_linux::vfiles::clipboard_has() {
                 // Read on the clipboard thread, not here: GetClipboardData can wait for the program that copied.
                 let (ctx, crx) = oneshot::channel();
-                rf_win::sta::run_clipboard(move |owner| {
-                    let _ = ctx.send(rf_win::clipboard::get_content(owner).map_err(|e| log::warn!("paste: {e:#}")).ok().flatten());
+                rf_linux::sta::run_clipboard(move |owner| {
+                    let _ = ctx.send(rf_linux::clipboard::get_content(owner).map_err(|e| log::warn!("paste: {e:#}")).ok().flatten());
                 });
                 let Ok(Some(made)) = crx.await else { return };
                 let _ = cx.update(|cx| {
@@ -1071,11 +1071,11 @@ impl FolderView {
                     Some((paths, kind)) if paths.iter().any(|p| rf_core::hyperdrive::is_cloud(p)) => {
                         crate::status_center::transfer_paste(cx, origin, kind, paths, dir, select);
                     }
-                    // items cut in the Recycle Bin: the shell restores them here under their own names (`rf_win::recycle::cut`)
-                    Some((paths, _)) if paths.iter().any(|p| rf_win::recycle::in_bin(p)) => {
-                        let target = rf_win::ctxmenu::ShellTarget::Background(dir.clone());
-                        rf_win::sta::run(move |owner| {
-                            if let Err(e) = rf_win::ctxmenu::invoke_verb(owner, &target, "paste", (0, 0)) {
+                    // items cut in the Recycle Bin: the shell restores them here under their own names (`rf_linux::recycle::cut`)
+                    Some((paths, _)) if paths.iter().any(|p| rf_linux::recycle::in_bin(p)) => {
+                        let target = rf_linux::ctxmenu::ShellTarget::Background(dir.clone());
+                        rf_linux::sta::run(move |owner| {
+                            if let Err(e) = rf_linux::ctxmenu::invoke_verb(owner, &target, "paste", (0, 0)) {
                                 log::warn!("paste from the Recycle Bin: {e:#}");
                             }
                         });
@@ -1085,9 +1085,9 @@ impl FolderView {
                     // Windows' own paste, which File Explorer uses
                     Some((paths, _)) if paths.iter().any(|p| !p.is_absolute()) => {
                         log::info!("paste: the clipboard names {} item(s) without a folder; Windows' own paste takes it", paths.len());
-                        let target = rf_win::ctxmenu::ShellTarget::Background(dir.clone());
-                        rf_win::sta::run(move |owner| {
-                            if let Err(e) = rf_win::ctxmenu::invoke_verb(owner, &target, "paste", (0, 0)) {
+                        let target = rf_linux::ctxmenu::ShellTarget::Background(dir.clone());
+                        rf_linux::sta::run(move |owner| {
+                            if let Err(e) = rf_linux::ctxmenu::invoke_verb(owner, &target, "paste", (0, 0)) {
                                 log::warn!("paste of items without a folder: {e:#}");
                             }
                         });
@@ -1115,7 +1115,7 @@ impl FolderView {
             return;
         }
         let Some(dir) = self.current_dir() else { return };
-        if rf_win::ftp::is_remote(&dir) || crate::archive_view::split(&dir).is_some() {
+        if rf_linux::ftp::is_remote(&dir) || crate::archive_view::split(&dir).is_some() {
             return;
         }
         let paths = self.selection_paths();
@@ -1196,9 +1196,9 @@ impl FolderView {
     /// forward only then).
     pub(crate) fn delete_will_ask(&self, paths: &[PathBuf], permanent: bool, cx: &App) -> bool {
         let s = cx.global::<crate::settings::Settings>();
-        let device = paths.iter().any(|p| rf_win::fileops::device_named(p));
-        let permanent = permanent || device || paths.first().is_some_and(|p| rf_win::localized::is_network(p)) || !s.delete_to_bin;
-        delete_asks(self.tc_on && s.tc_confirm_ops, device, permanent, s.confirm_delete, rf_win::recycle_settings::windows_asks_before_recycling)
+        let device = paths.iter().any(|p| rf_linux::fileops::device_named(p));
+        let permanent = permanent || device || paths.first().is_some_and(|p| rf_linux::localized::is_network(p)) || !s.delete_to_bin;
+        delete_asks(self.tc_on && s.tc_confirm_ops, device, permanent, s.confirm_delete, rf_linux::recycle_settings::windows_asks_before_recycling)
     }
 
     /// Deletes `paths` the way the selection is deleted (the same question first, the same Status Center work). The sidebar's
@@ -1207,7 +1207,7 @@ impl FolderView {
         if paths.is_empty() {
             return;
         }
-        if rf_win::ftp::is_remote(&paths[0]) {
+        if rf_linux::ftp::is_remote(&paths[0]) {
             self.delete_on_ftp(paths, window, cx);
             return;
         }
@@ -1240,11 +1240,11 @@ impl FolderView {
         }
         // A WSL drive or a network share has no Recycle Bin: Delete there is a permanent delete, asked with our own question (Windows'
         // engine would ask its own "permanently delete?" instead: two different dialogs for the same thing, Discord 2026-11-23)
-        // An item named like a device (`nul`: `rf_win::fileops::device_named`) has no way into the Recycle Bin either, and was not
+        // An item named like a device (`nul`: `rf_linux::fileops::device_named`) has no way into the Recycle Bin either, and was not
         // deleted at all. It is deleted for good, and always asked, saying why: the user pressed Delete, not Shift+Delete.
-        let device = paths.iter().any(|p| rf_win::fileops::device_named(p));
-        let permanent = permanent || device || rf_win::localized::is_network(&paths[0]) || !cx.global::<crate::settings::Settings>().delete_to_bin;
-        let ask = delete_asks(false, device, permanent, cx.global::<crate::settings::Settings>().confirm_delete, rf_win::recycle_settings::windows_asks_before_recycling);
+        let device = paths.iter().any(|p| rf_linux::fileops::device_named(p));
+        let permanent = permanent || device || rf_linux::localized::is_network(&paths[0]) || !cx.global::<crate::settings::Settings>().delete_to_bin;
+        let ask = delete_asks(false, device, permanent, cx.global::<crate::settings::Settings>().confirm_delete, rf_linux::recycle_settings::windows_asks_before_recycling);
         // Total Commander's question (Settings → `tc_confirm_ops`) stands in for the app's own: the items listed, and where they go
         if self.tc_on && cx.global::<crate::settings::Settings>().tc_confirm_ops {
             let listed = paths.clone();
@@ -1303,7 +1303,7 @@ impl FolderView {
             return;
         }
         let Some(dir) = self.current_dir() else { return };
-        if crate::archive_view::split(&dir).is_some() || rf_win::ftp::is_remote(&dir) {
+        if crate::archive_view::split(&dir).is_some() || rf_linux::ftp::is_remote(&dir) {
             return;
         }
         let me = cx.entity().downgrade();
@@ -1386,7 +1386,7 @@ impl FolderView {
         }
         let name = if folder { t!("Yeni klasör") } else { t!("Yeni metin belgesi") }.to_string();
         // on an FTP server: the server makes the folder, an empty file is uploaded (issue 223); then the rename box, as anywhere
-        if rf_win::ftp::is_remote(&dir) {
+        if rf_linux::ftp::is_remote(&dir) {
             let taken: Vec<String> = self.entries.iter().map(|e| e.name.to_lowercase()).collect();
             let ext = if folder { "" } else { ".txt" };
             let mut pick = format!("{name}{ext}");
@@ -1398,12 +1398,12 @@ impl FolderView {
             let url = dir.to_string_lossy().replace('\\', "/");
             let task = cx.background_spawn(async move {
                 if folder {
-                    return rf_win::remote::make_dir(&url, &pick).map(|()| pick);
+                    return rf_linux::remote::make_dir(&url, &pick).map(|()| pick);
                 }
                 // (the listing may be older than the server: a name taken since is passed over, not written over, #1716)
                 let mut pick = pick;
                 loop {
-                    match rf_win::remote::new_file(&url, &pick) {
+                    match rf_linux::remote::new_file(&url, &pick) {
                         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && n < 100 => {
                             pick = format!("{name} ({n}){ext}");
                             n += 1;
@@ -1700,13 +1700,13 @@ impl FolderView {
                     }
                     // a folder that is renamed: nothing of ours may hold one under it (issue 1236; see `workspace::release_paths`)
                     let _ = cx.update(|cx| crate::workspace::release_paths(std::slice::from_ref(&f2), cx));
-                    let ftp = rf_win::ftp::is_remote(&f2);
+                    let ftp = rf_linux::ftp::is_remote(&f2);
                     let result = loop {
                         let (tx, rx) = oneshot::channel::<anyhow::Result<bool>>();
                         let (f3, n3) = (f2.clone(), n2.clone());
                         bg("rename", move || {
                             // (an FTP server's item: the server renames it, issue 223)
-                            let r = if ftp { rf_win::remote::rename(&f3.to_string_lossy(), &n3).map(|()| true).map_err(Into::into) } else { fileops::rename(&f3, &n3) };
+                            let r = if ftp { rf_linux::remote::rename(&f3.to_string_lossy(), &n3).map(|()| true).map_err(Into::into) } else { fileops::rename(&f3, &n3) };
                             let _ = tx.send(r);
                             Ok(true)
                         });
@@ -1774,7 +1774,7 @@ impl FolderView {
                 item(MENU_REFRESH, t!("Yenile\tCtrl+R")),
                 item(MENU_NEW_FOLDER, t!("Yeni klasör\tCtrl+Shift+N")),
                 item(MENU_NEW_TEXT, t!("Yeni metin belgesi")),
-                ExtraItem { id: MENU_PASTE, label: t!("Yapıştır\tCtrl+V").into(), enabled: cloud_clipboard() || rf_win::clipboard::can_paste() },
+                ExtraItem { id: MENU_PASTE, label: t!("Yapıştır\tCtrl+V").into(), enabled: cloud_clipboard() || rf_linux::clipboard::can_paste() },
                 item(MENU_TERMINAL, crate::ctx_menu::terminal_labels().0),
                 item(MENU_TERMINAL_ADMIN, crate::ctx_menu::terminal_labels().1),
                 item(MENU_COPY_PATH, t!("Yolu kopyala")),
@@ -1861,7 +1861,7 @@ impl FolderView {
         let extended = unsafe { GetKeyState(VK_SHIFT.0 as i32) < 0 };
         #[cfg(not(windows))]
         let extended = false;
-        rf_win::sta::run(move |owner| {
+        rf_linux::sta::run(move |owner| {
             #[cfg(windows)]
             let pos = {
                 let mut pt = POINT::default();
@@ -1873,9 +1873,9 @@ impl FolderView {
             #[cfg(not(windows))]
             let pos = (0, 0);
             let r = if background {
-                rf_win::ctxmenu::show_for_background(owner, &dir, pos, extended, &extra)
+                rf_linux::ctxmenu::show_for_background(owner, &dir, pos, extended, &extra)
             } else {
-                rf_win::ctxmenu::show_for_items(owner, &items, pos, extended, &extra)
+                rf_linux::ctxmenu::show_for_items(owner, &items, pos, extended, &extra)
             };
             let r = r.unwrap_or_else(|e| {
                 log::warn!("context menu: {e:#}");
@@ -1883,7 +1883,7 @@ impl FolderView {
             });
             // Read the clipboard right here on the shell thread; the UI starts the transfer.
             let clip = if r == MenuOutcome::Custom(MENU_PASTE) {
-                cloud_paste().or_else(|| rf_win::clipboard::get_files(owner).ok().flatten())
+                cloud_paste().or_else(|| rf_linux::clipboard::get_files(owner).ok().flatten())
             } else {
                 None
             };
@@ -1915,7 +1915,7 @@ impl FolderView {
                 MenuOutcome::Custom(MENU_PASTE) => {
                     if let Some((paths, kind)) = clip {
                         crate::status_center::transfer_paste(cx, handle, kind, paths, paste_dir_ui.clone(), |_, _| {});
-                    } else if rf_win::vfiles::clipboard_has() {
+                    } else if rf_linux::vfiles::clipboard_has() {
                         crate::status_center::paste_virtual_with_owner(cx, Some(handle), paste_dir_ui.clone(), |_, _| {});
                     }
                 }
@@ -2031,11 +2031,11 @@ impl FolderView {
                 if crate::hyperdrive::transfer::generation() != Some(generation) { return; }
                 copies.retain();
                 if copies.paths.len() == 1 {
-                    if rf_win::openrules::open_in_order(&copies.paths[0], sort.key, sort.dir == rf_core::SortDir::Asc).is_err() {
+                    if rf_linux::openrules::open_in_order(&copies.paths[0], sort.key, sort.dir == rf_core::SortDir::Asc).is_err() {
                         log::warn!("hyperdrive: could not open the downloaded file");
                     }
                 } else {
-                    rf_win::openrules::open_many(std::mem::take(&mut copies.paths), sort);
+                    rf_linux::openrules::open_many(std::mem::take(&mut copies.paths), sort);
                 }
             });
         });
@@ -2045,7 +2045,7 @@ impl FolderView {
     fn drag_cloud_files(&self, grabbed: u32, window: &mut Window, cx: &mut Context<Self>) {
         use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
         let Some((generation, folder)) = self.cloud_target() else { return };
-        let Some(button) = rf_win::dnd::held_drag_button() else { return };
+        let Some(button) = rf_linux::dnd::held_drag_button() else { return };
         let items = self.cloud_selection();
         if items.iter().any(|(_, dir)| *dir) {
             crate::prompt::notice(t!("hyperdrive dosya aktarımı"), t!("Klasörleri aktarmak için Kopyala ve Yapıştır komutlarını kullanın.").to_string(), window, cx);
@@ -2066,9 +2066,9 @@ impl FolderView {
             done.store(true, Ordering::Relaxed);
             let Some(mut copies) = result else { return };
             // The first drag waits for the STA's hidden window to be created.
-            std::thread::spawn(move || rf_win::sta::run_drag(move |owner| {
-                if crate::hyperdrive::transfer::generation() != Some(generation) || !rf_win::dnd::drag_button_down(button) { return; }
-                match rf_win::dnd::drag_downloads(owner, ui_thread, &copies.paths, button) {
+            std::thread::spawn(move || rf_linux::sta::run_drag(move |owner| {
+                if crate::hyperdrive::transfer::generation() != Some(generation) || !rf_linux::dnd::drag_button_down(button) { return; }
+                match rf_linux::dnd::drag_downloads(owner, ui_thread, &copies.paths, button) {
                     Ok(effect) if effect.0 != 0 => copies.retain(),
                     Ok(_) => {}
                     Err(_) => log::warn!("hyperdrive: could not drag downloaded files"),
@@ -2079,7 +2079,7 @@ impl FolderView {
             // A release over another window never reaches our mouse-up handler.
             cx.spawn(async move |_, cx| {
                 while !finished.load(Ordering::Relaxed) && !cancel.load(Ordering::Relaxed) {
-                    if !rf_win::dnd::drag_button_down(button) {
+                    if !rf_linux::dnd::drag_button_down(button) {
                         cancel.store(true, Ordering::Relaxed);
                         break;
                     }
@@ -2111,7 +2111,7 @@ impl FolderView {
         }
         // An FTP server's items: Windows' FTP folder hands them over as virtual files too (and our own windows take none), so up to
         // the same size they are downloaded first and dragged as real files that may only be copied (issue 223).
-        if items.first().is_some_and(|p| rf_win::ftp::is_remote(p)) {
+        if items.first().is_some_and(|p| rf_linux::ftp::is_remote(p)) {
             let bytes: u64 = self.selected.iter().filter_map(|&i| self.entries.get(i as usize)).map(|e| e.size).sum();
             if bytes <= DRAG_EXTRACT_MAX {
                 drag_ftp_items_out(self.ftp_items(&items));
@@ -2149,7 +2149,7 @@ fn drag_ftp_items_out(items: Vec<(String, bool)>) {
         let real: std::io::Result<Vec<PathBuf>> = std::fs::create_dir_all(&dest).and_then(|()| {
             items
                 .iter()
-                .filter_map(|(url, is_dir)| match rf_win::remote::download_into(url, *is_dir, &dest) {
+                .filter_map(|(url, is_dir)| match rf_linux::remote::download_into(url, *is_dir, &dest) {
                     Err(e) if matches!(e.kind(), std::io::ErrorKind::InvalidInput | std::io::ErrorKind::AlreadyExists) => {
                         log::info!("drag: left out: {e}");
                         None
@@ -2165,8 +2165,8 @@ fn drag_ftp_items_out(items: Vec<(String, bool)>) {
                 return;
             }
         };
-        rf_win::sta::run_drag(move |owner| {
-            if let Err(e) = rf_win::dnd::drag_out_copy_only(owner, ui_thread, &real) {
+        rf_linux::sta::run_drag(move |owner| {
+            if let Err(e) = rf_linux::dnd::drag_out_copy_only(owner, ui_thread, &real) {
                 log::warn!("drag: {e:#}");
             }
         });
@@ -2178,9 +2178,9 @@ fn drag_ftp_items_out(items: Vec<(String, bool)>) {
 const DRAG_EXTRACT_MAX: u64 = 256 << 20;
 
 /// [`drag_paths_out`] for members of an archive: extracted on a thread of their own first (the window does not wait), then dragged
-/// as real files that may only be copied. A button let go before the extraction ended starts no drag (see `rf_win::dnd::drag_out`).
+/// as real files that may only be copied. A button let go before the extraction ended starts no drag (see `rf_linux::dnd::drag_out`).
 /// What the clipboard held when it had no files: text, or a picture.
-type Pasted = rf_win::clipboard::Content;
+type Pasted = rf_linux::clipboard::Content;
 
 /// "Yapıştırılan resim 2026-12-08 143005": the base name of a pasted file, with the time it was pasted (so two pastes do not meet in
 /// one name; `fileops::unique_name` adds " (2)" when even that is taken).
@@ -2260,7 +2260,7 @@ pub(crate) fn drag_archive_items_out(items: Vec<PathBuf>) {
     };
     #[cfg(not(windows))]
     let ui_thread = 0u32;
-    rf_win::dnd::drag_asked();
+    rf_linux::dnd::drag_asked();
     let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let (members, stop) = (items.clone(), cancel.clone());
     let handle = std::thread::spawn(move || {
@@ -2271,14 +2271,14 @@ pub(crate) fn drag_archive_items_out(items: Vec<PathBuf>) {
         }
         copies
     });
-    rf_win::sta::run_drag(move |owner| {
-        if let Err(e) = rf_win::dnd::drag_out_deferred(owner, ui_thread, members, handle, cancel) {
+    rf_linux::sta::run_drag(move |owner| {
+        if let Err(e) = rf_linux::dnd::drag_out_deferred(owner, ui_thread, members, handle, cancel) {
             log::warn!("drag: {e:#}");
         }
     });
 }
 
-/// [`drag_archive_items_out`] for more than [`DRAG_EXTRACT_MAX`]: nothing is extracted before the drop (`rf_win::dnd::drag_out_large`).
+/// [`drag_archive_items_out`] for more than [`DRAG_EXTRACT_MAX`]: nothing is extracted before the drop (`rf_linux::dnd::drag_out_large`).
 fn drag_large_archive_items_out(items: Vec<PathBuf>) {
     #[cfg(windows)]
     let ui_thread = unsafe {
@@ -2288,9 +2288,9 @@ fn drag_large_archive_items_out(items: Vec<PathBuf>) {
     };
     #[cfg(not(windows))]
     let ui_thread = 0u32;
-    rf_win::dnd::drag_asked();
-    rf_win::sta::run_drag(move |owner| {
-        if let Err(e) = rf_win::dnd::drag_out_large(owner, ui_thread, items) {
+    rf_linux::dnd::drag_asked();
+    rf_linux::sta::run_drag(move |owner| {
+        if let Err(e) = rf_linux::dnd::drag_out_large(owner, ui_thread, items) {
             log::warn!("drag: {e:#}");
         }
     });
@@ -2310,9 +2310,9 @@ pub(crate) fn drag_paths_out(items: Vec<PathBuf>) {
         };
         #[cfg(not(windows))]
         let ui_thread = 0u32;
-        rf_win::dnd::drag_asked();
-        rf_win::sta::run_drag(move |owner| {
-            if let Err(e) = rf_win::dnd::drag_out(owner, ui_thread, &items) {
+        rf_linux::dnd::drag_asked();
+        rf_linux::sta::run_drag(move |owner| {
+            if let Err(e) = rf_linux::dnd::drag_out(owner, ui_thread, &items) {
                 log::warn!("drag: {e:#}");
             }
         });
@@ -2332,7 +2332,7 @@ impl FolderView {
             })
             .collect();
         let (tx, rx) = oneshot::channel::<Option<u32>>();
-        rf_win::sta::run(move |owner| {
+        rf_linux::sta::run(move |owner| {
             #[cfg(windows)]
             let pos = {
                 let mut pt = POINT::default();
@@ -2343,7 +2343,7 @@ impl FolderView {
             };
             #[cfg(not(windows))]
             let pos = (0, 0);
-            let _ = tx.send(rf_win::ctxmenu::show_simple(owner, pos, &items));
+            let _ = tx.send(rf_linux::ctxmenu::show_simple(owner, pos, &items));
         });
         cx.spawn(async move |this, cx| {
             if let Ok(Some(id)) = rx.await {
@@ -2366,7 +2366,7 @@ impl FolderView {
         let settings_id = MENU_FERRY_BASE + peers.len() as u32;
         items.push(ExtraItem { id: settings_id, label: t!("Ferry ayarları…").to_string(), enabled: true });
         let (tx, rx) = oneshot::channel::<Option<u32>>();
-        rf_win::sta::run(move |owner| {
+        rf_linux::sta::run(move |owner| {
             #[cfg(windows)]
             let pos = {
                 let mut pt = POINT::default();
@@ -2377,7 +2377,7 @@ impl FolderView {
             };
             #[cfg(not(windows))]
             let pos = (0, 0);
-            let _ = tx.send(rf_win::ctxmenu::show_simple(owner, pos, &items));
+            let _ = tx.send(rf_linux::ctxmenu::show_simple(owner, pos, &items));
         });
         cx.spawn(async move |_, cx| {
             if let Ok(Some(id)) = rx.await {
@@ -2457,7 +2457,7 @@ impl FolderView {
             std::thread::spawn(move || {
                 let mut failed = None;
                 for f in &real {
-                    if let Err(e) = rf_win::openrules::open_in(&started, f) {
+                    if let Err(e) = rf_linux::openrules::open_in(&started, f) {
                         log::warn!("open with {started:?}: {e:#}");
                         failed = Some(format!("{e:#}"));
                         break;
@@ -2490,8 +2490,8 @@ impl FolderView {
         if let Some(p) = self.selection_paths().into_iter().next() {
             crate::archive_view::with_real_items(cx, vec![p], move |real| {
                 if let Some(p) = real.into_iter().next() {
-                    rf_win::sta::run(move |_| {
-                        let _ = rf_win::shell::open_with(&p);
+                    rf_linux::sta::run(move |_| {
+                        let _ = rf_linux::shell::open_with(&p);
                     });
                 }
                 Ok(())
@@ -2551,7 +2551,7 @@ mod tests {
         let made = std::process::Command::new("cmd").args(["/C", "mklink", "/J"]).arg(&link).arg(&away).output().is_ok_and(|o| o.status.success());
         assert!(made, "mklink /J");
         let mut rec = super::Flattened::default();
-        assert!(super::flatten(&dir, &rf_win::fileops::Tracker::new(Box::new(|_, _, _| {}), Default::default()), &mut rec).unwrap());
+        assert!(super::flatten(&dir, &rf_linux::fileops::Tracker::new(Box::new(|_, _, _| {}), Default::default()), &mut rec).unwrap());
         assert!(away.join("mine.txt").is_file(), "the file behind the junction stays");
         assert!(dir.join("a.txt").is_file() && !dir.join("mine.txt").exists());
         let _ = std::fs::remove_dir(dir.join("link"));
@@ -2562,7 +2562,7 @@ mod tests {
 
     #[test]
     fn the_programs_holding_a_file_are_one_row_each() {
-        let l = |pid: u32, name: &str| rf_win::lockers::Locker { pid, name: name.into() };
+        let l = |pid: u32, name: &str| rf_linux::lockers::Locker { pid, name: name.into() };
         let rows = super::holder_rows(&[l(1, "Brave Browser"), l(2, "Brave Browser"), l(3, "Word"), l(4, "Brave Browser"), l(5, "")]);
         assert_eq!(rows.len(), 3, "Brave once, Word once, the unnamed one once");
         assert_eq!(rows[0].0, "Brave Browser");
@@ -2592,7 +2592,7 @@ mod tests {
     /// programs as program rows, and says when the item could not be identified or the scan was partial.
     #[test]
     fn the_in_use_dialog_lists_each_file_with_its_program() {
-        use rf_win::lockers::{HeldFile, Holdings, Locker};
+        use rf_linux::lockers::{HeldFile, Holdings, Locker};
         let root = PathBuf::from(r"C:\Users\Public\Demo\Project");
         let l = |pid, name: &str| Locker { pid, name: name.into() };
         let holdings = Holdings {
@@ -2623,7 +2623,7 @@ mod tests {
     /// item could not be identified; a single file keeps the old program rows without folder wording.
     #[test]
     fn a_folder_level_holder_keeps_the_program_rows_and_says_the_item_is_unknown() {
-        use rf_win::lockers::{HeldFile, Holdings, Locker};
+        use rf_linux::lockers::{HeldFile, Holdings, Locker};
         let root = PathBuf::from(r"C:\Users\Public\Demo\Project");
         let holdings = Holdings { files: Vec::new(), folder_lockers: vec![Locker { pid: 12, name: "powershell.exe".into() }], partial: false };
         let rich = super::in_use_rich(std::slice::from_ref(&root), &holdings);
@@ -2820,7 +2820,7 @@ mod tests {
     /// back to the front for it too; the other rows open no box.
     #[test]
     fn classic_new_item_outcomes_open_a_rename_box() {
-        use rf_win::ctxmenu::MenuOutcome;
+        use rf_linux::ctxmenu::MenuOutcome;
         assert!(classic_outcome_opens_rename(&MenuOutcome::Rename));
         assert!(classic_outcome_opens_rename(&MenuOutcome::Custom(MENU_NEW_FOLDER)));
         assert!(classic_outcome_opens_rename(&MenuOutcome::NewFolder));
@@ -2919,7 +2919,7 @@ pub(crate) fn make_shortcuts(paths: &[std::path::PathBuf], dir: &std::path::Path
             link = dir.join(format!("{stem} ({n}).lnk"));
             n += 1;
         }
-        match rf_win::shortcut::create(&link, p) {
+        match rf_linux::shortcut::create(&link, p) {
             Ok(()) => made.push(link),
             Err(e) => log::warn!("shortcut {link:?}: {e:#}"),
         }
@@ -2953,14 +2953,14 @@ pub(crate) fn drop_keys() -> (bool, bool, bool) {
     (false, false, false)
 }
 
-/// Copy or move for files dropped from another program (or another of our processes): [`rf_win::dnd::default_transfer`], but a
+/// Copy or move for files dropped from another program (or another of our processes): [`rf_linux::dnd::default_transfer`], but a
 /// copy when the drag's source does not allow moving (an archive's files extracted for the drag, a phone, a mail's attachment).
 /// Moving them anyway took the source's own files away, and Windows refused the drop outright before the GPUI fork chose an effect
 /// the source allows: a file dragged from an archive onto the desktop did nothing (2026-11-18).
-pub(crate) fn drop_transfer(sources: &[std::path::PathBuf], dest: &std::path::Path, ctrl: bool, shift: bool) -> rf_win::fileops::Transfer {
+pub(crate) fn drop_transfer(sources: &[std::path::PathBuf], dest: &std::path::Path, ctrl: bool, shift: bool) -> rf_linux::fileops::Transfer {
     use gpui_platform_windows::dnd_hint;
-    let kind = rf_win::dnd::default_transfer(sources, dest, ctrl, shift);
-    if kind == rf_win::fileops::Transfer::Move && dnd_hint::allowed() & dnd_hint::MOVE == 0 { rf_win::fileops::Transfer::Copy } else { kind }
+    let kind = rf_linux::dnd::default_transfer(sources, dest, ctrl, shift);
+    if kind == rf_linux::fileops::Transfer::Move && dnd_hint::allowed() & dnd_hint::MOVE == 0 { rf_linux::fileops::Transfer::Copy } else { kind }
 }
 
 /// Files dropped on a file whose type has a drop handler (`program_launch::takes_drops`): the shell's handler gets them, as Explorer
@@ -2968,8 +2968,8 @@ pub(crate) fn drop_transfer(sources: &[std::path::PathBuf], dest: &std::path::Pa
 pub(crate) fn drop_on_handler(target: PathBuf, files: Vec<PathBuf>, window: &mut Window, cx: &mut App) {
     let window = window.window_handle();
     let (tx, rx) = futures::channel::oneshot::channel();
-    rf_win::sta::run(move |owner| {
-        let _ = tx.send(rf_win::sendto::drop_on(owner, &target, &files));
+    rf_linux::sta::run(move |owner| {
+        let _ = tx.send(rf_linux::sendto::drop_on(owner, &target, &files));
     });
     cx.spawn(async move |cx| {
         if let Ok(Err(err)) = rx.await {
@@ -2995,11 +2995,11 @@ pub(crate) fn drop_on_program(program: PathBuf, files: Vec<PathBuf>, window: &mu
     cx.spawn(async move |cx| {
         let Ok((files, result)) = rx.await else { return };
         match result {
-            Ok(Some(dest)) if links && !rf_win::ftp::is_ftp(&dest) => {
+            Ok(Some(dest)) if links && !rf_linux::ftp::is_ftp(&dest) => {
                 cx.background_spawn(async move { make_shortcuts(&files, &dest) }).await;
             }
-            Ok(Some(dest)) if !rf_win::dnd::is_invalid_drop(&files, &dest) => {
-                let kind = rf_win::dnd::default_transfer(&files, &dest, ctrl, shift);
+            Ok(Some(dest)) if !rf_linux::dnd::is_invalid_drop(&files, &dest) => {
+                let kind = rf_linux::dnd::default_transfer(&files, &dest, ctrl, shift);
                 cx.update(|cx| crate::status_center::transfer(cx, kind, files, dest));
             }
             Err(err) => {

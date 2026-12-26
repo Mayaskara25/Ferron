@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use rf_core::Location;
-use rf_win::shellfolder::{self as sf, ShellChild};
+use rf_linux::shellfolder::{self as sf, ShellChild};
 
 /// The libraries' folder.
 const LIBRARIES: &str = "::{031E4825-7B94-4DC3-B131-E946B44C8DD5}";

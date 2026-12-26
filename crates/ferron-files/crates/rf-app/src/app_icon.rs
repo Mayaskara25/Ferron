@@ -1,4 +1,4 @@
-//! Settings > Appearance > "App icon": the user's icon on rustyfiles' own shortcuts (the work is `rf_win::app_icon`).
+//! Settings > Appearance > "App icon": the user's icon on rustyfiles' own shortcuts (the work is `rf_linux::app_icon`).
 
 use gpui::*;
 
@@ -9,8 +9,8 @@ pub fn pick(window: &mut Window, cx: &mut App) {
     let _ = window;
     let (send, receive) = futures::channel::oneshot::channel();
     let (title, files) = (t!("Simge seçin"), t!("Simge dosyaları"));
-    rf_win::sta::run(move |owner| {
-        let _ = send.send(rf_win::dialogs::pick(owner, title, rf_win::dialogs::Pick::File { filters: &[(files, "*.ico;*.exe;*.dll")] }));
+    rf_linux::sta::run(move |owner| {
+        let _ = send.send(rf_linux::dialogs::pick(owner, title, rf_linux::dialogs::Pick::File { filters: &[(files, "*.ico;*.exe;*.dll")] }));
     });
     cx.spawn(async move |cx| {
         if let Ok(Some(path)) = receive.await {
@@ -44,20 +44,20 @@ pub fn on_window_opened(cx: &App) {
         return;
     }
     std::thread::spawn(move || {
-        let w = rf_win::app_icon::apply_to_windows(Some(&icon));
+        let w = rf_linux::app_icon::apply_to_windows(Some(&icon));
         log::info!("app icon: {w} window(s) got it as one opened");
     });
 }
 
 fn write(icon: Option<String>) {
     std::thread::spawn(move || {
-        rf_win::shell::ensure_com();
-        let n = rf_win::app_icon::apply(icon.as_deref());
+        rf_linux::shell::ensure_com();
+        let n = rf_linux::app_icon::apply(icon.as_deref());
         if n > 0 {
             log::info!("app icon: {n} shortcut(s) changed");
         }
         // the running windows too (#2386: a taskbar button that is not combined shows the window's own icon)
-        let w = rf_win::app_icon::apply_to_windows(icon.as_deref());
+        let w = rf_linux::app_icon::apply_to_windows(icon.as_deref());
         log::info!("app icon: {w} window(s) got it");
     });
 }

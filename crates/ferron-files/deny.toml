@@ -3,12 +3,10 @@
 # included); known vulnerable crate versions are caught before a release; and a crate pulled in twice in two versions is shown.
 
 [graph]
-# the Windows build and the others the code is built for (the Linux port and the macOS app share crates)
+# Linux build targets supported by rustyfiles.
 targets = [
-    "x86_64-pc-windows-msvc",
-    "aarch64-pc-windows-msvc",
     "x86_64-unknown-linux-gnu",
-    "aarch64-apple-darwin",
+    "aarch64-unknown-linux-gnu",
 ]
 all-features = false
 

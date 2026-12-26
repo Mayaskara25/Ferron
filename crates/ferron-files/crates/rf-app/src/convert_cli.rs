@@ -1,5 +1,5 @@
 //! `rustyfiles convert <files...> --to <format> [--quality 1-100] [--max <px>] [--metadata remove|keep|nolocation] [--first-frame]`: the converter from a terminal or a script (step 1d of
-//! the converter's plan). The same work as the right-click menu's Convert (`rf_win::convert::pictures`): the new files go next to the
+//! the converter's plan). The same work as the right-click menu's Convert (`rf_linux::convert::pictures`): the new files go next to the
 //! originals and never replace a file. No window, no settings: it prints one line a file ("source -> new" or "source: why") where the
 //! caller reads (`state_api::write_out`), and exits 0 when every file was converted, 1 when some were not, 2 for a command it cannot
 //! read (with the usage).
@@ -179,7 +179,7 @@ fn is_heif(path: &Path) -> bool {
 /// Run these files in the windowless converter process, where Windows can set up its codec.
 pub fn menu_picture(source: &Path, format: PictureFormat, options: &PictureOptions) -> anyhow::Result<PathBuf> {
     if !is_heif(source) {
-        return rf_win::convert::picture(source, format, options);
+        return rf_linux::convert::picture(source, format, options);
     }
 
     #[cfg(windows)]
@@ -220,7 +220,7 @@ fn heif_job(args: &[OsString]) -> anyhow::Result<(PathBuf, PictureFormat, Pictur
 /// The helper returns the new file's name on success or the conversion error on failure.
 pub fn run_heif_worker(args: &[OsString]) -> i32 {
     let result = heif_job(args).and_then(|(source, format, options)| {
-        rf_win::convert::pictures(&[source], format, &options, &AtomicBool::new(false), &|_, _, _| {})
+        rf_linux::convert::pictures(&[source], format, &options, &AtomicBool::new(false), &|_, _, _| {})
             .pop()
             .context("the picture conversion did not run")?
             .result
@@ -249,7 +249,7 @@ fn failed_line(source: &Path, why: &anyhow::Error) -> (bool, String) {
 }
 
 /// The line of one outcome of the picture, audio, video or table work.
-fn outcome_line(o: &rf_win::convert::Outcome) -> (bool, String) {
+fn outcome_line(o: &rf_linux::convert::Outcome) -> (bool, String) {
     match &o.result {
         Ok(new) => done_line(&o.source, std::slice::from_ref(new), &[]),
         Err(e) => failed_line(&o.source, e),
@@ -267,7 +267,7 @@ fn convert_all(job: &Job, files: &[PathBuf]) -> Vec<(bool, String)> {
     match video_target(job.format) {
         Some(target) => {
             for (source, result) in crate::convert_video::convert_all(&videos, target, &job.video, &never, &|_, _| {}) {
-                lines.push(outcome_line(&rf_win::convert::Outcome { source, result }));
+                lines.push(outcome_line(&rf_linux::convert::Outcome { source, result }));
             }
         }
         None => {
@@ -301,13 +301,13 @@ fn convert_all(job: &Job, files: &[PathBuf]) -> Vec<(bool, String)> {
             for f in files.iter().filter(|f| ext(f) != "pdf" && !rf_convert::is_picture(&ext(f))) {
                 lines.push(failed_line(f, &anyhow::anyhow!("not a picture the converter takes")));
             }
-            for o in rf_win::convert_documents::pdf_pages(&pdfs, format, &options, job.dpi, &never, &|_, _, _| {}) {
+            for o in rf_linux::convert_documents::pdf_pages(&pdfs, format, &options, job.dpi, &never, &|_, _, _| {}) {
                 match &o.result {
                     Ok(made) => lines.push(done_line(&o.source, made, &[])),
                     Err(e) => lines.push(failed_line(&o.source, e)),
                 }
             }
-            lines.extend(rf_win::convert::pictures(&pictures, format, &options, &never, &|_, _, _| {}).iter().map(outcome_line));
+            lines.extend(rf_linux::convert::pictures(&pictures, format, &options, &never, &|_, _, _| {}).iter().map(outcome_line));
         }
         // (audio: one after another, each in a helper process of its own: a file that crashes a decoder says so and the rest go on)
         Target::Audio(format) => {
@@ -330,7 +330,7 @@ fn convert_all(job: &Job, files: &[PathBuf]) -> Vec<(bool, String)> {
                     };
                     document(f, to, &mut lines);
                 } else {
-                    lines.push(outcome_line(&rf_win::convert::Outcome { source: f.clone(), result: rf_convert::convert_text_file(f, format) }));
+                    lines.push(outcome_line(&rf_linux::convert::Outcome { source: f.clone(), result: rf_convert::convert_text_file(f, format) }));
                 }
             }
         }
@@ -347,11 +347,11 @@ fn convert_all(job: &Job, files: &[PathBuf]) -> Vec<(bool, String)> {
             // pictures into a PDF: one with a page a picture, or a PDF each
             if !pictures.is_empty() {
                 if job.separate {
-                    for o in rf_win::convert_documents::pictures_to_pdfs(&pictures, &options, &never, &|_, _, _| {}) {
+                    for o in rf_linux::convert_documents::pictures_to_pdfs(&pictures, &options, &never, &|_, _, _| {}) {
                         lines.push(outcome_line(&o));
                     }
                 } else {
-                    match rf_win::convert_documents::pictures_to_pdf(&pictures, &options, &never, &|_, _, _| {}) {
+                    match rf_linux::convert_documents::pictures_to_pdf(&pictures, &options, &never, &|_, _, _| {}) {
                         Ok(Some(made)) => {
                             let mut sorted = pictures.clone();
                             sorted.sort_by(|a, b| rf_convert::natural_cmp(&a.file_name().unwrap_or_default().to_string_lossy(), &b.file_name().unwrap_or_default().to_string_lossy()));
@@ -387,10 +387,10 @@ fn video_target(target: Target) -> Option<VideoTarget> {
 }
 
 /// One table file converted: a line for each new file (a workbook of sheets can make several), or one line with the reason.
-fn table_outcomes(source: &PathBuf, format: TableFormat, options: &TableOptions) -> Vec<rf_win::convert::Outcome> {
+fn table_outcomes(source: &PathBuf, format: TableFormat, options: &TableOptions) -> Vec<rf_linux::convert::Outcome> {
     match rf_convert::convert_table_file(source, format, options) {
-        Ok(made) => made.into_iter().map(|new| rf_win::convert::Outcome { source: source.clone(), result: Ok(new) }).collect(),
-        Err(e) => vec![rf_win::convert::Outcome { source: source.clone(), result: Err(e) }],
+        Ok(made) => made.into_iter().map(|new| rf_linux::convert::Outcome { source: source.clone(), result: Ok(new) }).collect(),
+        Err(e) => vec![rf_linux::convert::Outcome { source: source.clone(), result: Err(e) }],
     }
 }
 

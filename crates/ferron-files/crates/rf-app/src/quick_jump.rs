@@ -292,7 +292,7 @@ fn search_disk(query: &str, mode: JumpMode, index_on: bool, include_hidden: bool
     let glob = token.contains(['*', '?']);
     let per_root = if words.len() > 1 { 180 } else { 60 };
 
-    let status = rf_win::indexer::status();
+    let status = rf_linux::indexer::status();
     let mut ready_roots = 0usize;
     let mut building = index_on && status.is_empty();
     let mut entries = Vec::new();
@@ -300,15 +300,15 @@ fn search_disk(query: &str, mode: JumpMode, index_on: bool, include_hidden: bool
 
     for (root, state, _, _) in status {
         match state {
-            rf_win::indexer::State::Ready => ready_roots += 1,
-            rf_win::indexer::State::Building => {
+            rf_linux::indexer::State::Ready => ready_roots += 1,
+            rf_linux::indexer::State::Building => {
                 building = true;
                 continue;
             }
-            rf_win::indexer::State::Failed => continue,
+            rf_linux::indexer::State::Failed => continue,
         }
         let rank = |name: &str| if glob { Some(500) } else { crate::quick_search::score(name, &token_folded) };
-        if let Some(found) = rf_win::indexer::search_ranked_entries(&token, &root, include_hidden, dirs_only, per_root, &rank) {
+        if let Some(found) = rf_linux::indexer::search_ranked_entries(&token, &root, include_hidden, dirs_only, per_root, &rank) {
             for (_, path, is_dir) in found {
                 let k = path_key(&path);
                 if !seen.insert(k) {
@@ -327,8 +327,8 @@ fn search_disk(query: &str, mode: JumpMode, index_on: bool, include_hidden: bool
     }
 
     // Fallback: if rustyfiles' index is off or still building, Everything answers in milliseconds when running.
-    if rf_win::everything::available() {
-        let ev_hits = rf_win::everything::search(trimmed, dirs_only, 150);
+    if rf_linux::everything::available() {
+        let ev_hits = rf_linux::everything::search(trimmed, dirs_only, 150);
         let out = ev_hits.into_iter().map(|(p, is_dir)| Entry::from_disk(p, is_dir)).collect();
         return (out, IndexHint::Ready);
     }
@@ -394,7 +394,7 @@ impl QuickJump {
 
         // Load open File Explorer folders off the UI thread so IShellWindows COM never blocks rendering.
         let explorer_task = cx.spawn_in(window, async move |this, cx| {
-            let folders = cx.background_executor().spawn(async move { rf_win::look::target::open_explorer_folders() }).await;
+            let folders = cx.background_executor().spawn(async move { rf_linux::look::target::open_explorer_folders() }).await;
             if folders.is_empty() {
                 return;
             }

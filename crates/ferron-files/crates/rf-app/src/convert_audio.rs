@@ -1,5 +1,5 @@
 //! Audio conversion in a helper process of its own: `rustyfiles.exe --audio-helper <file> <format> <kbps> <rate> <channels> <bits> <tags>`
-//! converts ONE file (`rf_win::convert_audio::convert_file`) and tells what it does on stdout, one line at a time:
+//! converts ONE file (`rf_linux::convert_audio::convert_file`) and tells what it does on stdout, one line at a time:
 //! `DEST <path>` when the new file exists, `P <permille>` as it goes, and at the end `OK <path>` or `ERR <why>`.
 //!
 //! WHY ITS OWN PROCESS. The decoders are third party code reading files of any origin, the release profile aborts on a panic, and
@@ -108,7 +108,7 @@ pub fn run(args: &[String]) -> i32 {
         *DEST.lock().unwrap_or_else(|e| e.into_inner()) = Some(p.to_path_buf());
         say(&format!("DEST {}", p.display()));
     };
-    match rf_win::convert_audio::convert_file(&source, format, &options, &on_dest, &mut progress, &|| false) {
+    match rf_linux::convert_audio::convert_file(&source, format, &options, &on_dest, &mut progress, &|| false) {
         Ok(Some(path)) => {
             *DEST.lock().unwrap_or_else(|e| e.into_inner()) = None;
             say(&format!("OK {}", path.display()));
@@ -246,7 +246,7 @@ pub fn convert_one(source: &Path, format: AudioFormat, options: &AudioOptions, c
 /// Converts `sources` one after another, each in a helper. `progress(overall 0..=1, name of the file)` as it goes. A file that
 /// fails is an outcome with the reason; the rest are still made. Stops when `cancel` is set (the file in work is removed, and it
 /// and the ones after it are not among the outcomes).
-pub fn convert_files(sources: &[PathBuf], format: AudioFormat, options: &AudioOptions, cancel: &AtomicBool, progress: &mut dyn FnMut(f32, &str)) -> Vec<rf_win::convert::Outcome> {
+pub fn convert_files(sources: &[PathBuf], format: AudioFormat, options: &AudioOptions, cancel: &AtomicBool, progress: &mut dyn FnMut(f32, &str)) -> Vec<rf_linux::convert::Outcome> {
     let mut outcomes = Vec::new();
     let n = sources.len().max(1) as f32;
     for (i, source) in sources.iter().enumerate() {
@@ -257,9 +257,9 @@ pub fn convert_files(sources: &[PathBuf], format: AudioFormat, options: &AudioOp
         progress(i as f32 / n, &name);
         let result = convert_one(source, format, options, cancel, &mut |p| progress((i as f32 + p) / n, &name));
         match result {
-            Ok(Some(path)) => outcomes.push(rf_win::convert::Outcome { source: source.clone(), result: Ok(path) }),
+            Ok(Some(path)) => outcomes.push(rf_linux::convert::Outcome { source: source.clone(), result: Ok(path) }),
             Ok(None) => break,
-            Err(e) => outcomes.push(rf_win::convert::Outcome { source: source.clone(), result: Err(e) }),
+            Err(e) => outcomes.push(rf_linux::convert::Outcome { source: source.clone(), result: Err(e) }),
         }
     }
     outcomes

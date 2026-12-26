@@ -93,7 +93,7 @@ pub fn prune_gone(cx: &mut App) {
 /// Gone for good: not there, on a local drive whose root is there.
 fn is_gone(p: &std::path::Path) -> bool {
     let s = p.to_string_lossy();
-    if s.starts_with("\\\\") || s.starts_with("//") || rf_win::drives::is_network_path(p) {
+    if s.starts_with("\\\\") || s.starts_with("//") || rf_linux::drives::is_network_path(p) {
         return false;
     }
     let root: PathBuf = p.components().take(2).collect();
@@ -232,11 +232,11 @@ fn tag_color_dialog(id: u32, color: u32, window: &mut gpui::Window, cx: &mut gpu
     crate::prompt::show(
         t!("Etiket rengi"),
         Some(t!("Rengi #RRGGBB biçiminde yazın, örneğin #F7630C.").to_string()),
-        Some((rf_win::accent::to_hex(color), "#F7630C".to_string())),
+        Some((rf_linux::accent::to_hex(color), "#F7630C".to_string())),
         vec![
             crate::prompt::Button::new(t!("Kaydet"), crate::prompt::Kind::Primary, move |text, _, cx| {
                 let text = crate::settings_view::accent_answer(&text.unwrap_or_default())?;
-                if let Some(c) = rf_win::accent::parse_hex(&text) {
+                if let Some(c) = rf_linux::accent::parse_hex(&text) {
                     update(cx, |t| t.recolor(id, c));
                 }
                 Ok(())

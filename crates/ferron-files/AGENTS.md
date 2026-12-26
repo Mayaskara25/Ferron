@@ -28,16 +28,11 @@ Short rules for a tool that writes code here (and for the person driving it). Th
 
 ## The code
 
-- **Layout.** `crates/rf-app` is the interface (GPUI), `rf-win` everything that talks to Windows,
-  `rf-core`, `rf-archive` and `rf-nearby` are shared with the macOS app, `rf-dialog` is the DLL that
-  runs inside other programs for Open/Save, `rf-shellguard` watches the Explorer replacement,
-  `rf-convert` is the converter's core (pure Rust: what turns into what, and the writing),
-  `rf-i18n` the interface languages (`t!`; the English pairs stay in `crates/rf-app/src/i18n_en.rs`
-  and the locale files in `crates/rf-app/locales`), `rf-settings` the settings' values, defaults and file (what a change does
-  in the program stays in rf-app's `settings.rs`). DirectLook runs inside `rustyfiles.exe`
-  (`--directlook`); `rf-launcher` builds the small `directlook.exe` that starts it. The
-  macOS app (`macos/`, `crates/rf-mac`) is outside the Windows workspace and builds on a Mac only:
-  if you change a public type in a shared crate, search `crates/rf-mac` for its uses.
+- **Layout.** This repository builds for Linux. `crates/rf-app` is the GPUI interface,
+  `crates/rf-linux` contains Linux desktop and filesystem integrations, `rf-core`, `rf-archive`,
+  `rf-nearby` and `rf-convert` contain reusable file and format logic, `rf-i18n` contains interface
+  languages (`t!`; English pairs are in `crates/rf-app/src/i18n_en.rs` and locale files in
+  `crates/rf-app/locales`), and `rf-settings` owns settings values, defaults and persistence.
 - **Nothing waits on the interface thread.** Disk, shell and network calls run on a background
   executor; a slow or failing part must not freeze or take down another one.
 - **Comments say why**, in plain English, with the issue number, the way the code around them does.
@@ -49,30 +44,25 @@ Short rules for a tool that writes code here (and for the person driving it). Th
 ## Building and trying
 
 ```
-cargo test -p rf-app -p rf-win -p rf-core
-cargo run -p rf-app --bin rustyfiles -- C:\some\folder
+cargo test -p rf-app -p rf-linux -p rf-core
+cargo run -p rf-app --bin rustyfiles -- /some/folder
 ```
 
-- **Sharing the machine with other agents or worktrees:** run builds through the guard:
-  `scripts\cargo-guard.cmd test -p rf-app` (Windows) or `scripts/cargo-guard.sh test -p rf-app`
-  (Linux/macOS). It runs one cargo build at a time, limits `CARGO_BUILD_JOBS` to 4, turns off
+- **Sharing the machine with other agents or worktrees:** run builds through
+  `scripts/cargo-guard.sh test -p rf-app`. It runs one cargo build at a time, limits
+  `CARGO_BUILD_JOBS` to 4, turns off
   incremental compilation and dev/test debug info, and lowers the build's priority, so parallel
   builds do not saturate the CPU and memory or grow `target` by tens of GB. A toolchain can be
-  passed first (`scripts\cargo-guard.cmd +1.100.1 test -p rf-core`). Use the `.cmd` from
-  PowerShell: calling the `.ps1` directly drops `--` before it reaches cargo. When Cargo uses a
-  shared `build.build-dir`, clean with `cargo clean -p <crate>`, never plain `cargo clean`.
+  passed first (`scripts/cargo-guard.sh +1.100.1 test -p rf-core`). When Cargo uses a shared
+  `build.build-dir`, clean with `cargo clean -p <crate>`, never plain `cargo clean`.
 - **Try it in a copy with its own settings**, never on the user's real ones:
   `RUSTYFILES_CONFIG_DIR=<empty folder>` and `RUSTYFILES_MULTI_INSTANCE=1`.
-- Do not end `explorer.exe`, change the shell in the registry, or do anything that asks for
-  administrator rights as part of a test.
 - Add a test for logic that can break (parsing, sorting, file operations). Tests that measure speed
   depend on the machine: if one fails, run it alone before believing it, and never loosen its limit.
 - **A test fails?** Run it on a clean `main` first. If it fails there too it is not yours: say so in
   the pull request, and do not "fix", skip or delete it on the way.
-- **What CI runs on a pull request:** `cargo test --workspace`, a release build
-  (`cargo build --release -p rf-app -p rf-dialog`), and a release build for Windows on ARM with
-  `--locked` (`--target aarch64-pc-windows-msvc`). So the code has to compile for ARM64 too (no
-  x86-only code without a `cfg`), and `Cargo.lock` has to be committed whenever a dependency changed.
+- **Build checks:** run `cargo test --workspace` and `cargo build --release -p rf-app`. Commit
+  `Cargo.lock` whenever a dependency changes.
 
 ## Commits and the pull request's text
 

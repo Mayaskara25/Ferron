@@ -26,8 +26,8 @@ pub fn parse_args(args: &[&str]) -> Msg {
     }
 }
 
-fn tray_labels() -> rf_win::tray::Labels {
-    rf_win::tray::Labels {
+fn tray_labels() -> rf_linux::tray::Labels {
+    rf_linux::tray::Labels {
         tooltip: "DirectLook".into(),
         open: crate::t!("DirectLook ayarları").into(),
         new_window: String::new(),
@@ -40,7 +40,7 @@ fn tray_labels() -> rf_win::tray::Labels {
 /// or the preview was not opened from it: it then has no list to step through.
 pub(crate) fn step(forward: bool) {
     std::thread::spawn(move || {
-        let _ = rf_win::single_instance::send_to(&rf_win::single_instance::instance_name(), &ToApp::Step(forward).encode());
+        let _ = rf_linux::single_instance::send_to(&rf_linux::single_instance::instance_name(), &ToApp::Step(forward).encode());
     });
 }
 
@@ -49,16 +49,16 @@ pub(crate) fn step(forward: bool) {
 /// way of deleting (the Recycle Bin, Total Commander's question). The window that asks may come in front of this one, so this
 /// process lets it take the foreground.
 pub(crate) fn delete(path: std::path::PathBuf, permanently: bool) {
-    rf_win::look::win::allow_any_foreground();
+    rf_linux::look::win::allow_any_foreground();
     std::thread::spawn(move || {
-        let _ = rf_win::single_instance::send_to(&rf_win::single_instance::instance_name(), &ToApp::Delete(path, permanently).encode());
+        let _ = rf_linux::single_instance::send_to(&rf_linux::single_instance::instance_name(), &ToApp::Delete(path, permanently).encode());
     });
 }
 
 /// Ayarlar sayfasını rustyfiles'ta açar (çalışmıyorsa başlatır).
 fn open_settings() {
     std::thread::spawn(|| {
-        if rf_win::single_instance::send_to(&rf_win::single_instance::instance_name(), &ToApp::OpenSettings.encode()) {
+        if rf_linux::single_instance::send_to(&rf_linux::single_instance::instance_name(), &ToApp::OpenSettings.encode()) {
             return;
         }
         if let Ok(me) = std::env::current_exe() {
@@ -108,17 +108,17 @@ pub(super) fn png_save_finished(cx: &mut App) {
 }
 
 fn quit(cx: &mut App) {
-    rf_win::tray::hide();
+    rf_linux::tray::hide();
     cx.quit();
 }
 
 fn sync_tray(cx: &App) {
     let sign = crate::background::tray_sign();
-    let app_has_icon = rf_win::single_instance::is_announced(&sign);
+    let app_has_icon = rf_linux::single_instance::is_announced(&sign);
     if tray_wanted(cx.global::<LookSettings>().look_tray_icon, app_has_icon) {
-        rf_win::tray::show(tray_labels());
+        rf_linux::tray::show(tray_labels());
     } else {
-        rf_win::tray::hide();
+        rf_linux::tray::hide();
     }
     if app_has_icon {
         // one thread sleeps until rustyfiles' icon is gone (it quit, crashed, or background mode was turned off), then ours is
@@ -126,7 +126,7 @@ fn sync_tray(cx: &App) {
         static WAITING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
         if !WAITING.swap(true, std::sync::atomic::Ordering::AcqRel) {
             std::thread::spawn(move || {
-                rf_win::single_instance::wait_until_gone(&sign);
+                rf_linux::single_instance::wait_until_gone(&sign);
                 // (never a tight loop, whatever the other side does)
                 std::thread::sleep(std::time::Duration::from_millis(300));
                 WAITING.store(false, std::sync::atomic::Ordering::Release);
@@ -200,7 +200,7 @@ fn handle(msg: Msg, cx: &mut App) {
 fn watch_parent(args: &[String], tx: futures::channel::mpsc::UnboundedSender<Msg>) {
     let Some(pid) = parent_of(args) else { return };
     let _ = std::thread::Builder::new().name("look-parent".into()).spawn(move || {
-        rf_win::single_instance::wait_for_process(pid);
+        rf_linux::single_instance::wait_for_process(pid);
         let _ = tx.unbounded_send(Msg::ParentGone);
     });
 }
@@ -216,12 +216,12 @@ pub const DISPATCH_ARG: &str = "--directlook";
 
 /// DirectLook: `rustyfiles.exe --directlook ...` (see [`DISPATCH_ARG`]).
 pub fn main() {
-    // (not in the installation folder: see `rf_win::ownfolder`)
-    rf_win::ownfolder::leave();
+    // (not in the installation folder: see `rf_linux::ownfolder`)
+    rf_linux::ownfolder::leave();
     crate::install_panic_log();
-    rf_win::fp_guard::install();
-    rf_win::shell::suppress_critical_error_dialogs();
-    rf_win::thumbs::keep_gdiplus_alive();
+    rf_linux::fp_guard::install();
+    rf_linux::shell::suppress_critical_error_dialogs();
+    rf_linux::thumbs::keep_gdiplus_alive();
     // Into rustyfiles.log too, as the app's own lines (the file takes lines from several processes). WHY (issue 660): DirectLook has no
     // console, so its warnings went to a stderr nobody reads; "no audio-related lines in the log" while its sound failed to open.
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn"))
@@ -231,26 +231,26 @@ pub fn main() {
     crate::background::DIRECTLOOK_PROCESS.store(true, std::sync::atomic::Ordering::Relaxed);
 
     // (the tray icon is DirectLook's own: resource 2 of rustyfiles.exe, see rustyfiles.rc)
-    rf_win::tray::set_icon_resource(2);
+    rf_linux::tray::set_icon_resource(2);
     let raw: Vec<String> = std::env::args().skip(1).skip_while(|a| a == DISPATCH_ARG).collect();
     let first = parse_args(&raw.iter().map(String::as_str).collect::<Vec<_>>());
-    let _instance = match rf_win::single_instance::acquire_app(&app_name(), &first.encode()) {
-        rf_win::single_instance::Role::Forwarded => return,
-        rf_win::single_instance::Role::Primary(g) => g,
+    let _instance = match rf_linux::single_instance::acquire_app(&app_name(), &first.encode()) {
+        rf_linux::single_instance::Role::Forwarded => return,
+        rf_linux::single_instance::Role::Primary(g) => g,
     };
     let (tx, mut rx) = futures::channel::mpsc::unbounded::<Msg>();
     let _ = AGAIN.set(tx.clone());
     watch_parent(&raw, tx.clone());
     {
         let tx = tx.clone();
-        rf_win::single_instance::serve_app(&app_name(), move |m| {
+        rf_linux::single_instance::serve_app(&app_name(), move |m| {
             if let Some(msg) = Msg::decode(&m) {
                 let _ = tx.unbounded_send(msg);
             }
         });
     }
-    let (tray_tx, mut tray_rx) = futures::channel::mpsc::unbounded::<rf_win::tray::TrayEvent>();
-    rf_win::tray::set_handler(move |e| {
+    let (tray_tx, mut tray_rx) = futures::channel::mpsc::unbounded::<rf_linux::tray::TrayEvent>();
+    rf_linux::tray::set_handler(move |e| {
         let _ = tray_tx.unbounded_send(e);
     });
 
@@ -260,7 +260,7 @@ pub fn main() {
     crate::run_ui(rf_ui::Interface::Viewer, move |cx| {
         // rustyfiles'ın ayarları: yalnız dil, tema, tarih biçimi için okunur, asla yazılmaz
         cx.set_global(crate::settings::Settings::load());
-        if !rf_win::encoding::user_locale_is_turkish() {
+        if !rf_linux::encoding::user_locale_is_turkish() {
             rf_core::textload::set_locale_hint(None);
         }
         crate::settings::apply_window_theme(cx);
@@ -271,10 +271,10 @@ pub fn main() {
         cx.set_quit_mode(QuitMode::Explicit);
         // A drive that is about to be ejected: a preview of a file on it closes (issue 4225: Windows' event log named directlook.exe
         // beside rustyfiles.exe as holding the disk; the file shown, its folder's watch and the working directory are handles on it).
-        // The working directory is left by `rf_win::removal` itself.
+        // The working directory is left by `rf_linux::removal` itself.
         {
             let (tx, mut rx) = futures::channel::mpsc::unbounded::<(char, std::sync::mpsc::Sender<()>)>();
-            rf_win::removal::start(move |letter, ack| {
+            rf_linux::removal::start(move |letter, ack| {
                 let _ = tx.unbounded_send((letter, ack));
             });
             cx.spawn(async move |cx| {
@@ -290,7 +290,7 @@ pub fn main() {
             if !LookManager::is_visible(cx) {
                 let stays = cx.global::<LookSettings>().stays_alone();
                 std::thread::spawn(move || {
-                    let told = rf_win::single_instance::send_to(&rf_win::single_instance::instance_name(), &ToApp::LookClosed.encode());
+                    let told = rf_linux::single_instance::send_to(&rf_linux::single_instance::instance_name(), &ToApp::LookClosed.encode());
                     // rustyfiles is gone and nothing else needs DirectLook (issue 440): it leaves too
                     if !told && !stays && let Some(tx) = AGAIN.get() {
                         let _ = tx.unbounded_send(Msg::Quit);
@@ -300,7 +300,7 @@ pub fn main() {
                 cx.spawn(async move |cx| {
                     cx.background_executor().timer(std::time::Duration::from_secs(20)).await;
                     if !cx.update(LookManager::is_visible) {
-                        rf_win::memory::trim_working_set();
+                        rf_linux::memory::trim_working_set();
                     }
                 })
                 .detach();
@@ -325,7 +325,7 @@ pub fn main() {
             use futures::StreamExt;
             while let Some(e) = tray_rx.next().await {
                 match e {
-                    rf_win::tray::TrayEvent::Quit => cx.update(|cx| handle(Msg::Quit, cx)),
+                    rf_linux::tray::TrayEvent::Quit => cx.update(|cx| handle(Msg::Quit, cx)),
                     _ => open_settings(),
                 }
             }

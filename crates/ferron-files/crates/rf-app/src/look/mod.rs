@@ -104,7 +104,7 @@ impl LookManager {
         if m.active.is_some_and(|h| !alive.contains(&h)) {
             m.active = None;
         }
-        rf_win::look::hook::set_own_windows(hwnds);
+        rf_linux::look::hook::set_own_windows(hwnds);
     }
 
     pub fn show(path: PathBuf, opts: ShowOpts, cx: &mut App) {
@@ -122,11 +122,11 @@ impl LookManager {
                 v.set_topmost(true, cx);
             } else if !v.topmost {
                 // Space asked for this preview again while it sat behind the main window or minimized (issues 3030, 4764): in front again
-                rf_win::look::win::raise_without_focus(v.hwnd);
-            } else if rf_win::window::is_minimized(v.hwnd) {
+                rf_linux::look::win::raise_without_focus(v.hwnd);
+            } else if rf_linux::window::is_minimized(v.hwnd) {
                 // A topmost preview that was minimized still needs restoring before keeping its topmost band (issue 4764).
-                rf_win::look::win::raise_without_focus(v.hwnd);
-                rf_win::look::win::set_topmost(v.hwnd, true);
+                rf_linux::look::win::raise_without_focus(v.hwnd);
+                rf_linux::look::win::set_topmost(v.hwnd, true);
             }
         })
         .is_some()
@@ -142,9 +142,9 @@ impl LookManager {
     /// `other`: a second file, compared with `path` (see [`LookManager::compare`]).
     fn open(path: PathBuf, opts: ShowOpts, other: Option<PathBuf>, cx: &mut App) {
         let s = cx.global::<LookSettings>().clone();
-        let work = rect(rf_win::look::win::work_area_at_cursor());
+        let work = rect(rf_linux::look::win::work_area_at_cursor());
         // a file in a slow place (a network drive) opens off the UI thread, in the window (two compared files always do)
-        let slow = other.is_none() && rf_win::drives::slow_to_read(&path);
+        let slow = other.is_none() && rf_linux::drives::slow_to_read(&path);
         let (viewer, prepared): (Box<dyn viewer::Viewer>, _) = match &other {
             Some(o) => viewers::compare::open(&path, o, cx),
             None if slow => (Box::new(window::Opening), window::Opening::prepared(&path)),
@@ -176,9 +176,9 @@ impl LookManager {
         let show_in_taskbar = s.look_show_in_taskbar;
         match cx.open_window_sync(options, move |window, cx| {
             let hwnd = window::hwnd_of(window);
-            rf_win::look::win::set_show_in_taskbar(hwnd, show_in_taskbar);
+            rf_linux::look::win::set_show_in_taskbar(hwnd, show_in_taskbar);
             if topmost {
-                rf_win::look::win::set_topmost(hwnd, true);
+                rf_linux::look::win::set_topmost(hwnd, true);
             }
             cx.new(|cx| {
                 let mut w = LookWindow::new(path, topmost, viewer, prepared, window, cx);
@@ -200,8 +200,8 @@ impl LookManager {
                 if !topmost {
                     let _ = h.update(cx, |v, window, _| {
                         let hwnd = v.hwnd;
-                        rf_win::look::win::raise_without_focus(hwnd);
-                        window.on_next_frame(move |_, _| rf_win::look::win::raise_without_focus(hwnd));
+                        rf_linux::look::win::raise_without_focus(hwnd);
+                        window.on_next_frame(move |_, _| rf_linux::look::win::raise_without_focus(hwnd));
                     });
                 }
                 Self::global(cx).active = Some(h);
@@ -226,7 +226,7 @@ impl LookManager {
                 w.activate_window();
             }
             if !v.topmost {
-                rf_win::look::win::raise_without_focus(v.hwnd);
+                rf_linux::look::win::raise_without_focus(v.hwnd);
             }
         })
         .is_some()
@@ -289,9 +289,9 @@ impl LookManager {
 
     pub fn run_and_close(cx: &mut App) {
         if let Some(p) = Self::current_path(cx) {
-            rf_win::sta::run(move |_| {
+            rf_linux::sta::run(move |_| {
                 crate::open_rules_page::follow_file();
-                if let Err(e) = rf_win::openrules::open(&p) {
+                if let Err(e) = rf_linux::openrules::open(&p) {
                     log::warn!("look run: {e:#}");
                 }
             });
@@ -361,15 +361,15 @@ impl LookManager {
         let Some(hwnd) = Self::with_active(cx, |v, _, _| v.hwnd) else {
             return ToggleAction::Open;
         };
-        let minimized = rf_win::window::is_minimized(hwnd);
+        let minimized = rf_linux::window::is_minimized(hwnd);
         if minimized {
             return toggle_action(true, true, false, None, None, None);
         }
-        let front = rf_win::window::foreground();
+        let front = rf_linux::window::foreground();
         let is_foreground = front == 0 || front == hwnd;
-        let above_foreground = if is_foreground { None } else { rf_win::window::is_above(hwnd, front) };
+        let above_foreground = if is_foreground { None } else { rf_linux::window::is_above(hwnd, front) };
         let (preview_rect, front_rect) = if above_foreground == Some(false) {
-            (rf_win::window::rect_of(hwnd), rf_win::window::rect_of(front))
+            (rf_linux::window::rect_of(hwnd), rf_linux::window::rect_of(front))
         } else {
             (None, None)
         };

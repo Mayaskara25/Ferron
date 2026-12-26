@@ -62,7 +62,7 @@ fn copy_one(parsing: &str) -> Option<PathBuf> {
     let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
     let dest = crate::archive_view::temp_root().join(format!("cihaz-onizleme-{stamp:x}"));
     std::fs::create_dir_all(&dest).ok()?;
-    if let Err(e) = rf_win::fileops::shell_copy(&[PathBuf::from(parsing)], &dest, FOF_NO_UI.0 as u32) {
+    if let Err(e) = rf_linux::fileops::shell_copy(&[PathBuf::from(parsing)], &dest, FOF_NO_UI.0 as u32) {
         log::warn!("device preview: the file could not be copied off the device: {e:#}");
         let _ = std::fs::remove_dir_all(&dest);
         return None;

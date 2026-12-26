@@ -510,8 +510,8 @@ fn slow_facts() -> (bool, bool) {
 /// Reads them now (off the interface's thread): also right after a switch changed one, so the row shows the new state at once.
 fn read_slow_facts() {
     // (only looks, as Settings does: the copy is made when the switch is turned on)
-    let dll = std::env::current_exe().is_ok_and(|e| e.with_file_name(rf_win::dialog_reg::DLL_NAME).exists());
-    let start = rf_win::dialogs::starts_with_windows();
+    let dll = std::env::current_exe().is_ok_and(|e| e.with_file_name(rf_linux::dialog_reg::DLL_NAME).exists());
+    let start = rf_linux::dialogs::starts_with_windows();
     *SLOW.lock().unwrap_or_else(|e| e.into_inner()) = Some((std::time::Instant::now(), dll, start));
 }
 
@@ -602,8 +602,8 @@ fn in_background(cx: &mut App, job: impl FnOnce() + Send + 'static) {
 
 /// Windows' Default apps page for rustyfiles: only the user can pick the default app for archives there.
 fn open_default_apps() {
-    let page = format!("ms-settings:defaultapps?registeredAppUser={}", rf_win::default_fm::APP_NAME);
-    if let Err(e) = rf_win::shell::open(std::path::Path::new(&page)) {
+    let page = format!("ms-settings:defaultapps?registeredAppUser={}", rf_linux::default_fm::APP_NAME);
+    if let Err(e) = rf_linux::shell::open(std::path::Path::new(&page)) {
         log::warn!("default apps page: {e:#}");
     }
 }
@@ -638,17 +638,17 @@ fn turn(item: Item, on: bool, cx: &mut App) {
             });
         }
         Item::Dialogs => in_background(cx, move || {
-            let classes = rf_win::dialog_reg::CLASSES;
+            let classes = rf_linux::dialog_reg::CLASSES;
             let r = crate::set_file_dialogs(on);
             if let Err(e) = r {
                 log::warn!("file dialogs: {e:#}");
             }
-            crate::FILE_DIALOGS.store(rf_win::dialog_reg::is_enabled(classes), Relaxed);
+            crate::FILE_DIALOGS.store(rf_linux::dialog_reg::is_enabled(classes), Relaxed);
         }),
         Item::Background => settings::update(cx, |s| s.run_in_background = on),
         Item::StartWithWindows => in_background(cx, move || {
-            if let Ok(exe) = std::env::current_exe().map(|e| rf_win::package::launch_path(&e)) {
-                if let Err(e) = rf_win::dialogs::set_start_with_windows(&exe, on) {
+            if let Ok(exe) = std::env::current_exe().map(|e| rf_linux::package::launch_path(&e)) {
+                if let Err(e) = rf_linux::dialogs::set_start_with_windows(&exe, on) {
                     log::warn!("start with Windows: {e}");
                 }
             }
@@ -716,7 +716,7 @@ pub(crate) fn invitation(p: &Palette, now_ms: i64, cx: &mut App) -> Option<AnyEl
         ..Default::default()
     };
     let card = invitation_due(s, &facts)?;
-    let packaged = rf_win::package::is_packaged();
+    let packaged = rf_linux::package::is_packaged();
     let (shown, icon, title, line, action) = match card {
         Invitation::Discord => (
             s.discord_shown_ms,

@@ -46,8 +46,8 @@ mod pane_picture_tests {
 }
 
 /// Shared folder-size cache (Size column, preview pane, Properties window).
-pub fn size_cache() -> &'static rf_win::foldersize::FolderSizeCache {
-    rf_win::foldersize::shared_cache()
+pub fn size_cache() -> &'static rf_linux::foldersize::FolderSizeCache {
+    rf_linux::foldersize::shared_cache()
 }
 
 #[derive(Clone)]
@@ -62,7 +62,7 @@ pub struct Preview {
     /// The code colours of the text above, made off the UI thread by the same highlighter the Space preview uses
     /// (issue 3679). None while they are on their way and for a file that is not code.
     spans: Option<(PathBuf, std::sync::Arc<crate::look::viewers::text::Spans>)>,
-    folder_size: Option<(PathBuf, Option<rf_win::foldersize::FolderSize>)>,
+    folder_size: Option<(PathBuf, Option<rf_linux::foldersize::FolderSize>)>,
     /// The listing was refreshed since the pane was last fed: the folder shown is measured again (`measured_again`).
     refreshed: bool,
     /// Media/document properties (duration, resolution, …) for the current target.
@@ -72,7 +72,7 @@ pub struct Preview {
     images: Entity<ImageCache>,
     _task: Option<Task<()>>,
     /// Extension → Windows preview-handler lookup result (`None` while looked up off the UI thread).
-    handlers: std::collections::HashMap<String, Option<rf_win::preview_host::HandlerLookup>>,
+    handlers: std::collections::HashMap<String, Option<rf_linux::preview_host::HandlerLookup>>,
     /// The pane's scrolling, for its scrollbar (issue 401: a long list of details went under the pane's edge with nothing to show
     /// that there was more).
     scroll: ScrollHandle,
@@ -188,7 +188,7 @@ struct PlayerUi {
     failed: bool,
     /// The video's screen rect last sent to the host.
     rect: Option<[i32; 4]>,
-    state: Option<rf_win::preview_host::MediaState>,
+    state: Option<rf_linux::preview_host::MediaState>,
     /// The seek bar's bounds (window coordinates), for click-to-seek.
     bar: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
     /// Where the first play starts (the place this file was left at), until it has been used.
@@ -247,8 +247,8 @@ fn left_at(position: f64, duration: f64) -> Option<f64> {
 impl Drop for Preview {
     fn drop(&mut self) {
         if self.host.take().is_some() || self.player.as_ref().is_some_and(|p| p.in_host()) {
-            rf_win::preview_host::detach_for_hide();
-            rf_win::sta::run_preview(|_| rf_win::preview_host::hide());
+            rf_linux::preview_host::detach_for_hide();
+            rf_linux::sta::run_preview(|_| rf_linux::preview_host::hide());
         }
     }
 }
@@ -279,9 +279,9 @@ fn is_markdown(e: &Entry) -> bool {
 }
 
 fn preview_properties(path: &Path) -> Vec<(&'static str, String)> {
-    let mut props = rf_win::props::media_props(path);
+    let mut props = rf_linux::props::media_props(path);
     #[cfg(windows)]
-    if let Some(colour) = rf_win::pane_picture::source_colour(path) {
+    if let Some(colour) = rf_linux::pane_picture::source_colour(path) {
         let at = props.iter().rposition(|(k, _)| matches!(*k, "Boyutlar" | "Bit derinliği")).map_or(props.len(), |i| i + 1);
         props.insert(at, ("Renk uzayı", colour));
     }
@@ -307,7 +307,7 @@ fn is_playable_entry(path: &Path, e: &Entry, ts_video: Option<&(PathBuf, bool)>)
     !e.is_dir()
         && !e.is_cloud_placeholder()
         && matches!(category_for_ts(path, e, ts_video), Category::Video | Category::Audio)
-        && rf_win::preview_host::is_playable(path)
+        && rf_linux::preview_host::is_playable(path)
 }
 
 fn is_text_like(e: &Entry) -> bool {
@@ -415,7 +415,7 @@ fn target_decision(shown: &Option<(PathBuf, Entry)>, next: &Option<(PathBuf, Ent
 /// The folder to measure again because the listing was refreshed (F5) while the item stayed the same: a change inside a folder
 /// often shows in neither the time nor the size the listing has for it, so the pane kept the old size (issue 5465). None for a
 /// folder whose size was not asked for yet: it goes on waiting for its button.
-fn measured_again(refreshed: bool, decision: TargetDecision, size: &Option<(PathBuf, Option<rf_win::foldersize::FolderSize>)>) -> Option<PathBuf> {
+fn measured_again(refreshed: bool, decision: TargetDecision, size: &Option<(PathBuf, Option<rf_linux::foldersize::FolderSize>)>) -> Option<PathBuf> {
     if !refreshed || decision == TargetDecision::New {
         return None;
     }
@@ -686,10 +686,10 @@ impl Preview {
                 self.stop_player_for(owner);
             }
             if let Some(owner) = owner {
-                rf_win::preview_host::hide_for_owner(owner);
+                rf_linux::preview_host::hide_for_owner(owner);
             } else if had_host {
-                rf_win::preview_host::detach_for_hide();
-                rf_win::sta::run_preview(|_| rf_win::preview_host::hide());
+                rf_linux::preview_host::detach_for_hide();
+                rf_linux::sta::run_preview(|_| rf_linux::preview_host::hide());
             }
         } else {
             self.invalidate_host();
@@ -743,8 +743,8 @@ impl Preview {
 
     fn hide_host(&mut self) {
         if self.host.take().is_some() {
-            rf_win::preview_host::detach_for_hide();
-            rf_win::sta::run_preview(|_| rf_win::preview_host::hide());
+            rf_linux::preview_host::detach_for_hide();
+            rf_linux::sta::run_preview(|_| rf_linux::preview_host::hide());
         }
     }
 
@@ -753,10 +753,10 @@ impl Preview {
     fn hide_host_for(&mut self, owner: Option<isize>) {
         if self.host.take().is_some() {
             if let Some(owner) = owner {
-                rf_win::preview_host::hide_for_owner(owner);
+                rf_linux::preview_host::hide_for_owner(owner);
             } else {
-                rf_win::preview_host::detach_for_hide();
-                rf_win::sta::run_preview(|_| rf_win::preview_host::hide());
+                rf_linux::preview_host::detach_for_hide();
+                rf_linux::sta::run_preview(|_| rf_linux::preview_host::hide());
             }
         }
     }
@@ -787,10 +787,10 @@ impl Preview {
             return;
         }
         if let Some(owner) = owner {
-            rf_win::preview_host::hide_for_owner(owner);
+            rf_linux::preview_host::hide_for_owner(owner);
         } else {
-            rf_win::preview_host::detach_for_hide();
-            rf_win::sta::run_preview(|_| rf_win::preview_host::hide());
+            rf_linux::preview_host::detach_for_hide();
+            rf_linux::sta::run_preview(|_| rf_linux::preview_host::hide());
         }
     }
 
@@ -921,16 +921,16 @@ impl Preview {
             return;
         }
         if pl.state.is_some_and(|s| s.playing) {
-            rf_win::sta::run_preview(|_| rf_win::preview_host::media_pause());
+            rf_linux::sta::run_preview(|_| rf_linux::preview_host::media_pause());
         } else if pl.mf {
             let rect = pl.rect.map(host_rect);
-            rf_win::preview_host::begin_show(owner);
-            rf_win::sta::run_preview(move |_| rf_win::preview_host::media_play(owner, &media, rect));
+            rf_linux::preview_host::begin_show(owner);
+            rf_linux::sta::run_preview(move |_| rf_linux::preview_host::media_play(owner, &media, rect));
         } else {
             pl.started = true;
             let from = pl.resume_at.take();
-            rf_win::preview_host::begin_show(owner);
-            rf_win::sta::run_preview(move |_| rf_win::preview_host::media_play_from(owner, &media, None, from));
+            rf_linux::preview_host::begin_show(owner);
+            rf_linux::sta::run_preview(move |_| rf_linux::preview_host::media_play_from(owner, &media, None, from));
         }
         self.poll_host(cx);
         cx.notify();
@@ -946,8 +946,8 @@ impl Preview {
                 loop {
                     cx.background_executor().timer(std::time::Duration::from_millis(250)).await;
                     let (tx, rx) = futures::channel::oneshot::channel();
-                    rf_win::sta::run_preview(move |_| {
-                        let _ = tx.send(rf_win::preview_host::media_state());
+                    rf_linux::sta::run_preview(move |_| {
+                        let _ = tx.send(rf_linux::preview_host::media_state());
                     });
                     let st = rx.await.ok().flatten();
                     idle = if st.is_some_and(|s| s.playing) { 0 } else { idle + 1 };
@@ -993,12 +993,12 @@ impl Preview {
         if pl.mf {
             let rect = host_rect(r);
             if before.is_some() {
-                rf_win::sta::run_preview(move |_| rf_win::preview_host::media_reposition(rect));
+                rf_linux::sta::run_preview(move |_| rf_linux::preview_host::media_reposition(rect));
                 return;
             }
             let from = pl.resume_at.take();
-            rf_win::preview_host::begin_show(owner);
-            rf_win::sta::run_preview(move |_| rf_win::preview_host::media_play_from(owner, &media, Some(rect), from));
+            rf_linux::preview_host::begin_show(owner);
+            rf_linux::sta::run_preview(move |_| rf_linux::preview_host::media_play_from(owner, &media, Some(rect), from));
             self.poll_host(cx);
             return;
         }
@@ -1055,7 +1055,7 @@ impl Preview {
                             player.toggle();
                         }
                     }
-                    let st = rf_win::preview_host::MediaState { playing: state.playing, position: state.position, duration: state.duration };
+                    let st = rf_linux::preview_host::MediaState { playing: state.playing, position: state.position, duration: state.duration };
                     if pl.state != Some(st) {
                         pl.state = Some(st);
                         cx.notify();
@@ -1077,7 +1077,7 @@ impl Preview {
         // (before Play is pressed on a file that was left part way: the bar and the time stand where it will go on)
         let left = || {
             let (path, at, len) = self.resume.as_ref()?;
-            self.target.as_ref().is_some_and(|(t, _)| t == path).then_some(rf_win::preview_host::MediaState { playing: false, position: *at, duration: *len })
+            self.target.as_ref().is_some_and(|(t, _)| t == path).then_some(rf_linux::preview_host::MediaState { playing: false, position: *at, duration: *len })
         };
         let st = self.player.as_ref().and_then(|pl| pl.state).or_else(left);
         let playing = st.is_some_and(|s| s.playing);
@@ -1152,7 +1152,7 @@ impl Preview {
                                 if let Some(player) = &pl.video {
                                     player.seek_fraction(f);
                                 } else if !video || pl.mf {
-                                    rf_win::sta::run_preview(move |_| rf_win::preview_host::media_seek(f));
+                                    rf_linux::sta::run_preview(move |_| rf_linux::preview_host::media_seek(f));
                                 }
                                 if let Some(st) = pl.state.as_mut() {
                                     st.position = st.duration * f;
@@ -1212,21 +1212,21 @@ impl Preview {
         // Design files show the picture saved inside them (their thumbnail): CorelDRAW's preview
         // handler draws only the page, an empty sheet when the design sits beside it. Adobe's
         // handler for Illustrator / EPS draws the artwork itself, so it stays when installed.
-        if rf_win::design::is_design_ext(&ext) && !matches!(ext.as_str(), "ai" | "eps" | "epsf") {
+        if rf_linux::design::is_design_ext(&ext) && !matches!(ext.as_str(), "ai" | "eps" | "epsf") {
             return false;
         }
         let playable = self.playable(path, e);
         match self.handlers.get(&ext) {
-            Some(Some(rf_win::preview_host::HandlerLookup::Found(_))) => true,
+            Some(Some(rf_linux::preview_host::HandlerLookup::Found(_))) => true,
             Some(_) => false,
             None => {
                 self.handlers.insert(ext.clone(), None);
                 let p = path.to_path_buf();
-                let task = cx.background_spawn(async move { rf_win::preview_host::lookup_handler(&p) });
+                let task = cx.background_spawn(async move { rf_linux::preview_host::lookup_handler(&p) });
                 cx.spawn(async move |this, cx| {
                     let lookup = task.await;
                     let _ = this.update(cx, |pv, cx| {
-                        let ok = matches!(lookup, rf_win::preview_host::HandlerLookup::Found(_));
+                        let ok = matches!(lookup, rf_linux::preview_host::HandlerLookup::Found(_));
                         // Report clearly broken preview-handler registrations once per extension
                         // per session in the Status Center, while keeping the icon fallback (issue 2280).
                         // Skip types our built-in media player handles so we don't claim preview is unavailable.
@@ -1269,16 +1269,16 @@ impl Preview {
         #[cfg(not(windows))]
         let rect = r;
         if same_file {
-            rf_win::sta::run_preview(move |_| rf_win::preview_host::reposition(rect));
+            rf_linux::sta::run_preview(move |_| rf_linux::preview_host::reposition(rect));
         } else {
-            let epoch = rf_win::preview_host::begin_show(owner);
-            rf_win::sta::run_preview(move |_| {
+            let epoch = rf_linux::preview_host::begin_show(owner);
+            rf_linux::sta::run_preview(move |_| {
                 let colors = if dark {
-                    rf_win::preview_host::Colors { background: 0x2B2B2B, text: 0xF0F0F0 }
+                    rf_linux::preview_host::Colors { background: 0x2B2B2B, text: 0xF0F0F0 }
                 } else {
-                    rf_win::preview_host::Colors { background: 0xF9F9F9, text: 0x1B1B1B }
+                    rf_linux::preview_host::Colors { background: 0xF9F9F9, text: 0x1B1B1B }
                 };
-                rf_win::preview_host::show_gen(epoch, owner, &path, rect, &colors);
+                rf_linux::preview_host::show_gen(epoch, owner, &path, rect, &colors);
             });
         }
     }
@@ -1411,7 +1411,7 @@ impl Preview {
                             None if !p.is_dir() => return None,
                             // (a folder that cannot be read has no list: opening it says why)
                             None => {
-                                rf_win::list_dir(&p, 512, &stopped, &mut |b| all.extend(b)).ok()?;
+                                rf_linux::list_dir(&p, 512, &stopped, &mut |b| all.extend(b)).ok()?;
                             }
                         }
                         if stopped() {
@@ -1432,7 +1432,7 @@ impl Preview {
                 }))
             } else if &*e.ext == "lnk" {
                 Some(cx.background_spawn(async move {
-                    let s = rf_win::shortcut::resolve(&p).ok()?;
+                    let s = rf_linux::shortcut::resolve(&p).ok()?;
                     Some(Extra::Shortcut {
                         target: s.target.to_string_lossy().into_owned(),
                         args: s.args,
@@ -1690,7 +1690,7 @@ fn read_text_head(path: &Path) -> Option<String> {
         return None; // binary
     } else {
         // UTF-8 (with or without BOM), else the locale's legacy ANSI page (Turkish: Windows-1254)
-        rf_win::encoding::decode_text(buf.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(&buf))
+        rf_linux::encoding::decode_text(buf.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(&buf))
     };
     // keep it light: at most 400 lines
     Some(s.lines().take(400).collect::<Vec<_>>().join("\n"))
@@ -2058,7 +2058,7 @@ impl Preview {
                     .on_click(cx.listener(move |this, _, _, cx| this.start_folder_size(path2.clone(), cx)))
                     .into_any_element()
             })
-        } else if rf_win::sftp::is_sftp(&path) {
+        } else if rf_linux::sftp::is_sftp(&path) {
             // (no hashes for a file on an SFTP server: hashing reads the file, which is on the server, issue 1379)
             None
         } else {
@@ -2129,10 +2129,10 @@ thread_local! {
 /// recording the extension in `reported` so each broken file type is reported at most once
 /// per session (issue 2280). Returns `None` for working/absent handlers or already-reported types.
 fn broken_handler_notice(
-    lookup: &rf_win::preview_host::HandlerLookup,
+    lookup: &rf_linux::preview_host::HandlerLookup,
     reported: &mut std::collections::HashSet<String>,
 ) -> Option<(String, String)> {
-    use rf_win::preview_host::HandlerLookup;
+    use rf_linux::preview_host::HandlerLookup;
     let (ext, body_tmpl) = match lookup {
         HandlerLookup::EmptyKey { ext } => (
             ext,
@@ -2167,7 +2167,7 @@ thread_local! {
 }
 
 /// `tip` (a built tooltip) shown over the hosted preview too: while it is on the screen, the preview handler's window has a hole
-/// where its box is (`rf_win::preview_host::set_holes`).
+/// where its box is (`rf_linux::preview_host::set_holes`).
 ///
 /// WHY: a tooltip is drawn inside our window, and a PDF, an Office document or a video is drawn by Windows' preview handler in a
 /// window of its own that lies above ours: the toolbar's "Preview pane (Alt+P)" tooltip, which opens just above the pane, was half
@@ -2253,8 +2253,8 @@ fn with_tips(f: impl FnOnce(&mut ClearTips)) {
         return;
     };
     // (no preview was ever hosted: the preview thread is not started for a tooltip)
-    if rf_win::preview_host::host_exists() {
-        rf_win::sta::run_preview(move |_| rf_win::preview_host::set_holes(holes));
+    if rf_linux::preview_host::host_exists() {
+        rf_linux::sta::run_preview(move |_| rf_linux::preview_host::set_holes(holes));
     }
 }
 
@@ -2445,7 +2445,7 @@ mod tests {
 
     #[test]
     fn broken_handler_notice_reports_each_broken_extension_once() {
-        use rf_win::preview_host::HandlerLookup;
+        use rf_linux::preview_host::HandlerLookup;
         use std::collections::HashSet;
 
         let mut reported = HashSet::new();
@@ -2517,13 +2517,13 @@ mod tests {
         {
             let other = file("two.jpg");
             let previous = generation(&other);
-            rf_win::thumbs::refresh_named_pictures(&dir, &["one.jpg".into()]);
+            rf_linux::thumbs::refresh_named_pictures(&dir, &["one.jpg".into()]);
             assert_ne!(generation(&photo), previous);
             assert_eq!(generation(&other), previous);
             assert!(super::hold_between_same_kind(&photo, &other));
         }
         let before = generation(&photo);
-        rf_win::thumbs::refresh_pictures_of(&dir);
+        rf_linux::thumbs::refresh_pictures_of(&dir);
         assert_ne!(before, generation(&photo));
         assert_eq!(generation(&video), 0);
     }
@@ -2605,7 +2605,7 @@ mod tests {
     #[test]
     fn a_refresh_measures_the_shown_folder_again_though_the_item_is_the_same() {
         use super::{TargetDecision, measured_again};
-        use rf_win::foldersize::FolderSize;
+        use rf_linux::foldersize::FolderSize;
         use std::path::PathBuf;
         let dir = PathBuf::from(r"C:\work\data");
         let measured = Some((dir.clone(), Some(FolderSize { bytes: 1000, files: 1, dirs: 1, allocated: None })));

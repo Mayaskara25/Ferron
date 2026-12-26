@@ -1,5 +1,5 @@
 //! File-list item hover details card in its own never-activated, click-through popup window.
-//! Shown above Windows preview handler windows (`rf_win::preview_host`). A short leave-grace timer keeps the card across
+//! Shown above Windows preview handler windows (`rf_linux::preview_host`). A short leave-grace timer keeps the card across
 //! the gap between two rows or tiles; the next item hides it at once and waits its own dwell (issue 293).
 
 use std::cell::Cell;
@@ -10,10 +10,10 @@ use std::time::{Duration, Instant};
 use gpui::*;
 use rf_ui::look::Popup;
 use rf_core::Entry;
-use rf_win::dock::island;
-use rf_win::dock::layout::Rect;
-use rf_win::dock::panel as geo;
-use rf_win::git::FileState;
+use rf_linux::dock::island;
+use rf_linux::dock::layout::Rect;
+use rf_linux::dock::panel as geo;
+use rf_linux::git::FileState;
 
 use crate::glass_watch::{self, PopupGlass};
 use crate::theme::{self, Palette};
@@ -445,7 +445,7 @@ fn ensure_window(data: &ItemTipData, cx: &mut App) -> Option<(WindowHandle<Hover
     if let Err(e) = island::make_popup(hwnd) {
         log::warn!("hover_tip: could not style popup window: {e:#}");
     }
-    rf_win::window::set_click_through(hwnd);
+    rf_linux::window::set_click_through(hwnd);
     // (a popup of ours stays out of the screen the glass bends, or the glass would show the card behind itself)
     crate::glass::keep_out_of_capture(hwnd);
     host_g(cx).made = Some(Made { handle, hwnd });
@@ -476,7 +476,7 @@ fn show_now(key: ItemTipKey, is_swap: bool, cx: &mut App) {
     else {
         return;
     };
-    if data.owner_hwnd == 0 || rf_win::dock::foreground_root() != data.owner_hwnd {
+    if data.owner_hwnd == 0 || rf_linux::dock::foreground_root() != data.owner_hwnd {
         dismiss(cx);
         return;
     }
@@ -511,7 +511,7 @@ fn show_now(key: ItemTipKey, is_swap: bool, cx: &mut App) {
         if cx.update(|cx| {
             cx.try_global::<HoverTipHost>().is_none_or(|h| h.generation != generation)
                 || crate::fluent_menu::is_open(cx)
-                || rf_win::dock::foreground_root() != owner_hwnd
+                || rf_linux::dock::foreground_root() != owner_hwnd
         }) {
             return;
         }
@@ -520,11 +520,11 @@ fn show_now(key: ItemTipKey, is_swap: bool, cx: &mut App) {
         let measured = handle.update(cx, |v, _, _| v.measured(generation)).ok().flatten();
         let h = measured.map_or(size_logical.1, window_height_for);
         let rect = place_tip(cursor, (size_logical.0, h), scale, work);
-        rf_win::window::set_dark_mode(hwnd, dark);
+        rf_linux::window::set_dark_mode(hwnd, dark);
         // A hidden window is not drawn, so a card shown from hidden has no measurement yet. It is cloaked until it has
         // drawn and measured, so the card appears at its measured height instead of visibly growing from the estimate.
         if measured.is_none() {
-            rf_win::window::set_cloaked(hwnd, true);
+            rf_linux::window::set_cloaked(hwnd, true);
             geo::show_at(hwnd, rect);
             let _ = handle.update(cx, |_, window, _| window.refresh());
             cx.background_executor().timer(Duration::from_millis(34)).await;
@@ -537,11 +537,11 @@ fn show_now(key: ItemTipKey, is_swap: bool, cx: &mut App) {
             }
             // A newer show owns the window and uncloaks it itself; a dismissed tip is hidden anyway.
             if same_generation {
-                rf_win::window::set_cloaked(hwnd, false);
+                rf_linux::window::set_cloaked(hwnd, false);
             }
         } else {
             // Safety net: an interrupted earlier show must not leave the window cloaked.
-            rf_win::window::set_cloaked(hwnd, false);
+            rf_linux::window::set_cloaked(hwnd, false);
             geo::show_at(hwnd, rect);
         }
         // over a window that shows glass the card is glass too, as menus and flyouts are (it was the one opaque card over it)
@@ -593,11 +593,11 @@ fn look_once(generation: u64, owner_hwnd: isize, cx: &mut App) -> bool {
     if !h.shown || h.generation != generation {
         return false;
     }
-    if crate::fluent_menu::is_open(cx) || rf_win::dock::foreground_root() != owner_hwnd {
+    if crate::fluent_menu::is_open(cx) || rf_linux::dock::foreground_root() != owner_hwnd {
         dismiss(cx);
         return false;
     }
-    if let (Some(c), Some([l, t, r, b])) = (geo::cursor(), rf_win::window::rect_of(owner_hwnd)) {
+    if let (Some(c), Some([l, t, r, b])) = (geo::cursor(), rf_linux::window::rect_of(owner_hwnd)) {
         if c.0 < l || c.0 >= r || c.1 < t || c.1 >= b {
             dismiss(cx);
             return false;

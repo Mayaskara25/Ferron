@@ -1381,8 +1381,8 @@ pub(crate) fn card(p: &Palette, icon: L, title: &str, desc: Option<&str>, contro
 }
 
 /// A disk kind's name, as Settings shows it.
-fn disk_kind_name(kind: rf_win::drives::DiskKind) -> &'static str {
-    use rf_win::drives::DiskKind::*;
+fn disk_kind_name(kind: rf_linux::drives::DiskKind) -> &'static str {
+    use rf_linux::drives::DiskKind::*;
     match kind {
         Hdd => t!("Sabit disk (HDD)"),
         SataSsd => t!("SATA SSD"),
@@ -1395,8 +1395,8 @@ fn disk_kind_name(kind: rf_win::drives::DiskKind) -> &'static str {
 }
 
 /// What to say when the kind chosen by hand is not the one Windows reports: what the choice costs.
-fn disk_kind_warning(detected: rf_win::drives::DiskKind, chosen: rf_win::drives::DiskKind) -> Option<&'static str> {
-    use rf_win::drives::DiskKind::*;
+fn disk_kind_warning(detected: rf_linux::drives::DiskKind, chosen: rf_linux::drives::DiskKind) -> Option<&'static str> {
+    use rf_linux::drives::DiskKind::*;
     if detected == chosen || detected == Unknown {
         return None;
     }
@@ -1410,23 +1410,23 @@ fn disk_kind_warning(detected: rf_win::drives::DiskKind, chosen: rf_win::drives:
 
 /// The drives the copy engine sizes its work for, each with what Windows reports (read once a minute at most: a query per drive is
 /// a few device calls, not something to do on every frame).
-fn detected_disks() -> Vec<(String, String, rf_win::drives::DiskKind)> {
+fn detected_disks() -> Vec<(String, String, rf_linux::drives::DiskKind)> {
     use std::sync::Mutex;
     use std::time::{Duration, Instant};
-    static SEEN: Mutex<Option<(Instant, Vec<(String, String, rf_win::drives::DiskKind)>)>> = Mutex::new(None);
+    static SEEN: Mutex<Option<(Instant, Vec<(String, String, rf_linux::drives::DiskKind)>)>> = Mutex::new(None);
     let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
     if let Some((when, list)) = seen.as_ref()
         && when.elapsed() < Duration::from_secs(60)
     {
         return list.clone();
     }
-    let list: Vec<(String, String, rf_win::drives::DiskKind)> = rf_win::drives::list_drives()
+    let list: Vec<(String, String, rf_linux::drives::DiskKind)> = rf_linux::drives::list_drives()
         .into_iter()
-        .filter(|d| matches!(d.kind, rf_win::drives::DriveKind::Fixed | rf_win::drives::DriveKind::Removable))
+        .filter(|d| matches!(d.kind, rf_linux::drives::DriveKind::Fixed | rf_linux::drives::DriveKind::Removable))
         .map(|d| {
-            let info = rf_win::drives::disk_info(&d.root);
+            let info = rf_linux::drives::disk_info(&d.root);
             let name = info.model.clone().unwrap_or_else(|| d.label.clone());
-            (format!("{}:", d.letter.to_ascii_uppercase()), name, rf_win::drives::kind_from(&info))
+            (format!("{}:", d.letter.to_ascii_uppercase()), name, rf_linux::drives::kind_from(&info))
         })
         .collect();
     *seen = Some((Instant::now(), list.clone()));
@@ -1465,7 +1465,7 @@ fn disk_kinds(p: &Palette, s: &Settings, cx: &mut App) -> AnyElement {
                                 })
                             })
                         }];
-                        for kind in rf_win::drives::DiskKind::CHOICES {
+                        for kind in rf_linux::drives::DiskKind::CHOICES {
                             let key = key.clone();
                             out.push(Choice::new(disk_kind_name(kind).to_string(), current == Some(kind), move |_, cx| {
                                 let key = key.clone();
@@ -2524,8 +2524,8 @@ fn quick_search_cards(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement
     let waiting = crate::keymap_editor::capturing(cx).as_deref() == Some(capture);
     let shown: SharedString = if waiting { t!("Tuşlara basın…").into() } else { crate::keymap_editor::pretty(&s.quick_search_keys).into() };
     let keys_desc = match crate::quick_search::problem() {
-        Some(rf_win::hotkey::HotkeyError::Taken) if s.quick_search => t!("Bu kısayolu başka bir uygulama kullanıyor (ChatGPT, Gemini, PowerToys…): başka bir kısayol seçin"),
-        Some(rf_win::hotkey::HotkeyError::Invalid) if s.quick_search => t!("Bu kısayol kullanılamıyor: Ctrl, Alt, Shift ya da Win ile bir tuş seçin"),
+        Some(rf_linux::hotkey::HotkeyError::Taken) if s.quick_search => t!("Bu kısayolu başka bir uygulama kullanıyor (ChatGPT, Gemini, PowerToys…): başka bir kısayol seçin"),
+        Some(rf_linux::hotkey::HotkeyError::Invalid) if s.quick_search => t!("Bu kısayol kullanılamıyor: Ctrl, Alt, Shift ya da Win ile bir tuş seçin"),
         _ => t!("Değiştirmek için tıklayıp yeni tuşlara basın"),
     };
     let warn = s.quick_search && crate::quick_search::problem().is_some();
@@ -2668,12 +2668,12 @@ fn quick_search_cards(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement
 
 /// The shell switch off: Explorer is the shell again from the next sign-in.
 fn shell_off(guard: &std::path::Path) {
-    if let Err(e) = rf_win::shell_switch::set(guard, false) {
+    if let Err(e) = rf_linux::shell_switch::set(guard, false) {
         log::warn!("shell switch off: {e}");
     }
     // the user's own bare-desktop colour back in the registry (see rf-win's `desktop_colour`)
     if let Some(dir) = crate::settings::app_dir() {
-        std::thread::spawn(move || rf_win::desktop_colour::give_back(&dir));
+        std::thread::spawn(move || rf_linux::desktop_colour::give_back(&dir));
     }
 }
 
@@ -2696,7 +2696,7 @@ fn ask_shell_on(guard: std::path::PathBuf, window: &mut Window, cx: &mut App, th
     let handle = window.window_handle();
     let rx = crate::prompt::pick_rich(
         t!("rustyfiles Windows kabuğu olsun mu?"),
-        shell_prompt_body(rf_win::shell_switch::has_shell_app_runtime()),
+        shell_prompt_body(rf_linux::shell_switch::has_shell_app_runtime()),
         None,
         vec![(t!("Evet, aç").into(), crate::prompt::Kind::Primary), (t!("İptal").into(), crate::prompt::Kind::Normal)],
         window,
@@ -2704,7 +2704,7 @@ fn ask_shell_on(guard: std::path::PathBuf, window: &mut Window, cx: &mut App, th
     );
     cx.spawn(async move |cx| {
         if rx.await == Ok(0) {
-            let set = rf_win::shell_switch::set(&guard, true);
+            let set = rf_linux::shell_switch::set(&guard, true);
             if let Err(e) = &set {
                 log::warn!("shell switch on: {e}");
             }
@@ -2717,7 +2717,7 @@ fn ask_shell_on(guard: std::path::PathBuf, window: &mut Window, cx: &mut App, th
             // The switch only takes effect at the next sign-in and Explorer keeps running until then: the sign-out is offered here
             // instead of being left for people to guess (they waited for Explorer to close).
             #[cfg(windows)]
-            if set.is_ok() && rf_win::shell_switch::explorer_is_shell() {
+            if set.is_ok() && rf_linux::shell_switch::explorer_is_shell() {
                 let ask = cx.update_window(handle, |_, window, cx| {
                     crate::prompt::pick_rich(
                         t!("Oturumu şimdi kapatalım mı?"),
@@ -2733,7 +2733,7 @@ fn ask_shell_on(guard: std::path::PathBuf, window: &mut Window, cx: &mut App, th
                 {
                     cx.background_executor()
                         .spawn(async {
-                            if let Err(e) = rf_win::dock::power::perform(rf_win::dock::power::Action::SignOut) {
+                            if let Err(e) = rf_linux::dock::power::perform(rf_linux::dock::power::Action::SignOut) {
                                 log::warn!("shell switch: sign out: {e:#}");
                             }
                         })
@@ -2860,12 +2860,12 @@ fn run_mode_card(p: &Palette, s: &Settings) -> AnyElement {
 /// The mode the switches make now (`None`: none of them, "Custom"), the facts it was read from and the shell switch's guard (`None`:
 /// no guard beside the exe, or the Store's copy, which has no shell mode).
 fn run_mode_now(s: &Settings) -> (Option<crate::run_mode::Mode>, crate::run_mode::Facts, Option<std::path::PathBuf>) {
-    let guard = std::env::current_exe().ok().and_then(|e| rf_win::shell_switch::guard_next_to(&e)).filter(|_| !rf_win::package::is_packaged());
+    let guard = std::env::current_exe().ok().and_then(|e| rf_linux::shell_switch::guard_next_to(&e)).filter(|_| !rf_linux::package::is_packaged());
     let facts = crate::run_mode::facts(
         s,
         crate::DEFAULT_FM.load(std::sync::atomic::Ordering::Relaxed),
-        rf_win::dialogs::starts_with_windows(),
-        guard.as_ref().map(|g| rf_win::shell_switch::is_on(g)),
+        rf_linux::dialogs::starts_with_windows(),
+        guard.as_ref().map(|g| rf_linux::shell_switch::is_on(g)),
     );
     (crate::run_mode::mode_of(&facts), facts, guard)
 }
@@ -2891,8 +2891,8 @@ pub(crate) fn run_mode_words_now(s: &Settings, cx: &mut App) -> Option<&'static 
             let (starts_with_windows, shell) = cx
                 .background_executor()
                 .spawn(async {
-                    let guard = std::env::current_exe().ok().and_then(|e| rf_win::shell_switch::guard_next_to(&e)).filter(|_| !rf_win::package::is_packaged());
-                    (rf_win::dialogs::starts_with_windows(), guard.as_ref().map(|g| rf_win::shell_switch::is_on(g)))
+                    let guard = std::env::current_exe().ok().and_then(|e| rf_linux::shell_switch::guard_next_to(&e)).filter(|_| !rf_linux::package::is_packaged());
+                    (rf_linux::dialogs::starts_with_windows(), guard.as_ref().map(|g| rf_linux::shell_switch::is_on(g)))
                 })
                 .await;
             READING.with(|r| r.set(false));
@@ -2916,7 +2916,7 @@ pub(crate) fn run_mode_words_now(s: &Settings, cx: &mut App) -> Option<&'static 
 /// Sets what a mode of [`run_mode_card`] changes: the plain settings at once, what lives in Windows' registry off this thread, the
 /// shell switch through its own question.
 fn choose_run_mode(to: crate::run_mode::Mode, now: crate::run_mode::Facts, guard: Option<std::path::PathBuf>, window: &mut Window, cx: &mut App) {
-    let running_as_shell = rf_win::shellhost::mode::detect() == rf_win::shellhost::ShellMode::Shell;
+    let running_as_shell = rf_linux::shellhost::mode::detect() == rf_linux::shellhost::ShellMode::Shell;
     let plan = crate::run_mode::plan(to, &now, running_as_shell);
     let apply = move |cx: &mut App| {
         settings::update(cx, |s| crate::run_mode::apply_settings(s, &plan));
@@ -2926,10 +2926,10 @@ fn choose_run_mode(to: crate::run_mode::Mode, now: crate::run_mode::Facts, guard
             let done = crate::settings_risky::default_fm(if on { crate::settings_risky::Fm::On } else { crate::settings_risky::Fm::Off });
             crate::settings_risky::refresh_after(done, cx);
         }
-        if let (true, Ok(exe)) = (start.is_some(), std::env::current_exe().map(|e| rf_win::package::launch_path(&e))) {
+        if let (true, Ok(exe)) = (start.is_some(), std::env::current_exe().map(|e| rf_linux::package::launch_path(&e))) {
             std::thread::spawn(move || {
                 if let Some(on) = start
-                    && let Err(e) = rf_win::dialogs::set_start_with_windows(&exe, on)
+                    && let Err(e) = rf_linux::dialogs::set_start_with_windows(&exe, on)
                 {
                     log::warn!("run mode, start with Windows: {e}");
                 }
@@ -3190,8 +3190,8 @@ fn general(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
                     // (on the shell thread, never inside the click: see the index's "Klasör ekle…")
                     let (tx, rx) = futures::channel::oneshot::channel::<Option<std::path::PathBuf>>();
                     let title = t!("Yeni sekmenin klasörü").to_string();
-                    rf_win::sta::run(move |owner| {
-                        let _ = tx.send(rf_win::dialogs::pick(owner, &title, rf_win::dialogs::Pick::Folder));
+                    rf_linux::sta::run(move |owner| {
+                        let _ = tx.send(rf_linux::dialogs::pick(owner, &title, rf_linux::dialogs::Pick::Folder));
                     });
                     cx.spawn(async move |cx| {
                         let Ok(Some(dir)) = rx.await else { return };
@@ -3750,22 +3750,22 @@ pub(crate) fn drive_letter(path: &std::path::Path) -> Option<char> {
 
 /// Hides a drive from the lists of places, or shows it again: the setting's letters, each once, in order.
 pub(crate) fn set_drive_hidden(s: &mut Settings, letter: char, hide: bool) {
-    let mut mask = rf_win::drives::mask_of_letters(&s.hidden_drives);
-    if let Some(bit) = rf_win::drives::letter_bit(letter) {
+    let mut mask = rf_linux::drives::mask_of_letters(&s.hidden_drives);
+    if let Some(bit) = rf_linux::drives::letter_bit(letter) {
         if hide { mask |= bit } else { mask &= !bit }
     }
-    s.hidden_drives = rf_win::drives::letters_of_mask(mask).into_iter().map(String::from).collect();
+    s.hidden_drives = rf_linux::drives::letters_of_mask(mask).into_iter().map(String::from).collect();
 }
 
 /// Which drives are listed: a button per drive letter that is there now (and per letter the setting names, there or not), pressed
 /// in while the drive is hidden.
 fn hidden_drives_card(p: &Palette, s: &Settings) -> AnyElement {
-    let hidden = rf_win::drives::mask_of_letters(&s.hidden_drives);
-    let by_explorer = rf_win::drives::policy_hidden();
-    let present = rf_win::drives::drive_mask();
+    let hidden = rf_linux::drives::mask_of_letters(&s.hidden_drives);
+    let by_explorer = rf_linux::drives::policy_hidden();
+    let present = rf_linux::drives::drive_mask();
     let mut row = h_flex().flex_wrap().gap_2().items_center().justify_end();
-    for (i, letter) in rf_win::drives::letters_of_mask(present | hidden).into_iter().enumerate() {
-        let bit = rf_win::drives::letter_bit(letter).unwrap_or(0);
+    for (i, letter) in rf_linux::drives::letters_of_mask(present | hidden).into_iter().enumerate() {
+        let bit = rf_linux::drives::letter_bit(letter).unwrap_or(0);
         let (off, forced) = (hidden & bit != 0, by_explorer & bit != 0);
         row = row.child(
             h_flex()
@@ -3854,7 +3854,7 @@ fn hidden_commands_card(p: &Palette, s: &Settings) -> AnyElement {
     let mut all: Vec<(String, String, Option<CommandOrigin>)> = crate::ctx_menu::seen_commands().into_iter().map(|(k, shown, o)| (k, shown, Some(o))).collect();
     for h in &s.menu.hidden_commands {
         if !all.iter().any(|(k, _, _)| crate::ctx_menu::hides(h, k)) {
-            all.push((h.clone(), rf_win::ctxmenu::readable_label(h).to_string(), None));
+            all.push((h.clone(), rf_linux::ctxmenu::readable_label(h).to_string(), None));
         }
     }
     all.sort_by(|a, b| a.0.cmp(&b.0));
@@ -3951,12 +3951,12 @@ pub(crate) const ACCENT_CHOICES: [u32; 9] = [0x0078D4, 0x8764B8, 0xE3008C, 0xE81
 
 /// What the accent setting holds after the user wrote a colour of their own: the colour as it is kept, or what to tell them.
 pub(crate) fn accent_answer(text: &str) -> Result<String, String> {
-    rf_win::accent::parse_hex(text).map(rf_win::accent::to_hex).ok_or_else(|| t!("Rengi #RRGGBB biçiminde yazın, örneğin #F7630C.").to_string())
+    rf_linux::accent::parse_hex(text).map(rf_linux::accent::to_hex).ok_or_else(|| t!("Rengi #RRGGBB biçiminde yazın, örneğin #F7630C.").to_string())
 }
 
 /// The accent colour: Windows' own, one of a few, or any colour written as #RRGGBB.
 fn accent_card(p: &Palette, s: &Settings) -> AnyElement {
-    let current = rf_win::accent::parse_hex(&s.accent_color);
+    let current = rf_linux::accent::parse_hex(&s.accent_color);
     let chip = |id: &'static str, label: &'static str, on: bool, p: &Palette| {
         div()
             .id(id)
@@ -3988,7 +3988,7 @@ fn accent_card(p: &Palette, s: &Settings) -> AnyElement {
                 .border_2()
                 .border_color(if on { p.text } else { gpui::transparent_black() })
                 .cursor_pointer()
-                .on_click(move |_, _, cx| settings::update(cx, move |s| s.accent_color = rf_win::accent::to_hex(c))),
+                .on_click(move |_, _, cx| settings::update(cx, move |s| s.accent_color = rf_linux::accent::to_hex(c))),
         );
     }
     row = row.child(swatches);
@@ -4070,7 +4070,7 @@ fn backdrop_card(p: &Palette, s: &Settings) -> AnyElement {
         // Only where the windows really are hidden from screenshots: with a capture session (Windows 11 24H2 and the border-free capture
         // permission) they are not, and the line would be untrue. Before the engine has chosen (no window has glass yet) the mode is
         // Off and the line is left out; the page is drawn again once the glass is on the window.
-        if rf_win::glass::capture_mode() == rf_win::glass::CaptureMode::Affinity {
+        if rf_linux::glass::capture_mode() == rf_linux::glass::CaptureMode::Affinity {
             notes.push(t!("Bu Windows sürümünde ya da ekran görüntüsü kenarlığı izni kapalıyken rustyfiles pencereleri ekran görüntülerinde, kayıtlarda ve ekran paylaşımında görünmez.").to_string());
         }
         if let Some(why) = crate::glass::failure() {
@@ -4598,7 +4598,7 @@ impl BlurKnob {
     fn range(self) -> (u8, u8) {
         match self {
             BlurKnob::Opacity => (5, 100),
-            BlurKnob::Length => (rf_win::cursor_blur::MIN_LENGTH, rf_win::cursor_blur::MAX_LENGTH),
+            BlurKnob::Length => (rf_linux::cursor_blur::MIN_LENGTH, rf_linux::cursor_blur::MAX_LENGTH),
             BlurKnob::Speed => (5, 100),
         }
     }
@@ -5256,7 +5256,7 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         if let Some(d) = crate::themes::dir() {
             let _ = std::fs::create_dir_all(&d);
             std::thread::spawn(move || {
-                let _ = rf_win::shell::open(&d);
+                let _ = rf_linux::shell::open(&d);
             });
         }
     })));
@@ -6973,14 +6973,14 @@ fn files(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
     ));
     // while a drive's first build runs, keep the status line moving: the entries counted so far
     // change every second or two, and a share can take minutes (issue 736's progress display)
-    if cx.global::<Settings>().name_index && !collecting() && rf_win::indexer::status().iter().any(|(_, st, ..)| *st == rf_win::indexer::State::Building) {
+    if cx.global::<Settings>().name_index && !collecting() && rf_linux::indexer::status().iter().any(|(_, st, ..)| *st == rf_linux::indexer::State::Building) {
         static POLLING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
         if !POLLING.swap(true, std::sync::atomic::Ordering::Relaxed) {
             cx.spawn(async move |cx| {
                 loop {
                     cx.background_executor().timer(std::time::Duration::from_secs(2)).await;
                     let building = cx.update(|cx| {
-                        let building = rf_win::indexer::status().iter().any(|(_, st, ..)| *st == rf_win::indexer::State::Building);
+                        let building = rf_linux::indexer::status().iter().any(|(_, st, ..)| *st == rf_linux::indexer::State::Building);
                         if building {
                             cx.refresh_windows();
                         }
@@ -7473,8 +7473,8 @@ fn usb_hotkey_card(p: &Palette, s: &Settings, cx: &mut App) -> AnyElement {
         crate::keymap_editor::pretty(&s.usb_stop_hotkey_keys).into()
     };
     let usb_keys_desc = match crate::usb_hotkey::problem() {
-        Some(rf_win::hotkey::HotkeyError::Taken) if s.usb_stop_hotkey => t!("Bu kısayolu başka bir uygulama kullanıyor (ChatGPT, Gemini, PowerToys…): başka bir kısayol seçin"),
-        Some(rf_win::hotkey::HotkeyError::Invalid) if s.usb_stop_hotkey => t!("Bu kısayol kullanılamıyor: Ctrl, Alt, Shift ya da Win ile bir tuş seçin"),
+        Some(rf_linux::hotkey::HotkeyError::Taken) if s.usb_stop_hotkey => t!("Bu kısayolu başka bir uygulama kullanıyor (ChatGPT, Gemini, PowerToys…): başka bir kısayol seçin"),
+        Some(rf_linux::hotkey::HotkeyError::Invalid) if s.usb_stop_hotkey => t!("Bu kısayol kullanılamıyor: Ctrl, Alt, Shift ya da Win ile bir tuş seçin"),
         _ => t!("Değiştirmek için tıklayıp yeni tuşlara basın"),
     };
     let usb_warn = s.usb_stop_hotkey && crate::usb_hotkey::problem().is_some();
@@ -7707,14 +7707,14 @@ fn tags(p: &Palette, cx: &mut App) -> Vec<AnyElement> {
 }
 
 fn dev(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
-    // The editors that are installed (`rf_win::editors`): each is a button that chooses it, and "automatic" is the first of them.
+    // The editors that are installed (`rf_linux::editors`): each is a button that chooses it, and "automatic" is the first of them.
     // The look for them asks the disk and the registry, so it runs on another thread and the page is drawn again when the list
     // is another one; while the page is open it is repeated now and then (an editor installed meanwhile shows up).
     static LOOKING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-    let (editors, fresh) = rf_win::editors::peek();
+    let (editors, fresh) = rf_linux::editors::peek();
     if !fresh && !LOOKING.swap(true, std::sync::atomic::Ordering::Relaxed) {
         cx.spawn(async move |cx| {
-            let changed = cx.background_executor().spawn(async { rf_win::editors::refresh() }).await;
+            let changed = cx.background_executor().spawn(async { rf_linux::editors::refresh() }).await;
             LOOKING.store(false, std::sync::atomic::Ordering::Relaxed);
             if changed {
                 let _ = cx.update(|cx| cx.refresh_windows());
@@ -7728,7 +7728,7 @@ fn dev(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
             None => t!("VS Code (otomatik)").to_string(),
         }
     } else {
-        match rf_win::editors::name_of(&editors, std::path::Path::new(&s.ide_path)) {
+        match rf_linux::editors::name_of(&editors, std::path::Path::new(&s.ide_path)) {
             // (one of the installed editors: its name says it; its path beside it broke over three lines)
             Some(name) => name.to_string(),
             None => s.ide_path.clone(),
@@ -7794,13 +7794,13 @@ fn git_card(p: &Palette, s: &Settings, cx: &mut App) -> AnyElement {
     fn looking() -> std::sync::MutexGuard<'static, Vec<String>> {
         LOOKING.lock().unwrap_or_else(|e| e.into_inner())
     }
-    let (version, fresh) = rf_win::git_program::peek(&s.git_path);
+    let (version, fresh) = rf_linux::git_program::peek(&s.git_path);
     if !fresh && !looking().contains(&s.git_path) {
         looking().push(s.git_path.clone());
         let program = s.git_path.clone();
         cx.spawn(async move |cx| {
             let asked = program.clone();
-            let changed = cx.background_executor().spawn(async move { rf_win::git_program::refresh(&asked) }).await;
+            let changed = cx.background_executor().spawn(async move { rf_linux::git_program::refresh(&asked) }).await;
             looking().retain(|l| *l != program);
             if changed {
                 let _ = cx.update(|cx| cx.refresh_windows());
@@ -7844,7 +7844,7 @@ fn automatic_text_editor(cx: &mut App) -> String {
     let known = NAME.lock().unwrap_or_else(|e| e.into_inner()).clone();
     if known.is_none() && !LOOKING.swap(true, std::sync::atomic::Ordering::Relaxed) {
         cx.spawn(async move |cx| {
-            let name = cx.background_executor().spawn(async { rf_win::openwith::text_editor_name() }).await;
+            let name = cx.background_executor().spawn(async { rf_linux::openwith::text_editor_name() }).await;
             *NAME.lock().unwrap_or_else(|e| e.into_inner()) = Some(name);
             let _ = cx.update(|cx| cx.refresh_windows());
         })
@@ -7858,7 +7858,7 @@ fn automatic_text_editor(cx: &mut App) -> String {
 
 /// The text editors a file can be edited in with F4 (or the toolbar's "Edit"): Notepad, the usual ones that are installed, the code
 /// editors found for "Open in editor", or any program through "Browse".
-fn text_editor_card(p: &Palette, s: &Settings, code_editors: &[rf_win::editors::Editor], cx: &mut App) -> AnyElement {
+fn text_editor_card(p: &Palette, s: &Settings, code_editors: &[rf_linux::editors::Editor], cx: &mut App) -> AnyElement {
     // (looked for once: a few files in the programs folders)
     static FOUND: std::sync::OnceLock<Vec<(&'static str, String)>> = std::sync::OnceLock::new();
     let found = FOUND.get_or_init(|| {
@@ -7929,8 +7929,8 @@ fn docx_template_card(p: &Palette, s: &Settings) -> AnyElement {
 /// "Custom…" for arguments written by hand.
 fn terminal_card(p: &Palette, s: &Settings, cx: &mut App) -> AnyElement {
     const KNOWN: &[(&str, &str)] = &[("pwsh.exe", "PowerShell 7"), ("powershell.exe", "Windows PowerShell"), ("cmd.exe", "cmd")];
-    let wt = rf_win::shell::is_windows_terminal(&s.terminal_path);
-    let inalterm = rf_win::shell::is_inalterm(&s.terminal_path);
+    let wt = rf_linux::shell::is_windows_terminal(&s.terminal_path);
+    let inalterm = rf_linux::shell::is_inalterm(&s.terminal_path);
     let has_inalterm = crate::addons::installed(crate::ctx_menu::INALTERM).is_some();
     let profiles = wt_profiles(cx);
     let label = if s.terminal_path.is_empty() {
@@ -7982,11 +7982,11 @@ fn terminal_card(p: &Palette, s: &Settings, cx: &mut App) -> AnyElement {
     )
 }
 
-/// Windows Terminal's profiles as last read ([`rf_win::wt_profiles`]), and when. They are read on another thread when the page is
+/// Windows Terminal's profiles as last read ([`rf_linux::wt_profiles`]), and when. They are read on another thread when the page is
 /// drawn, and again when it is drawn a minute later (a profile added in Windows Terminal meanwhile).
 #[derive(Default)]
 struct WtProfiles {
-    list: std::rc::Rc<Vec<rf_win::wt_profiles::Profile>>,
+    list: std::rc::Rc<Vec<rf_linux::wt_profiles::Profile>>,
     read: Option<std::time::Instant>,
     reading: bool,
 }
@@ -7995,13 +7995,13 @@ impl Global for WtProfiles {}
 /// The side of a profile's picture: the menu draws it at 16 px, so 32 is sharp up to 200 % scaling.
 const WT_ICON_PX: u32 = 32;
 
-fn wt_profiles(cx: &mut App) -> std::rc::Rc<Vec<rf_win::wt_profiles::Profile>> {
+fn wt_profiles(cx: &mut App) -> std::rc::Rc<Vec<rf_linux::wt_profiles::Profile>> {
     let state = cx.default_global::<WtProfiles>();
     let stale = state.read.is_none_or(|t| t.elapsed() > std::time::Duration::from_secs(60));
     if stale && !state.reading {
         state.reading = true;
         cx.spawn(async move |cx| {
-            let list = cx.background_executor().spawn(async move { rf_win::wt_profiles::profiles(WT_ICON_PX) }).await;
+            let list = cx.background_executor().spawn(async move { rf_linux::wt_profiles::profiles(WT_ICON_PX) }).await;
             let _ = cx.update(|cx| {
                 let state = cx.default_global::<WtProfiles>();
                 let changed = state.read.is_none() || state.list.iter().map(|p| (&p.id, &p.name)).ne(list.iter().map(|p| (&p.id, &p.name)));
@@ -8030,12 +8030,12 @@ impl WtChoice {
 
     /// What "Custom…" starts from: the arguments as written, or the ones that do what the profile chosen does. The profile by its name
     /// where the name finds it, as a GUID says nothing to who reads it.
-    fn text(&self, profiles: &[rf_win::wt_profiles::Profile]) -> String {
+    fn text(&self, profiles: &[rf_linux::wt_profiles::Profile]) -> String {
         match self {
             Self::Custom(text) => text.clone(),
             Self::Profile(id) => {
                 let named = profiles.iter().find(|p| p.id.eq_ignore_ascii_case(id)).filter(|p| p.unique_name).map(|p| p.name.as_str());
-                rf_win::shell::wt_arguments_for(named.unwrap_or(id))
+                rf_linux::shell::wt_arguments_for(named.unwrap_or(id))
             }
         }
     }
@@ -8047,7 +8047,7 @@ const WT_ARGUMENTS_EXAMPLE: &str = r#"-d {folder} ; split-pane -p "Command Promp
 /// What "Custom…" saves for the text typed; empty is the default profile.
 fn wt_arguments_answer(text: &str) -> Result<String, String> {
     let text = text.trim();
-    if rf_win::shell::wt_folder_misplaced(&settings::argument_list(text)) {
+    if rf_linux::shell::wt_folder_misplaced(&settings::argument_list(text)) {
         return Err(t!("{folder} yalnızca çalıştırılacak programdan önce, -d ya da --startingDirectory değeri olarak kullanılabilir. O program klasör için . kullanabilir.").to_string());
     }
     Ok(text.to_string())
@@ -8095,7 +8095,7 @@ fn wt_profile_menu(chosen: Option<&WtChoice>, cx: &mut App) -> Vec<Item> {
     for profile in profiles.iter() {
         let icon = match &profile.icon {
             Some(b) => {
-                let icon = rf_win::ctxmenu::ShellIcon { width: b.width, height: b.height, bgra: b.data.clone(), monochrome: false };
+                let icon = rf_linux::ctxmenu::ShellIcon { width: b.width, height: b.height, bgra: b.data.clone(), monochrome: false };
                 fluent_menu::shell_icon(&icon, cx).map(MenuIcon::Image).unwrap_or(MenuIcon::Lucide(L::SquareTerminal))
             }
             None => MenuIcon::Lucide(L::SquareTerminal),
@@ -8253,7 +8253,7 @@ mod space_opens_tests {
 
 fn look_starts_with_windows(on: bool) {
     if let Some((exe, args)) = crate::look::ipc::start_with_windows_command() {
-        if let Err(e) = rf_win::dialogs::set_start_with_windows_as("DirectLook", &exe, &args, on) {
+        if let Err(e) = rf_linux::dialogs::set_start_with_windows_as("DirectLook", &exe, &args, on) {
             log::warn!("DirectLook start with Windows: {e}");
         }
     }
@@ -8523,7 +8523,7 @@ fn normalize_exts(text: &str) -> String {
 #[cfg(test)]
 mod wt_choice_tests {
     use super::{Settings, WT_ARGUMENTS_EXAMPLE, WtChoice, wt_arguments_answer};
-    use rf_win::wt_profiles::Profile;
+    use rf_linux::wt_profiles::Profile;
 
     #[test]
     fn custom_starts_from_what_is_chosen() {
@@ -8586,7 +8586,7 @@ mod ext_tests {
 }
 
 fn advanced(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
-    let start_on = rf_win::dialogs::starts_with_windows();
+    let start_on = rf_linux::dialogs::starts_with_windows();
     // (the fork samples the two loads only while asked, and the ask lasts 30 s: every look at this page renews it)
     hybrid::watch_load(true);
     let load = hybrid::load_snapshot();
@@ -8607,7 +8607,7 @@ fn advanced(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
     let dfm_on = crate::DEFAULT_FM.load(std::sync::atomic::Ordering::Relaxed);
     let dialogs_on = crate::FILE_DIALOGS.load(std::sync::atomic::Ordering::Relaxed);
     // (only looks: the copy is made when the switch is turned on)
-    let has_dll = std::env::current_exe().is_ok_and(|e| e.with_file_name(rf_win::dialog_reg::DLL_NAME).exists());
+    let has_dll = std::env::current_exe().is_ok_and(|e| e.with_file_name(rf_linux::dialog_reg::DLL_NAME).exists());
     // while rustyfiles is the default file manager: archives can be given to it too (only the
     // user can pick the default app, in Windows' own page). Otherwise the row is dimmed and says what it needs: it used to vanish,
     // and the Archives page did not say why it was not there (design 1.4.6).
@@ -8619,8 +8619,8 @@ fn advanced(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
             t!("Arşivleri rustyfiles ile aç"),
             Some(t!("Zip, 7z, rar, tar için varsayılan uygulama Windows'ta seçilir. Açılan sayfada rustyfiles'ı varsayılan yapın.")),
             button("dfm-arch", p, t!("Varsayılan uygulamalar"), |_, _| {
-                let page = format!("ms-settings:defaultapps?registeredAppUser={}", rf_win::default_fm::APP_NAME);
-                if let Err(e) = rf_win::shell::open(std::path::Path::new(&page)) {
+                let page = format!("ms-settings:defaultapps?registeredAppUser={}", rf_linux::default_fm::APP_NAME);
+                if let Err(e) = rf_linux::shell::open(std::path::Path::new(&page)) {
                     log::warn!("default apps page: {e:#}");
                 }
             }),
@@ -8652,8 +8652,8 @@ fn advanced(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
             if cfg!(target_os = "linux") { t!("Oturum açıldığında rustyfiles'ı aç") } else { t!("Windows başladığında rustyfiles'ı aç") },
             None,
             switch("start-win", p, start_on, move |window, _| {
-                if let Ok(exe) = std::env::current_exe().map(|e| rf_win::package::launch_path(&e)) {
-                    if let Err(e) = rf_win::dialogs::set_start_with_windows(&exe, !start_on) {
+                if let Ok(exe) = std::env::current_exe().map(|e| rf_linux::package::launch_path(&e)) {
+                    if let Err(e) = rf_linux::dialogs::set_start_with_windows(&exe, !start_on) {
                         log::warn!("start with Windows: {e}");
                     }
                 }
@@ -8920,12 +8920,12 @@ fn advanced(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         out.push(row.into_any_element());
     }
     // rustyfiles as the Windows shell from the next sign-in (experimental): the per-user Winlogon Shell value names the guard, which
-    // gives Explorer back on its own when the shell cannot run (rf_win::shell_switch). Only an installed copy has the guard.
+    // gives Explorer back on its own when the shell cannot run (rf_linux::shell_switch). Only an installed copy has the guard.
     part_at(out.len(), Sub::WindowsExplorer);
     // (not in the Store edition: Winlogon would have to start the guard from the package's folder, which changes with every Store
     // update, and a sign-in whose shell is gone falls back to Explorer only through that same guard)
-    if let Some(guard) = std::env::current_exe().ok().and_then(|e| rf_win::shell_switch::guard_next_to(&e)).filter(|_| !rf_win::package::is_packaged()) {
-        let on = rf_win::shell_switch::is_on(&guard);
+    if let Some(guard) = std::env::current_exe().ok().and_then(|e| rf_linux::shell_switch::guard_next_to(&e)).filter(|_| !rf_linux::package::is_packaged()) {
+        let on = rf_linux::shell_switch::is_on(&guard);
         out.push(card(
             p,
             L::Monitor,
@@ -8944,7 +8944,7 @@ fn advanced(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
     }
     // another program is the folder handler for this user (Discord, 2026-11-29: File Pilot's leftover entry, its program gone, made
     // every folder answer "Application not found", and it also wins over the switch above): said, with a way to take its place
-    if let Some(other) = rf_win::default_fm::other_folder_handler(rf_win::default_fm::CLASSES) {
+    if let Some(other) = rf_linux::default_fm::other_folder_handler(rf_linux::default_fm::CLASSES) {
         let who = other.program.as_ref().map(|p| p.display().to_string()).unwrap_or_else(|| other.command.clone());
         let mut text = t!("{program} klasörleri açan program olarak kayıtlı: Windows klasörleri onunla açar, rustyfiles'ın varsayılan dosya yöneticisi ayarı geçerli olmaz.").replace("{program}", &who);
         if !other.program_exists {
@@ -8974,7 +8974,7 @@ fn advanced(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         } else {
             t!("rustyfiles_dialog.dll bulunamadı: rustyfiles'ı kurulum betiğiyle kurun.")
         };
-        if rf_win::smart_app_control::is_on() { format!("{base} {}", t!("Akıllı Uygulama Denetimi açık: rustyfiles imzalanana kadar tarayıcılarda indirmeler engellenebilir.")) } else { base.to_string() }
+        if rf_linux::smart_app_control::is_on() { format!("{base} {}", t!("Akıllı Uygulama Denetimi açık: rustyfiles imzalanana kadar tarayıcılarda indirmeler engellenebilir.")) } else { base.to_string() }
     };
     // (the switch and the "Turn on" of the lines below do the same; without the DLL neither does anything)
     let set_dialogs = move |on: bool| {
@@ -8982,12 +8982,12 @@ fn advanced(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
             return;
         }
         std::thread::spawn(move || {
-            let classes = rf_win::dialog_reg::CLASSES;
+            let classes = rf_linux::dialog_reg::CLASSES;
             let r = crate::set_file_dialogs(on);
             if let Err(e) = r {
                 log::warn!("file dialogs: {e:#}");
             }
-            crate::FILE_DIALOGS.store(rf_win::dialog_reg::is_enabled(classes), std::sync::atomic::Ordering::Relaxed);
+            crate::FILE_DIALOGS.store(rf_linux::dialog_reg::is_enabled(classes), std::sync::atomic::Ordering::Relaxed);
         });
     };
     let dialogs_title = t!("Aç / Kaydet pencerelerinde rustyfiles");
@@ -9103,8 +9103,8 @@ fn advanced(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
             let (tx, rx) = futures::channel::oneshot::channel::<Option<std::path::PathBuf>>();
             let title = t!("Windows'un Aç / Kaydet penceresini alacak program").to_string();
             let label = t!("Programlar").to_string();
-            rf_win::sta::run(move |owner| {
-                let _ = tx.send(rf_win::dialogs::pick(owner, &title, rf_win::dialogs::Pick::File { filters: &[(&label, "*.exe")] }));
+            rf_linux::sta::run(move |owner| {
+                let _ = tx.send(rf_linux::dialogs::pick(owner, &title, rf_linux::dialogs::Pick::File { filters: &[(&label, "*.exe")] }));
             });
             cx.spawn(async move |cx| {
                 let Ok(Some(exe)) = rx.await else { return };
@@ -9124,7 +9124,7 @@ fn advanced(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         // them. Each carries a switch: off, the program gets the rustyfiles picker again (the mirror in picker.rs drops it from
         // the file the DLL reads). The list starts empty, so every built-in starts on.
         let off = s.dialog_windows_off.clone();
-        let built_ins: Vec<String> = rustyfiles_dialog::proto::BUILT_IN_WINDOWS_APPS.iter().map(|a| a.to_lowercase()).collect();
+        let built_ins: Vec<String> = Vec::new();
         let built_in_rows: Vec<AnyElement> = built_ins
             .iter()
             .enumerate()
@@ -9309,7 +9309,7 @@ fn privacy(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
 
 pub(crate) fn open_url(url: &'static str) {
     std::thread::spawn(move || {
-        let _ = rf_win::shell::open(std::path::Path::new(url));
+        let _ = rf_linux::shell::open(std::path::Path::new(url));
     });
 }
 
@@ -9501,8 +9501,8 @@ fn bug_report_url(window: &Window, cx: &App) -> String {
     #[cfg(not(windows))]
     let mode = "file manager";
     let setup = setup_line(
-        rf_win::osver::is_win11(),
-        rf_win::osver::build(),
+        rf_linux::osver::is_win11(),
+        rf_linux::osver::build(),
         std::env::consts::ARCH,
         (window.scale_factor() * 100.0).round() as u32,
         mode,
@@ -9581,7 +9581,7 @@ fn about(p: &Palette, cx: &mut App) -> Vec<AnyElement> {
         link_row(p, "gh-issue", L::MessageSquare, t!("Hata bildir"), Some(t!("Sürüm ve sistem bilgileri forma eklenir; göndermeden önce görüp değiştirebilirsin.")), |window, cx| {
             let url = bug_report_url(window, cx);
             std::thread::spawn(move || {
-                let _ = rf_win::shell::open(std::path::Path::new(&url));
+                let _ = rf_linux::shell::open(std::path::Path::new(&url));
             });
         }),
         link_row(p, "gh-idea", L::Sparkles, t!("Öneride bulun"), None, |_, _| open_url(IDEAS_URL)),
@@ -9650,7 +9650,7 @@ fn about(p: &Palette, cx: &mut App) -> Vec<AnyElement> {
     part_at(v.len(), Sub::Updates);
     v.push(update_card(p, &s));
     // the Store edition is updated by the Store: the switches for our own updates have nothing to switch there
-    let own_updates: Vec<AnyElement> = if rf_win::package::is_packaged() {
+    let own_updates: Vec<AnyElement> = if rf_linux::package::is_packaged() {
         Vec::new()
     } else {
         vec![
@@ -9790,8 +9790,8 @@ fn pick_into(window: &mut Window, cx: &mut App, title: &str, target: PickTarget)
         PickTarget::QuickLook => 7,
         PickTarget::DocxTemplate => 8,
     };
-    rf_win::sta::run(move |owner| {
-        use rf_win::dialogs::{Pick, pick};
+    rf_linux::sta::run(move |owner| {
+        use rf_linux::dialogs::{Pick, pick};
         fn f(v: &[(String, String)]) -> Vec<(&str, &str)> {
             v.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect()
         }
@@ -9830,13 +9830,13 @@ fn pick_into(window: &mut Window, cx: &mut App, title: &str, target: PickTarget)
             }
             6 => {
                 let program = path.display().to_string();
-                rf_win::git_program::forget(&program);
+                rf_linux::git_program::forget(&program);
                 settings::update(cx, |s| s.git_path = program)
             }
             2 => {
                 let s = cx.global::<Settings>().clone();
                 // (the Open / Save dialog choice is in the registry, and profile paths name this PC's folders: issue 432)
-                let dialogs = rf_win::dialog_reg::is_enabled(rf_win::dialog_reg::CLASSES);
+                let dialogs = rf_linux::dialog_reg::is_enabled(rf_linux::dialog_reg::CLASSES);
                 let done = cx.background_spawn(async move {
                     let table = toml::Table::try_from(&s).unwrap_or_default();
                     let text = crate::settings_transfer::export_text(&table, dialogs, &crate::settings_transfer::profile())?;
@@ -9881,11 +9881,11 @@ fn pick_into(window: &mut Window, cx: &mut App, title: &str, target: PickTarget)
                 };
                 // Programs the file would have rustyfiles start, and the Open / Save dialog registration, are asked about first:
                 // a settings file may come from someone else (a private security report).
-                let classes = rf_win::dialog_reg::CLASSES;
+                let classes = rf_linux::dialog_reg::CLASSES;
                 let current = toml::Table::try_from(cx.global::<Settings>()).unwrap_or_default();
                 let imported: toml::Table = toml::from_str(&text).unwrap_or_default();
                 let programs = crate::settings_transfer::changed_programs(&imported, &current);
-                let dialogs_on = dialogs == Some(true) && !rf_win::dialog_reg::is_enabled(classes);
+                let dialogs_on = dialogs == Some(true) && !rf_linux::dialog_reg::is_enabled(classes);
                 if programs.is_empty() && !dialogs_on && themes.is_empty() {
                     if !crate::settings_transfer::apply_import(text, dialogs, true, cx) {
                         notice_on(origin, t!("Ayarları içe aktar"), t!("Ayarlar alınamadı. Ayrıntı günlükte.").into(), cx);
@@ -10016,7 +10016,7 @@ fn program_key_name(key: &str) -> &'static str {
 /// the automatic set would index with and without hard drives, so the card can draw every drive
 /// with its switch already right. Refreshed while the page is open: a drive plugged in
 /// meanwhile shows up.
-type DrivePick = (Vec<rf_win::drives::Drive>, Vec<String>, Vec<String>, Vec<rf_win::syncroots::SyncRoot>);
+type DrivePick = (Vec<rf_linux::drives::Drive>, Vec<String>, Vec<String>, Vec<rf_linux::syncroots::SyncRoot>);
 
 fn drive_pick(cx: &mut App) -> DrivePick {
     static PICK: parking_lot::Mutex<Option<(std::time::Instant, DrivePick)>> = parking_lot::Mutex::new(None);
@@ -10027,11 +10027,11 @@ fn drive_pick(cx: &mut App) -> DrivePick {
             let pick = cx
                 .background_executor()
                 .spawn(async {
-                    let drives = rf_win::drives::list_drives();
+                    let drives = rf_linux::drives::list_drives();
                     let letters = |roots: Vec<std::path::PathBuf>| {
                         roots.iter().filter_map(|r| r.to_string_lossy().chars().next().map(|c| c.to_ascii_uppercase().to_string())).collect::<Vec<_>>()
                     };
-                    (drives, letters(rf_win::indexer::local_roots(false)), letters(rf_win::indexer::local_roots(true)), rf_win::syncroots::list())
+                    (drives, letters(rf_linux::indexer::local_roots(false)), letters(rf_linux::indexer::local_roots(true)), rf_linux::syncroots::list())
                 })
                 .await;
             *PICK.lock() = Some((std::time::Instant::now(), pick));
@@ -10062,7 +10062,7 @@ fn index_drives_card(p: &Palette, s: &Settings, cx: &mut App) -> AnyElement {
                 .pr_4()
                 .gap_3()
                 .items_center()
-                .child(Icon::new(if d.kind == rf_win::drives::DriveKind::Network { L::Network } else { L::HardDrive }).size(icon::SM).text_color(p.text_secondary))
+                .child(Icon::new(if d.kind == rf_linux::drives::DriveKind::Network { L::Network } else { L::HardDrive }).size(icon::SM).text_color(p.text_secondary))
                 .child(div().flex_1().min_w_0().text_sm().text_ellipsis().overflow_hidden().whitespace_nowrap().child(crate::places::drive_name(&d)))
                 .child(switch(
                     ElementId::Name(SharedString::from(format!("idx-drive-{letter}"))),
@@ -10154,19 +10154,19 @@ fn name_index_status() -> String {
 /// "Local drives' file names are kept in an index … · C:\ 2.1 million entries, 84 MB · E:\ indexing…"
 fn name_index_status() -> String {
     let mut s = t!("Yerel sürücülerdeki dosya adları bir dizinde tutulur: alt klasörlerde arama milisaniyeler sürer. Dizin arka planda hazırlanır ve güncel tutulur.").to_string();
-    let entries: std::collections::HashMap<PathBuf, usize> = rf_win::indexer::entries_so_far().into_iter().collect();
-    let parts: Vec<String> = rf_win::indexer::status()
+    let entries: std::collections::HashMap<PathBuf, usize> = rf_linux::indexer::entries_so_far().into_iter().collect();
+    let parts: Vec<String> = rf_linux::indexer::status()
         .into_iter()
         .map(|(root, state, live, mem)| {
             let r = root.to_string_lossy().trim_end_matches('\\').to_string();
             match state {
                 // how far the running build has got (issue 736: a drive that is building says so)
-                rf_win::indexer::State::Building => {
+                rf_linux::indexer::State::Building => {
                     let n = entries.get(&root).copied().unwrap_or(0);
                     format!("{r} {} ({} {})", t!("hazırlanıyor…"), crate::bench_view::count(n as u64), t!("öğe"))
                 }
-                rf_win::indexer::State::Failed => format!("{r} {}", t!("dizinlenemedi")),
-                rf_win::indexer::State::Ready => {
+                rf_linux::indexer::State::Failed => format!("{r} {}", t!("dizinlenemedi")),
+                rf_linux::indexer::State::Ready => {
                     t!("{root} {n} öğe, {mb} MB").replace("{root}", &r).replace("{n}", &crate::bench_view::count(live as u64)).replace("{mb}", &(mem >> 20).to_string())
                 }
             }
@@ -10181,7 +10181,7 @@ fn name_index_status() -> String {
 
 /// The folder names the index leaves out by itself, one switch each: on is left out (issue 1230). None on Linux.
 fn index_names(p: &Palette, s: &Settings) -> Option<AnyElement> {
-    let names = rf_win::nameindex::optional_excluded_names();
+    let names = rf_linux::nameindex::optional_excluded_names();
     if names.is_empty() {
         return None;
     }
@@ -10215,7 +10215,7 @@ fn index_names(p: &Palette, s: &Settings) -> Option<AnyElement> {
 
 /// The folders left out of the search index: the user's (removable) and the built-in ones.
 fn index_exclusions(p: &Palette, s: &Settings) -> AnyElement {
-    let defaults = rf_win::nameindex::default_excluded_names().join(", ");
+    let defaults = rf_linux::nameindex::default_excluded_names().join(", ");
     let desc = format!(
         "{} {defaults}, Windows. {}",
         t!("Her zaman:"),
@@ -10294,8 +10294,8 @@ fn folder_list(
                     // ... crashes the App").
                     let (tx, rx) = futures::channel::oneshot::channel::<Option<std::path::PathBuf>>();
                     let title = pick_title.to_string();
-                    rf_win::sta::run(move |owner| {
-                        let _ = tx.send(rf_win::dialogs::pick(owner, &title, rf_win::dialogs::Pick::Folder));
+                    rf_linux::sta::run(move |owner| {
+                        let _ = tx.send(rf_linux::dialogs::pick(owner, &title, rf_linux::dialogs::Pick::Folder));
                     });
                     cx.spawn(async move |cx| {
                         let Ok(Some(dir)) = rx.await else { return };
@@ -11075,7 +11075,6 @@ mod placement_tests {
         use super::{PAGES, Page, sources_of};
         use crate::settings_nav::SUBS;
         let view = include_str!("settings_view.rs");
-        let dock = include_str!("dock_page.rs");
         let name = |sub: crate::settings_nav::Sub| format!("{sub:?}");
         for (func, src, page) in [
             ("general", view, Page::General),
@@ -11089,14 +11088,6 @@ mod placement_tests {
                 assert!(fed.contains(&sub), "fn {func} marks rows for {sub}, which {page:?} does not give rows to: they would never show");
             }
         }
-        // Only the Windows Dock defines sections (#5071).
-        #[cfg(windows)]
-        // (the HyperTask add-on's row is drawn by its add-on page itself, `dock_page::rows_of`, not cut out of the Dock's page)
-        for sec in crate::dock_page::Section::ALL.into_iter().filter(|s| !matches!(s, crate::dock_page::Section::HyperTask | crate::dock_page::Section::Keys)) {
-            assert!(sources_of(Page::Dock).contains(&sec.sub()), "{sec:?}");
-        }
-        assert!(include_str!("addons_page.rs").contains("crate::dock_page::rows_of(p, cx.global::<crate::settings::Settings>(), crate::dock_page::Section::HyperTask)"));
-        let _ = dock;
         let fed: std::collections::HashSet<_> = PAGES.iter().flat_map(|x| sources_of(x.0)).collect();
         // (the Overview is drawn by `settings_overview`, M26: it holds no setting of its own)
         for info in SUBS.iter().filter(|i| i.sub != crate::settings_nav::Sub::Overview) {

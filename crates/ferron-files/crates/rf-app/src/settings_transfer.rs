@@ -173,17 +173,17 @@ pub fn profile() -> String {
 /// False when the text could not be read as settings at all so the caller can say so instead of leaving the old settings in
 /// place without a word (issue 2635).
 pub fn apply_import(text: String, dialogs: Option<bool>, take_programs: bool, cx: &mut gpui::App) -> bool {
-    let classes = rf_win::dialog_reg::CLASSES;
+    let classes = rf_linux::dialog_reg::CLASSES;
     // the file's Open / Save dialog choice, when it has one (issue 432); switching them on only when the programs were taken
     if let Some(want) = dialogs
-        && want != rf_win::dialog_reg::is_enabled(classes)
+        && want != rf_linux::dialog_reg::is_enabled(classes)
         && (!want || take_programs)
     {
         let r = crate::set_file_dialogs(want);
         if let Err(e) = r {
             log::warn!("import: Open / Save dialogs: {e:#}");
         }
-        crate::FILE_DIALOGS.store(rf_win::dialog_reg::is_enabled(classes), std::sync::atomic::Ordering::Relaxed);
+        crate::FILE_DIALOGS.store(rf_linux::dialog_reg::is_enabled(classes), std::sync::atomic::Ordering::Relaxed);
     }
     match crate::settings::Settings::parse_lenient_pub(&text) {
         Err(e) => {

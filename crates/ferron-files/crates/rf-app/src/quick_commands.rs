@@ -51,7 +51,7 @@ pub(crate) fn run(command: QuickCommand, folder: Option<PathBuf>, selection: Vec
                 path
             } else {
                 let line = rf_core::addrcmd::CommandLine { program, args: String::new() };
-                rf_win::runfind::find(&[line], Path::new(""))
+                rf_linux::runfind::find(&[line], Path::new(""))
                     .ok_or_else(|| anyhow::anyhow!("{}", tx("Program bulunamadı.", "Program not found.")))?.exe
             };
             launch(exe, arguments, folder)
@@ -207,8 +207,8 @@ fn pick_icon(input: Entity<InputState>, window: &Window, cx: &mut App) {
     let (send, receive) = futures::channel::oneshot::channel();
     let title = tx("Simge seçin", "Choose an icon");
     let files = tx("Simge dosyaları", "Icon files");
-    rf_win::sta::run(move |owner| {
-        let _ = send.send(rf_win::dialogs::pick(owner, title, rf_win::dialogs::Pick::File { filters: &[(files, "*.ico;*.png;*.exe;*.lnk")] }));
+    rf_linux::sta::run(move |owner| {
+        let _ = send.send(rf_linux::dialogs::pick(owner, title, rf_linux::dialogs::Pick::File { filters: &[(files, "*.ico;*.png;*.exe;*.lnk")] }));
     });
     cx.spawn(async move |cx| {
         if let Ok(Some(path)) = receive.await {

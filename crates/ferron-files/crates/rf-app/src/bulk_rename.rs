@@ -63,7 +63,7 @@ pub(crate) fn can_bulk_rename(paths: &[PathBuf]) -> bool {
         return false;
     };
     paths.len() >= 2
-        && !rf_win::ftp::is_remote(dir)
+        && !rf_linux::ftp::is_remote(dir)
         && !crate::archive_view::is_browsable_path_by_name(dir)
         && paths.iter().all(|p| p.parent() == Some(dir))
 }
@@ -268,14 +268,14 @@ pub(crate) fn rename_all(dir: &std::path::Path, pairs: &[(String, String)]) -> (
         if dead.contains(&s.from) {
             continue;
         }
-        if let Err(e) = rf_win::fileops::rename_no_replace(&dir.join(&s.from), &dir.join(&s.to)) {
+        if let Err(e) = rf_linux::fileops::rename_no_replace(&dir.join(&s.from), &dir.join(&s.to)) {
             let shown = orig_of_tmp.get(&s.from).unwrap_or(&s.from);
             errors.push(format!("{shown} → {}: {e}", s.to));
             if orig_of_tmp.contains_key(&s.to) {
                 dead.insert(s.to.clone());
             } else if let Some(orig) = orig_of_tmp.get(&s.from) {
                 // moving back in failed: put the file back under its original name without replacing anything
-                if let Err(re) = rf_win::fileops::rename_no_replace(&dir.join(&s.from), &dir.join(orig)) {
+                if let Err(re) = rf_linux::fileops::rename_no_replace(&dir.join(&s.from), &dir.join(orig)) {
                     errors.push(format!("{orig} (kept as {}): {re}", s.from));
                 }
             }

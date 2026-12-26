@@ -9,7 +9,7 @@ pub mod gpui_platform_windows {
     pub fn set_frame_dark(_dark: Option<bool>) {}
 
     pub mod dnd_hint {
-        pub use rf_win::drag_hint::*;
+        pub use rf_linux::drag_hint::*;
         pub fn allowed() -> u32 { COPY | MOVE }
         pub fn set_virtual_reader(_f: fn(*mut std::ffi::c_void, bool) -> Option<Vec<std::path::PathBuf>>) {}
         pub fn set_drop_keeper(_f: fn(Vec<std::path::PathBuf>) -> Vec<std::path::PathBuf>) {}
@@ -42,7 +42,7 @@ pub mod gpui_platform_windows {
 }
 
 pub mod dock {
-    pub use rf_win::dock::{layout, magnify, monitors, panel, preview, spring, startrecent, startuser, status_order};
+    pub use rf_linux::dock::{layout, magnify, monitors, panel, preview, spring, startrecent, startuser, status_order};
 
     pub mod cc_model {
         pub const PARTS: &[&str] = &[];
@@ -114,7 +114,7 @@ pub mod dock {
         pub fn sync_process(_s: &crate::settings::Settings) {}
     }
 
-    pub fn acquire() -> Option<(rf_win::single_instance::InstanceGuard, futures::channel::mpsc::UnboundedReceiver<String>)> {
+    pub fn acquire() -> Option<(rf_linux::single_instance::InstanceGuard, futures::channel::mpsc::UnboundedReceiver<String>)> {
         None
     }
     pub fn run(_rx: Option<futures::channel::mpsc::UnboundedReceiver<String>>, cx: &mut gpui::App) {
@@ -263,7 +263,7 @@ pub mod taskbar_preview {
 pub mod glass {
     use std::hash::Hash;
     use gpui::*;
-    pub use rf_win::glass::{CaptureMode, GlassState, LookParams};
+    pub use rf_linux::glass::{CaptureMode, GlassState, LookParams};
 
     pub const SLOT_SIDEBAR: u8 = 0;
     pub const SLOT_SETTINGS: u8 = 1;
@@ -345,10 +345,20 @@ pub mod picker {
     use std::rc::Rc;
     use rf_ui::input::InputState;
     use gpui::*;
-    use rustyfiles_dialog::proto::{Mode, Request};
     use crate::folder_view::FolderView;
     use crate::theme::Palette;
     use crate::workspace::Workspace;
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum Mode {
+        Open,
+        Save,
+        Folder,
+    }
+
+    pub struct Request {
+        pub mode: Mode,
+    }
 
     pub const PICK_PREFIX: &str = "\u{1}pick:";
 
@@ -445,7 +455,7 @@ pub mod fast_start {
 pub mod shell_view {
     use std::path::PathBuf;
     pub fn copy_ftp(_cx: &mut gpui::App, _items: Vec<(String, bool)>, _cut: bool) {}
-    pub fn copy_items(_cx: &mut gpui::App, _items: Vec<rf_win::shellfolder::ShellChild>, _cut: bool) {}
+    pub fn copy_items(_cx: &mut gpui::App, _items: Vec<rf_linux::shellfolder::ShellChild>, _cut: bool) {}
     // (cutting from a server and pasting there moves on the server; Linux keeps no pending server cut)
     pub fn take_pending_server_cut(_dir_url: &str) -> Option<Vec<String>> { None }
     pub fn read_only_notice(_cx: &mut gpui::App) {}
@@ -475,10 +485,10 @@ pub mod admin_helper {
     pub fn check_version() {}
     pub fn note() -> Option<SharedString> { None }
     pub fn busy() -> bool { false }
-    pub fn fast_tree(_root: &Path, _cancel: &AtomicBool, _progress: &rf_win::diskusage::Progress) -> Option<rf_win::diskusage::DiskTree> {
+    pub fn fast_tree(_root: &Path, _cancel: &AtomicBool, _progress: &rf_linux::diskusage::Progress) -> Option<rf_linux::diskusage::DiskTree> {
         None
     }
-    pub fn save_shortcut(_path: &Path, _d: &rf_win::shortcut::Details) -> Result<(), String> {
+    pub fn save_shortcut(_path: &Path, _d: &rf_linux::shortcut::Details) -> Result<(), String> {
         Err("elevated shortcut saving is Windows-only".into())
     }
     pub fn toggle(_on: bool, _cx: &mut App) {}
@@ -491,9 +501,9 @@ pub mod video_thumb {
     use std::path::Path;
     pub fn register() {}
     // (asked about `.ts` files only, from a worker: a transport stream is a video, not TypeScript, #5961)
-    pub fn is_video_file(path: &Path) -> bool { rf_win::thumbs::is_transport_stream_file(path) }
+    pub fn is_video_file(path: &Path) -> bool { rf_linux::thumbs::is_transport_stream_file(path) }
     pub fn handles(_path: &Path) -> bool { false }
-    pub fn frame(_path: &Path, _size: u32, _place: f32) -> Option<rf_win::thumbs::Bgra> { None }
+    pub fn frame(_path: &Path, _size: u32, _place: f32) -> Option<rf_linux::thumbs::Bgra> { None }
 }
 
 pub mod video_thumb_helper {
@@ -531,7 +541,7 @@ pub mod convert_video_helper {
         }
     }
 
-    impl rf_win::convert_video::Reporter for Lines {
+    impl rf_linux::convert_video::Reporter for Lines {
         fn progress(&mut self, done: f64) -> bool {
             let permille = (done * 1000.0) as i32;
             if permille != self.last || self.said.elapsed() >= std::time::Duration::from_secs(2) {
@@ -566,7 +576,7 @@ pub mod convert_video_helper {
             lines.say("E the converter was not asked for a video it takes");
             return 2;
         };
-        match rf_win::convert_video::run(&job, &mut lines) {
+        match rf_linux::convert_video::run(&job, &mut lines) {
             Ok(()) => {
                 lines.say("OK");
                 0
@@ -581,12 +591,12 @@ pub mod convert_video_helper {
 
 pub mod cursor_blur {
     use std::sync::atomic::AtomicBool;
-    pub use rf_win::cursor_blur::ARG;
+    pub use rf_linux::cursor_blur::ARG;
     pub static MAIN_OWNER: AtomicBool = AtomicBool::new(false);
     pub fn is_arg(_first: Option<&str>) -> bool { false }
     pub fn run() -> i32 { 0 }
-    pub fn params(_s: &crate::settings::Settings) -> rf_win::cursor_blur::Params {
-        rf_win::cursor_blur::Params::default()
+    pub fn params(_s: &crate::settings::Settings) -> rf_linux::cursor_blur::Params {
+        rf_linux::cursor_blur::Params::default()
     }
     pub fn sync(_s: &crate::settings::Settings) {}
 }

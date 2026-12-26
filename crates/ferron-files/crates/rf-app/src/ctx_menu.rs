@@ -9,8 +9,8 @@ use futures::channel::oneshot;
 use rf_ui::IconName as L;
 use gpui::*;
 use rf_core::{Location, SortDir, SortKey};
-use rf_win::ctxmenu::{MenuOutcome, ShellItem, ShellTarget};
-use rf_win::fileops::Transfer;
+use rf_linux::ctxmenu::{MenuOutcome, ShellItem, ShellTarget};
+use rf_linux::fileops::Transfer;
 #[cfg(windows)]
 use windows::Win32::Foundation::POINT;
 #[cfg(windows)]
@@ -61,7 +61,7 @@ static BRIDGE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 /// so opening the menu never waits for the registry or for the executable on disk.
 #[cfg(windows)]
 pub(crate) fn find_bridge() {
-    use rf_win::dock::pins::{Disk, RealDisk};
+    use rf_linux::dock::pins::{Disk, RealDisk};
     if let Some(exe) = RealDisk.registered("Adobe Bridge.exe")
         && exe.is_absolute() && exe.file_name().is_some_and(|n| n.eq_ignore_ascii_case("Adobe Bridge.exe")) && exe.is_file()
     {
@@ -72,7 +72,7 @@ pub(crate) fn find_bridge() {
 #[cfg(windows)]
 fn bridge_file(items: &[PathBuf], single_dir: bool, in_archive: bool) -> Option<&PathBuf> {
     let [file] = items else { return None };
-    (!single_dir && !in_archive && file.is_absolute() && !rf_win::ftp::is_remote(file)).then_some(file)
+    (!single_dir && !in_archive && file.is_absolute() && !rf_linux::ftp::is_remote(file)).then_some(file)
 }
 
 // A search can have a root and a library a save folder. Neither is the folder on screen.
@@ -113,7 +113,7 @@ fn icon(l: L) -> MenuIcon {
 }
 
 /// The lazy keys of the submenus the shell's worker leaves for later (`ShellItem::deferred` is the index).
-const DEFERRED_KEYS: [&str; rf_win::ctxmenu::MAX_DEFERRED] = ["shell-later-0", "shell-later-1", "shell-later-2", "shell-later-3"];
+const DEFERRED_KEYS: [&str; rf_linux::ctxmenu::MAX_DEFERRED] = ["shell-later-0", "shell-later-1", "shell-later-2", "shell-later-3"];
 
 /// How long the pointer rests on an item before its menu is prepared (Settings › "Prepare the menu ahead").
 const PREPARE_AFTER: std::time::Duration = std::time::Duration::from_millis(350);
@@ -171,7 +171,7 @@ type MenuFirst = (Result<(u64, Vec<ShellItem>), String>, Vec<Packaged>);
 /// The submenus the worker left for later, filled right after: (`ShellItem::deferred`, items).
 type MenuLater = Result<Vec<(u8, Vec<ShellItem>)>, String>;
 /// "Open with"'s handlers, read on their own background thread (issue 2115, 2756).
-type MenuOpenWith = Vec<rf_win::openwith::App>;
+type MenuOpenWith = Vec<rf_linux::openwith::App>;
 
 /// A menu being built (or built) on the shell's worker: its first part, the submenus left for later,
 /// and "Open with"'s handlers on their own thread.
@@ -198,15 +198,15 @@ fn start_menu_job(target: ShellTarget, pkg_items: Vec<PathBuf>, background: bool
     // right after it: filling one took 70–210 ms, and nothing of Windows' showed until it was done.
     let (tx_later, later) = oneshot::channel();
     let pkg_for_menu = pkg_items.clone();
-    rf_win::sta::run_menu(move |owner| {
-        let packaged = packaged_commands(rf_win::pkgverbs::for_items(&pkg_for_menu, background));
+    rf_linux::sta::run_menu(move |owner| {
+        let packaged = packaged_commands(rf_linux::pkgverbs::for_items(&pkg_for_menu, background));
         // (the empty area's menu fills "New" at once: its submenu is how "New" is told)
-        let built = if background { rf_win::ctxmenu::build(owner, &target, false) } else { rf_win::ctxmenu::build_deferring(owner, &target) };
+        let built = if background { rf_linux::ctxmenu::build(owner, &target, false) } else { rf_linux::ctxmenu::build_deferring(owner, &target) };
         let built = built.map_err(|e| format!("{e:#}"));
         let later = built.as_ref().ok().filter(|(_, items)| items.iter().any(|i| i.deferred.is_some())).map(|(s, _)| *s);
         let _ = tx.send((built, packaged));
         let _ = tx_later.send(match later {
-            Some(session) => rf_win::ctxmenu::fill_deferred(session).map_err(|e| format!("{e:#}")),
+            Some(session) => rf_linux::ctxmenu::fill_deferred(session).map_err(|e| format!("{e:#}")),
             None => Ok(Vec::new()),
         });
     });
@@ -215,9 +215,9 @@ fn start_menu_job(target: ShellTarget, pkg_items: Vec<PathBuf>, background: bool
     // (issue 2713) must not hold them. The user's own programs and Send to are read by the
     // caller alongside (see `show_context_menu`), not here.
     let (tx_ow, open_with) = oneshot::channel();
-    let ext = rf_win::openwith::ext_for_items(&pkg_items);
+    let ext = rf_linux::openwith::ext_for_items(&pkg_items);
     std::thread::spawn(move || {
-        let handlers = ext.as_deref().map(rf_win::openwith::handlers).unwrap_or_default();
+        let handlers = ext.as_deref().map(rf_linux::openwith::handlers).unwrap_or_default();
         let _ = tx_ow.send(handlers);
     });
     MenuJob { first, later, open_with }
@@ -260,7 +260,7 @@ impl FolderView {
             if background || self.selected_is_single_dir() {
                 menu.items.push(Item::action(t!("Yapıştır"), icon(L::ClipboardPaste), act(&me, move |v, w, cx| {
                     if background { v.paste(w, cx); } else { v.paste_into_selected(w, cx); }
-                })).enabled(crate::ops::cloud_clipboard() || rf_win::clipboard::has_files()));
+                })).enabled(crate::ops::cloud_clipboard() || rf_linux::clipboard::has_files()));
             }
             if background {
                 menu.items.push(Item::action(t!("Yenile"), icon(L::RotateCw), act(&me, |v, _, cx| v.refresh(cx))));
@@ -363,30 +363,30 @@ impl FolderView {
         // other prepared one is dropped
         // Our own "Set as desktop background" stands for one picture: Windows' row of the same name goes then (issue 2007: both were
         // listed). With several pictures it stays, since Windows makes a slideshow of them and ours does not.
-        let own_wallpaper = !background && items.len() == 1 && rf_win::fileactions::is_image(&items[0]);
+        let own_wallpaper = !background && items.len() == 1 && rf_linux::fileactions::is_image(&items[0]);
         let MenuJob { first: rx, later: rx_later, open_with: rx_ow } = job;
         let menu_weak = menu_view.downgrade();
         // "Open with" on its own thread (issue 2115, 2756): it must not wait for the menu job above.
         let ow_weak = menu_weak.clone();
         let ow_me = me.clone();
-        let ow_ext = rf_win::openwith::ext_for_items(&items);
+        let ow_ext = rf_linux::openwith::ext_for_items(&items);
         let ow_items = items.clone();
         // The user's own programs (Settings > File types) and their icons are read on the same
         // background task as the handlers: `programs_for` is a registry read, `get_image` a
         // shell call, and neither may run on the UI executor this coroutine runs on.
         let ow_first = if background { None } else { items.first().cloned() };
-        let ow_only = ow_ext.as_deref().is_some_and(|e| rf_core::openrules::only_these(&rf_win::openrules::rules(), e.trim_start_matches('.')));
+        let ow_only = ow_ext.as_deref().is_some_and(|e| rf_core::openrules::only_these(&rf_linux::openrules::rules(), e.trim_start_matches('.')));
         let others_ext = ow_ext.clone();
         cx.spawn(async move |_, cx| {
             let (apps, own, others) = cx
                 .background_spawn(async move {
                     let mut apps = rx_ow.await.unwrap_or_default();
                     let own: Vec<OwnProgram> = ow_first
-                        .map(|f| rf_win::openrules::programs_for(&f))
+                        .map(|f| rf_linux::openrules::programs_for(&f))
                         .unwrap_or_default()
                         .into_iter()
                         .map(|program| {
-                            let icon = rf_win::thumbs::get_image(std::path::Path::new(&program), 32, rf_win::thumbs::Kind::Icon).ok();
+                            let icon = rf_linux::thumbs::get_image(std::path::Path::new(&program), 32, rf_linux::thumbs::Kind::Icon).ok();
                             (program, icon)
                         })
                         .collect();
@@ -396,9 +396,9 @@ impl FolderView {
                     }
                     // Linux has no chooser to hand "Choose another app" to: its programs are a submenu, read here too
                     #[cfg(target_os = "linux")]
-                    let others = others_ext.as_deref().map(rf_win::openwith::other_apps).unwrap_or_default();
+                    let others = others_ext.as_deref().map(rf_linux::openwith::other_apps).unwrap_or_default();
                     #[cfg(not(target_os = "linux"))]
-                    let others: Vec<rf_win::openwith::App> = { let _ = others_ext; Vec::new() };
+                    let others: Vec<rf_linux::openwith::App> = { let _ = others_ext; Vec::new() };
                     (apps, own, others)
                 })
                 .await;
@@ -455,7 +455,7 @@ impl FolderView {
                 let (more, _open_with, new) = match result {
                     Ok((session, mut shell)) => {
                         // The shell's own "Open with" (the `openas` submenu) is ours now, read from
-                        // `rf_win::openwith` (issue 2115, 2756): drop it here so it is not listed twice.
+                        // `rf_linux::openwith` (issue 2115, 2756): drop it here so it is not listed twice.
                         shell.retain(|it| !(it.deferred.is_some() && it.verb.eq_ignore_ascii_case("openas")) && !(it.verb.eq_ignore_ascii_case("openas") && !it.children.is_empty()));
                         if own_wallpaper {
                             shell.retain(|it| !it.verb.eq_ignore_ascii_case("setdesktopwallpaper"));
@@ -470,8 +470,8 @@ impl FolderView {
                 let _ = _open_with;
                 // (inalterm as the terminal: Windows Terminal's packaged "Open in Terminal" goes; our row, named inalterm, stays)
                 let mut packaged = packaged;
-                if rf_win::shell::is_inalterm_selected() {
-                    packaged.retain(|p| !rf_win::pkgverbs::is_windows_terminal_family(&p.family));
+                if rf_linux::shell::is_inalterm_selected() {
+                    packaged.retain(|p| !rf_linux::pkgverbs::is_windows_terminal_family(&p.family));
                 }
                 let more = with_packaged(packaged, more, &cx.global::<crate::settings::Settings>().menu, &names);
                 if let Pending::Ready(v) = &more {
@@ -555,7 +555,7 @@ impl FolderView {
     }
 
     fn quick_clipboard(&self, me: &Me, with_items: bool) -> Vec<Quick> {
-        let paste_ok = crate::ops::cloud_clipboard() || rf_win::clipboard::can_paste();
+        let paste_ok = crate::ops::cloud_clipboard() || rf_linux::clipboard::can_paste();
         if !with_items {
             return vec![
                 Quick::new(L::ClipboardPaste, t!("Yapıştır  (Ctrl+V)"), paste_ok, act(me, |v, w, cx| v.paste(w, cx))).key('p'),
@@ -644,7 +644,7 @@ impl FolderView {
             v.push(Item::action(t!("Dosya konumunu aç"), icon(L::FolderOpen), act(me, move |_, _, cx| {
                 let link = link.clone();
                 cx.spawn(async move |this, cx| {
-                    let target = cx.background_executor().spawn(async move { rf_win::shortcut::resolve(&link).ok().map(|i| i.target) }).await;
+                    let target = cx.background_executor().spawn(async move { rf_linux::shortcut::resolve(&link).ok().map(|i| i.target) }).await;
                     let Some(target) = target.filter(|t| !t.as_os_str().is_empty()) else { return };
                     let (Some(parent), Some(name)) = (target.parent(), target.file_name()) else { return };
                     let (parent, name) = (parent.to_path_buf(), name.to_string_lossy().into_owned());
@@ -707,7 +707,7 @@ impl FolderView {
         {
             v.push(bridge_row(me, exe, file.clone()));
         }
-        if explorer_theme && (crate::ops::cloud_clipboard() || rf_win::clipboard::can_paste()) {
+        if explorer_theme && (crate::ops::cloud_clipboard() || rf_linux::clipboard::can_paste()) {
             v.push(
                 Item::action(
                     t!("Yapıştır"),
@@ -762,12 +762,12 @@ impl FolderView {
         }
         // in the normal menu too when several items in a plain folder are selected (issue 3041: the website names this command
         // but only the full menu showed it and Show more options holds the shell rows only)
-        let plain_folder = matches!(self.location(), Location::Path(_)) && !rf_win::ftp::is_ftp(dir) && rf_win::network::server_root(dir).is_none();
+        let plain_folder = matches!(self.location(), Location::Path(_)) && !rf_linux::ftp::is_ftp(dir) && rf_linux::network::server_root(dir).is_none();
         if !self.is_search() && !in_archive && (full || (items.len() > 1 && plain_folder)) {
             let sel = items.to_vec();
             v.push(Item::action(t!("Seçimle klasör oluştur"), icon(L::FolderInput), act(me, move |v, _, cx| v.folder_with_selection(sel.clone(), cx))));
         }
-        if mp.disk_usage && full && single_dir && crate::archive_view::split(&target_dir).is_none() && !rf_win::ftp::is_remote(&target_dir) {
+        if mp.disk_usage && full && single_dir && crate::archive_view::split(&target_dir).is_none() && !rf_linux::ftp::is_remote(&target_dir) {
             let d = target_dir.clone();
             v.push(Item::action(t!("Disk kullanımını göster"), icon(L::ChartPie), act(me, move |_, _, cx| {
                 cx.emit(FolderEvent::OpenInNewTab(Location::DiskUsage(d.clone())))
@@ -829,7 +829,7 @@ impl FolderView {
         }
         // type-specific actions (Files: rotate, set as background, install font, run as administrator)
         let type_from = v.len();
-        if !items.is_empty() && items.iter().all(|p| rf_win::rotate::can_rotate(p) && crate::archive_view::split(p).is_none()) {
+        if !items.is_empty() && items.iter().all(|p| rf_linux::rotate::can_rotate(p) && crate::archive_view::split(p).is_none()) {
             // one row, two halves: left and right; two rows when the two names are too long to share one (issue 1145: in Polish
             // "Obróć w lewo" stood cut off beside "Obróć w prawo")
             let (left, right) = (t!("Sola döndür"), t!("Sağa döndür"));
@@ -845,7 +845,7 @@ impl FolderView {
         }
         if items.len() == 1 {
             let p = items[0].clone();
-            if rf_win::fileactions::is_image(&p) {
+            if rf_linux::fileactions::is_image(&p) {
                 v.push(Item::action(t!("Masaüstü arka planı yap"), icon(L::Monitor), move |_, _| {
                     let p = p.clone();
                     std::thread::spawn(move || {
@@ -857,50 +857,50 @@ impl FolderView {
                             log::warn!("wallpaper: the picture could not be extracted from its archive");
                             return;
                         };
-                        if let Err(e) = rf_win::fileactions::set_wallpaper(&real) {
+                        if let Err(e) = rf_linux::fileactions::set_wallpaper(&real) {
                             log::warn!("wallpaper: {e:#}");
                         }
                     });
                 }));
-            } else if rf_win::fileactions::is_msi(&p) && !in_archive {
+            } else if rf_linux::fileactions::is_msi(&p) && !in_archive {
                 // a Windows Installer package: the verbs Windows gives it (it has no "run as administrator"; the installer asks for it
                 // itself), as in Explorer's menu (issue 211)
                 for (label, verb, ic) in [(t!("Kur"), "open", L::Package), (t!("Onar"), "repair", L::Wrench), (t!("Programı kaldır"), "uninstall", L::Trash)] {
                     let p = p.clone();
                     v.push(Item::action(label, icon(ic), move |_, _| {
                         let p = p.clone();
-                        rf_win::sta::run(move |owner| {
-                            if let Err(e) = rf_win::ctxmenu::invoke_verb(owner, &ShellTarget::One(p), verb, cursor()) {
+                        rf_linux::sta::run(move |owner| {
+                            if let Err(e) = rf_linux::ctxmenu::invoke_verb(owner, &ShellTarget::One(p), verb, cursor()) {
                                 log::warn!("msi {verb}: {e:#}");
                             }
                         });
                     }));
                 }
-            } else if rf_win::fileactions::is_disk_image(&p) && !in_archive && rf_win::fileactions::has_verb(&p, "mount") {
+            } else if rf_linux::fileactions::is_disk_image(&p) && !in_archive && rf_linux::fileactions::has_verb(&p, "mount") {
                 // a disk image: Windows' own Mount, which was only under "Show more options" (issue 310)
                 v.push(Item::action(t!("Bağla"), icon(L::Disc3), move |_, _| {
                     let p = p.clone();
-                    rf_win::sta::run(move |owner| {
-                        if let Err(e) = rf_win::ctxmenu::invoke_verb(owner, &ShellTarget::One(p), "mount", cursor()) {
+                    rf_linux::sta::run(move |owner| {
+                        if let Err(e) = rf_linux::ctxmenu::invoke_verb(owner, &ShellTarget::One(p), "mount", cursor()) {
                             log::warn!("mount: {e:#}");
                         }
                     });
                 }));
-            } else if rf_win::fileactions::is_inf(&p) && !in_archive && rf_win::fileactions::has_verb(&p, "install") {
+            } else if rf_linux::fileactions::is_inf(&p) && !in_archive && rf_linux::fileactions::has_verb(&p, "install") {
                 // a setup information file: the Install verb Windows gives it which was only under Show more options (issue 3375)
                 v.push(Item::action(t!("Kur"), icon(L::Package), move |_, _| {
                     let p = p.clone();
-                    rf_win::sta::run(move |owner| {
-                        if let Err(e) = rf_win::ctxmenu::invoke_verb(owner, &ShellTarget::One(p), "install", cursor()) {
+                    rf_linux::sta::run(move |owner| {
+                        if let Err(e) = rf_linux::ctxmenu::invoke_verb(owner, &ShellTarget::One(p), "install", cursor()) {
                             log::warn!("inf install: {e:#}");
                         }
                     });
                 }));
-            } else if rf_win::fileactions::is_runnable(&p) && !in_archive {
+            } else if rf_linux::fileactions::is_runnable(&p) && !in_archive {
                 let run = move |_: &mut Window, _: &mut App| {
                     let p = p.clone();
-                    rf_win::sta::run(move |owner| {
-                        if let Err(e) = rf_win::ctxmenu::invoke_verb(owner, &ShellTarget::One(p), "runas", cursor()) {
+                    rf_linux::sta::run(move |owner| {
+                        if let Err(e) = rf_linux::ctxmenu::invoke_verb(owner, &ShellTarget::One(p), "runas", cursor()) {
                             log::warn!("runas: {e:#}");
                         }
                     });
@@ -911,7 +911,7 @@ impl FolderView {
                 }
             }
         }
-        if !items.is_empty() && items.iter().all(|p| rf_win::fileactions::is_font(p)) {
+        if !items.is_empty() && items.iter().all(|p| rf_linux::fileactions::is_font(p)) {
             let fonts = items.to_vec();
             v.push(Item::action(t!("Yazı tipini yükle"), icon(L::Type), move |w, cx| {
                 let fonts = fonts.clone();
@@ -927,10 +927,10 @@ impl FolderView {
                         // (a font inside an archive is installed from a copy extracted first)
                         let real = if f.exists() { Some(f.clone()) } else { crate::archive_view::real_copy(f) };
                         let real = real.ok_or_else(|| anyhow::anyhow!("{}", t!("Arşivden çıkarılamadı")))?;
-                        rf_win::fileactions::install_font_for_user(&real).map(drop)
+                        rf_linux::fileactions::install_font_for_user(&real).map(drop)
                     });
                     // (also after a failure: the fonts before it are installed)
-                    rf_win::fileactions::fonts_changed();
+                    rf_linux::fileactions::fonts_changed();
                     installed.map(|()| !t.cancel.load(std::sync::atomic::Ordering::Relaxed))
                 }, None);
                 let _ = w;
@@ -938,12 +938,12 @@ impl FolderView {
         }
         // Print, for files a program on this PC has a print command for (issue 1125; a switch in Settings, off by default). Looked up
         // for a short selection only: each file's type is asked.
-        if mp.print && !in_archive && !items.is_empty() && items.len() <= 32 && items.iter().all(|p| p.is_file() && rf_win::fileactions::can_print(p)) {
+        if mp.print && !in_archive && !items.is_empty() && items.len() <= 32 && items.iter().all(|p| p.is_file() && rf_linux::fileactions::can_print(p)) {
             let files = items.to_vec();
             v.push(Item::action(t!("Yazdır"), icon(L::Printer), move |_, _| {
                 let files = files.clone();
-                rf_win::sta::run(move |owner| {
-                    if let Err(e) = rf_win::fileactions::print(owner, files, cursor()) {
+                rf_linux::sta::run(move |owner| {
+                    if let Err(e) = rf_linux::fileactions::print(owner, files, cursor()) {
                         log::warn!("print: {e:#}");
                     }
                 });
@@ -1027,7 +1027,7 @@ impl FolderView {
         // "Move to a folder": the selection into one of this folder's own folders, or into a new one made for it, without opening
         // the folder or cutting and pasting. Only in a plain folder: search results come from many folders, and an FTP server or a
         // server's list of shares takes no move (as the other pane's move does not). A switch in Settings, off by default
-        if mp.move_to && !in_archive && matches!(self.location(), Location::Path(_)) && !rf_win::ftp::is_ftp(dir) && rf_win::network::server_root(dir).is_none() {
+        if mp.move_to && !in_archive && matches!(self.location(), Location::Path(_)) && !rf_linux::ftp::is_ftp(dir) && rf_linux::network::server_root(dir).is_none() {
             v.push(Item::sub(t!("Klasöre taşı"), icon(L::FolderInput), self.move_to_items(me, dir, items)));
         }
         if self.dual && !in_archive {
@@ -1167,10 +1167,10 @@ impl FolderView {
         // (the archive's top level is the archive FILE, which exists: only a real folder is not inside one, issue 447)
         let in_archive = crate::archive_view::split(dir).is_some() && !dir.is_dir();
         if !in_archive {
-            v.push(Item::action(t!("Kısayol yapıştır"), icon(L::ClipboardPaste), act(me, |v, w, cx| v.paste_shortcuts(w, cx))).enabled(rf_win::clipboard::has_files()));
+            v.push(Item::action(t!("Kısayol yapıştır"), icon(L::ClipboardPaste), act(me, |v, w, cx| v.paste_shortcuts(w, cx))).enabled(rf_linux::clipboard::has_files()));
         }
         // HyperDownload installed: a link downloaded into this folder (it was only in the command palette)
-        if !in_archive && !rf_win::ftp::is_remote(dir) && crate::addons::installed(crate::hyperdownload::ID).is_some() {
+        if !in_archive && !rf_linux::ftp::is_remote(dir) && crate::addons::installed(crate::hyperdownload::ID).is_some() {
             v.push(Item::action(t!("Bağlantıdan indir…"), icon(L::Download), act(me, |v, w, cx| v.download_from_link(w, cx))));
         }
         // the other pane to this folder (issue 2881); a folder's own menu has "Open in other pane" for the folder clicked
@@ -1196,7 +1196,7 @@ impl FolderView {
         {
             v.push(bridge_row(me, exe, folder.clone()));
         }
-        if mp.disk_usage && !self.is_search() && !crate::archive_view::is_browsable_path(dir) && !rf_win::ftp::is_remote(dir) {
+        if mp.disk_usage && !self.is_search() && !crate::archive_view::is_browsable_path(dir) && !rf_linux::ftp::is_remote(dir) {
             let d = dir.to_path_buf();
             v.push(Item::action(t!("Disk kullanımını göster"), icon(L::ChartPie), act(me, move |_, _, cx| {
                 cx.emit(FolderEvent::OpenInNewTab(Location::DiskUsage(d.clone())))
@@ -1258,7 +1258,7 @@ impl FolderView {
         }
     }
 
-    /// Windows' share sheet for the selection, over this window (`rf_win::share`: the context menu's verb failed, issue 48).
+    /// Windows' share sheet for the selection, over this window (`rf_linux::share`: the context menu's verb failed, issue 48).
     pub(crate) fn share(&self, window: &Window, cx: &mut App) {
         crate::share::open(crate::look::window::hwnd_of(window), self.selection_paths(), cx);
     }
@@ -1294,7 +1294,7 @@ pub(crate) fn terminal_rows(dir: &std::path::Path) -> Vec<Item> {
 /// the terminal chosen. When it is, the terminal row itself is inalterm's (`terminal_labels`) and a second one showed the same row
 /// twice (the user, 2026-12-23); and the row had no way to start inalterm as administrator.
 fn inalterm_row(dir: &std::path::Path) -> Option<Item> {
-    if !inalterm_row_wanted(crate::addons::installed(INALTERM).is_some(), rf_win::shell::is_inalterm_selected()) {
+    if !inalterm_row_wanted(crate::addons::installed(INALTERM).is_some(), rf_linux::shell::is_inalterm_selected()) {
         return None;
     }
     let (d, a) = (dir.to_path_buf(), dir.to_path_buf());
@@ -1313,7 +1313,7 @@ fn inalterm_row_wanted(installed: bool, chosen_terminal: bool) -> bool {
 /// the menus, user 2026-12-23), else "Open in terminal". (open, as administrator)
 pub(crate) fn terminal_labels() -> (&'static str, &'static str) {
     #[cfg(windows)]
-    if rf_win::shell::is_inalterm_selected() {
+    if rf_linux::shell::is_inalterm_selected() {
         return (t!("inalterm'de aç"), t!("inalterm'de yönetici olarak aç"));
     }
     (t!("Terminalde aç"), t!("Terminalde yönetici olarak aç"))
@@ -1503,8 +1503,8 @@ impl FolderView {
                 };
                 // the shell's templates (Word, Excel…) join as soon as the shell answers
                 let (tx, rx) = oneshot::channel();
-                rf_win::sta::run_menu(move |owner| {
-                    let _ = tx.send(rf_win::ctxmenu::build(owner, &ShellTarget::Background(dir), false).ok());
+                rf_linux::sta::run_menu(move |owner| {
+                    let _ = tx.send(rf_linux::ctxmenu::build(owner, &ShellTarget::Background(dir), false).ok());
                 });
                 let weak = view.downgrade();
                 cx.spawn(async move |_, cx| {
@@ -2319,7 +2319,7 @@ pub(crate) fn compress_menu(items: &[PathBuf]) -> Vec<Item> {
         let rar_items = items.to_vec();
         Item::action(t!("RAR olarak sıkıştır"), icon(L::FileArchive), move |_, cx| {
             if let Some((dir, stem)) = archive_stem(&rar_items) {
-                let dest = rf_win::fileops::unique_name(&dir, &stem, ".rar");
+                let dest = rf_linux::fileops::unique_name(&dir, &stem, ".rar");
                 crate::status_center::compress_rar(cx, rar_items.clone(), dest, 5, None);
             }
         })
@@ -2399,7 +2399,7 @@ pub(crate) fn quick_compress(cx: &mut App, items: Vec<PathBuf>, format: Option<r
         Some(f) => compress(cx, items, f),
         None => {
             if let Some((dir, stem)) = archive_stem(&items) {
-                let dest = rf_win::fileops::unique_name(&dir, &stem, ".rar");
+                let dest = rf_linux::fileops::unique_name(&dir, &stem, ".rar");
                 crate::status_center::compress_rar(cx, items, dest, 5, None);
             }
         }
@@ -2423,17 +2423,17 @@ fn create_archive_dialog(items: Vec<PathBuf>, window: &mut Window, cx: &mut App)
 /// The menus leave their terminal rows out where this is false, and the two launchers below ask it again, so that the toolbar
 /// button, the shortcut and the command palette do nothing there. It asks the disk only for a name that looks like an archive's.
 pub(crate) fn can_open_terminal(dir: &std::path::Path) -> bool {
-    !rf_win::ftp::is_remote(dir) && rf_win::network::server_root(dir).is_none() && crate::archive_view::split(dir).is_none()
+    !rf_linux::ftp::is_remote(dir) && rf_linux::network::server_root(dir).is_none() && crate::archive_view::split(dir).is_none()
 }
 
 pub(crate) fn open_terminal(d: PathBuf) {
-    if rf_win::shell::is_inalterm_selected() && crate::addons::installed(INALTERM).is_some() {
+    if rf_linux::shell::is_inalterm_selected() && crate::addons::installed(INALTERM).is_some() {
         open_in_inalterm(d);
         return;
     }
     std::thread::spawn(move || {
         if can_open_terminal(&d) {
-            let _ = rf_win::shell::open_terminal(&d);
+            let _ = rf_linux::shell::open_terminal(&d);
         }
     });
 }
@@ -2469,7 +2469,7 @@ pub(crate) fn open_in_inalterm_admin(d: PathBuf) {
             return;
         }
         let Some(exe) = crate::addons::program(INALTERM) else { return };
-        if let Err(e) = rf_win::shell::run_elevated(&exe, &args, &d) {
+        if let Err(e) = rf_linux::shell::run_elevated(&exe, &args, &d) {
             log::warn!("inalterm (admin): could not start {}: {e:#}", exe.display());
         }
     });
@@ -2479,13 +2479,13 @@ pub(crate) fn open_in_inalterm_admin(d: PathBuf) {
 pub(crate) fn open_terminal_admin(d: PathBuf) {
     // inalterm as the terminal chosen: it is the one that starts as administrator (the user, 2026-12-18: the row opened Windows
     // Terminal whatever was chosen)
-    if rf_win::shell::is_inalterm_selected() && crate::addons::installed(INALTERM).is_some() {
+    if rf_linux::shell::is_inalterm_selected() && crate::addons::installed(INALTERM).is_some() {
         open_in_inalterm_admin(d);
         return;
     }
     std::thread::spawn(move || {
         if can_open_terminal(&d)
-            && let Err(e) = rf_win::shell::open_terminal_admin(&d)
+            && let Err(e) = rf_linux::shell::open_terminal_admin(&d)
         {
             log::warn!("terminal (admin): {e:#}");
         }
@@ -2507,7 +2507,7 @@ pub(crate) fn open_terminal_on_click(d: PathBuf, m: &Modifiers) {
 /// for new shortcuts.
 fn create_shortcuts(items: Vec<PathBuf>) {
     std::thread::spawn(move || {
-        rf_win::shell::ensure_com();
+        rf_linux::shell::ensure_com();
         let mut made = Vec::new();
         for target in items {
             let (Some(parent), Some(name)) = (target.parent(), target.file_name()) else { continue };
@@ -2518,7 +2518,7 @@ fn create_shortcuts(items: Vec<PathBuf>) {
                 link = parent.join(format!("{base} ({n}).lnk"));
                 n += 1;
             }
-            match rf_win::shortcut::create(&link, &target) {
+            match rf_linux::shortcut::create(&link, &target) {
                 Ok(()) => made.push(link),
                 Err(e) => log::warn!("shortcut: {e:#}"),
             }
@@ -2531,14 +2531,14 @@ fn create_shortcuts(items: Vec<PathBuf>) {
 }
 
 /// One of the user's own programs for a kind of file, and its icon when the shell gave one.
-type OwnProgram = (String, Option<rf_win::thumbs::Bgra>);
+type OwnProgram = (String, Option<rf_linux::thumbs::Bgra>);
 
 /// A packaged app's command for the menu, with its icon read on the worker.
 struct Packaged {
     id: usize,
     title: String,
     mnemonic: Option<char>,
-    icon: Option<rf_win::thumbs::Bgra>,
+    icon: Option<rf_linux::thumbs::Bgra>,
     enabled: bool,
     sub: Vec<Packaged>,
     /// The package family it came from.
@@ -2546,17 +2546,17 @@ struct Packaged {
 }
 
 /// The packaged commands with their icons (on the shell STA).
-fn packaged_commands(shown: Vec<rf_win::pkgverbs::Shown>) -> Vec<Packaged> {
+fn packaged_commands(shown: Vec<rf_linux::pkgverbs::Shown>) -> Vec<Packaged> {
     shown
         .into_iter()
         .map(|s| {
             // (the access key is the menu's own: "&Open in Terminal" is "Open in Terminal" with O, see ctxmenu::parse_label)
-            let (title, _, mnemonic) = rf_win::ctxmenu::parse_label(&s.title);
+            let (title, _, mnemonic) = rf_linux::ctxmenu::parse_label(&s.title);
             Packaged {
                 id: s.id,
                 title,
                 mnemonic,
-                icon: s.icon.as_ref().and_then(|spec| rf_win::pkgverbs::load_icon(spec, 32)),
+                icon: s.icon.as_ref().and_then(|spec| rf_linux::pkgverbs::load_icon(spec, 32)),
                 enabled: s.enabled,
                 sub: packaged_commands(s.sub),
                 family: s.family,
@@ -2572,8 +2572,8 @@ fn packaged_items(cmds: Vec<Packaged>) -> Vec<Item> {
             if c.sub.is_empty() {
                 let id = c.id;
                 Item::action(c.title, picture, move |_, _| {
-                    rf_win::sta::run_menu(move |_| {
-                        if let Err(e) = rf_win::pkgverbs::invoke(id) {
+                    rf_linux::sta::run_menu(move |_| {
+                        if let Err(e) = rf_linux::pkgverbs::invoke(id) {
                             log::warn!("packaged menu command: {e:#}");
                         }
                     })
@@ -2649,7 +2649,7 @@ fn with_packaged(packaged: Vec<Packaged>, rest: Pending, prefs: &crate::settings
 /// Whether the entry `saved` in `hidden_commands` hides the command listed as `key`. An entry saved while a damaged name was
 /// still shown as is ("�� emeditor ��", issue 5498) hides the command under its readable name too.
 pub(crate) fn hides(saved: &str, key: &str) -> bool {
-    let readable = rf_win::ctxmenu::readable_label(saved);
+    let readable = rf_linux::ctxmenu::readable_label(saved);
     saved == key || (readable != saved && plain_title(readable) == key)
 }
 
@@ -3072,26 +3072,26 @@ mod twin_tests {
 }
 
 /// An entry of the SendTo folder with its icon (read on the shell's worker thread).
-type SendTarget = (rf_win::sendto::Target, Option<rf_win::thumbs::Bgra>);
+type SendTarget = (rf_linux::sendto::Target, Option<rf_linux::thumbs::Bgra>);
 
 /// The SendTo folder's entries with their icons, kept from one right click to the next: reading them took about 100 ms on every
 /// click. Read again when the folder's modification time changes (an entry added, removed or renamed). Call on a thread with
 /// COM initialised (the names come from the shell); this one initialises it itself, so any background thread may call it.
 fn send_to_targets() -> Vec<SendTarget> {
-    rf_win::shell::ensure_com();
+    rf_linux::shell::ensure_com();
     type Cache = Option<(std::time::SystemTime, Vec<SendTarget>)>;
     static CACHE: std::sync::Mutex<Cache> = std::sync::Mutex::new(None);
-    let stamp = rf_win::sendto::folder().and_then(|f| std::fs::metadata(f).ok()).and_then(|m| m.modified().ok());
+    let stamp = rf_linux::sendto::folder().and_then(|f| std::fs::metadata(f).ok()).and_then(|m| m.modified().ok());
     let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
     if let (Some(stamp), Some((kept, targets))) = (stamp, cache.as_ref())
         && stamp == *kept
     {
         return targets.clone();
     }
-    let targets: Vec<SendTarget> = rf_win::sendto::targets()
+    let targets: Vec<SendTarget> = rf_linux::sendto::targets()
         .into_iter()
         .map(|t| {
-            let icon = rf_win::thumbs::get_image(&t.path, 32, rf_win::thumbs::Kind::Icon).ok();
+            let icon = rf_linux::thumbs::get_image(&t.path, 32, rf_linux::thumbs::Kind::Icon).ok();
             (t, icon)
         })
         .collect();
@@ -3104,7 +3104,7 @@ fn send_to_targets() -> Vec<SendTarget> {
 fn send_to_fits(items: &[PathBuf], cx: &App) -> bool {
     let Some(parent) = items.first().and_then(|p| p.parent()) else { return false };
     cx.global::<crate::settings::Settings>().menu.send_to
-        && !rf_win::ftp::is_remote(parent)
+        && !rf_linux::ftp::is_remote(parent)
         && items.iter().all(|p| p.parent() == Some(parent) && !(crate::archive_view::split(p).is_some() && !p.exists()))
 }
 
@@ -3114,8 +3114,8 @@ fn send_to_items(targets: Vec<SendTarget>, drives: Vec<(PathBuf, String, L)>, it
     let send = |target: PathBuf, items: Vec<PathBuf>| {
         move |_: &mut Window, _: &mut App| {
             let (target, items) = (target.clone(), items.clone());
-            rf_win::sta::run(move |owner| {
-                if let Err(e) = rf_win::sendto::send(owner, &target, &items) {
+            rf_linux::sta::run(move |owner| {
+                if let Err(e) = rf_linux::sendto::send(owner, &target, &items) {
                     log::warn!("send to {}: {e:#}", target.display());
                 }
             });
@@ -3143,13 +3143,13 @@ fn send_to_items(targets: Vec<SendTarget>, drives: Vec<(PathBuf, String, L)>, it
 /// "Open with", with the user's own programs for the file's type first (in their order), then what Windows offers. Without a list
 /// for the type the submenu is Windows' alone. The programs are there also when the shell's part failed.
 ///
-/// The handlers come from `rf_win::openwith` (issue 2115, 2756): Windows' own association
+/// The handlers come from `rf_linux::openwith` (issue 2115, 2756): Windows' own association
 /// handlers, asked on a background thread, so this submenu no longer waits for the menu's shell
 /// work. The shell's classic "Open with" (the `openas` submenu) is not used any more: it was a
 /// submenu the shell fills when it opens, at the end of that work, which is what left it on
 /// "Loading…" (issue 2115).
 /// `others` (Linux): the programs of "Choose another app", which is then their submenu.
-fn open_with_pending(me: &Me, own: Vec<OwnProgram>, ext: Option<String>, apps: Vec<rf_win::openwith::App>, others: Vec<rf_win::openwith::App>, items: Vec<PathBuf>, cx: &mut App) -> Pending {
+fn open_with_pending(me: &Me, own: Vec<OwnProgram>, ext: Option<String>, apps: Vec<rf_linux::openwith::App>, others: Vec<rf_linux::openwith::App>, items: Vec<PathBuf>, cx: &mut App) -> Pending {
     let mut rows: Vec<Item> = own
         .into_iter()
         .map(|(program, picture)| {
@@ -3179,7 +3179,7 @@ fn open_with_pending(me: &Me, own: Vec<OwnProgram>, ext: Option<String>, apps: V
 }
 
 /// One program's row of "Open with": it opens `items` with that program.
-fn open_with_row(app: &rf_win::openwith::App, ext: String, items: Vec<PathBuf>, cx: &mut App) -> Item {
+fn open_with_row(app: &rf_linux::openwith::App, ext: String, items: Vec<PathBuf>, cx: &mut App) -> Item {
     // (opened by the handler's identity, never by its name: two programs can share one, issue 3725)
     let id = app.id.clone();
     let picture = app.icon.as_ref().map(|i| fluent_menu::shell_menu_icon(i, cx)).unwrap_or_else(|| icon(L::AppWindow));
@@ -3187,8 +3187,8 @@ fn open_with_row(app: &rf_win::openwith::App, ext: String, items: Vec<PathBuf>, 
         let (ext, id, items) = (ext.clone(), id.clone(), items.clone());
         // an item inside an archive is extracted first (issue 2995)
         crate::archive_view::with_real_items(cx, items, move |real| {
-            rf_win::sta::run(move |_| {
-                if let Err(e) = rf_win::openwith::invoke(&ext, &id, &real) {
+            rf_linux::sta::run(move |_| {
+                if let Err(e) = rf_linux::openwith::invoke(&ext, &id, &real) {
                     log::warn!("open with {id:?}: {e:#}");
                 }
             });
@@ -3240,7 +3240,7 @@ fn split_shell_items(me: &Me, session: u64, shell: Vec<ShellItem>, background: b
     let mut more_src = Vec::new();
     let mut new: Option<Vec<ShellItem>> = None;
     for it in shell {
-        // The shell's "Open with" (the `openas` rows): ours now, read from `rf_win::openwith`
+        // The shell's "Open with" (the `openas` rows): ours now, read from `rf_linux::openwith`
         // on its own thread (issue 2115, 2756). Drop it here so it is not listed twice; the
         // returned `open_with` pending is unused by the caller.
         if it.verb.eq_ignore_ascii_case("openas") || (!it.children.is_empty() && has_child_verb(&it, "openas")) {
@@ -3312,8 +3312,8 @@ pub fn load_shell_more(menu: WeakEntity<fluent_menu::MenuView>, target: ShellTar
         ShellTarget::Items(list) => variable_names(list, list.first().and_then(|p| p.parent()).unwrap_or(std::path::Path::new(""))),
     };
     let (tx, rx) = oneshot::channel();
-    rf_win::sta::run_menu(move |owner| {
-        let _ = tx.send(rf_win::ctxmenu::build(owner, &target, false).map_err(|e| format!("{e:#}")));
+    rf_linux::sta::run_menu(move |owner| {
+        let _ = tx.send(rf_linux::ctxmenu::build(owner, &target, false).map_err(|e| format!("{e:#}")));
     });
     cx.spawn(async move |cx| {
         let r = rx.await.unwrap_or_else(|_| Err("cancelled".into()));
@@ -3366,8 +3366,8 @@ fn to_items(me: &Me, session: u64, items: &[ShellItem], cx: &mut App) -> Vec<Ite
 fn invoke_shell(me: &Me, session: u64, id: u32, cx: &mut App) {
     let (tx, rx) = oneshot::channel();
     let dir = me.upgrade().and_then(|v| v.read(cx).current_dir());
-    rf_win::sta::run_menu(move |owner| {
-        let r = rf_win::ctxmenu::invoke(owner, session, id, cursor());
+    rf_linux::sta::run_menu(move |owner| {
+        let r = rf_linux::ctxmenu::invoke(owner, session, id, cursor());
         if let Err(e) = &r {
             log::warn!("shell command: {e:#}");
         }
@@ -3495,8 +3495,8 @@ impl FolderView {
             _ => ShellTarget::Items(items),
         };
         let (tx, rx) = oneshot::channel();
-        rf_win::sta::run_menu(move |owner| {
-            let _ = tx.send(rf_win::ctxmenu::build(owner, &target, false).map_err(|e| format!("{e:#}")));
+        rf_linux::sta::run_menu(move |owner| {
+            let _ = tx.send(rf_linux::ctxmenu::build(owner, &target, false).map_err(|e| format!("{e:#}")));
         });
         let menu_weak = menu_view.downgrade();
         cx.spawn(async move |_, cx| {

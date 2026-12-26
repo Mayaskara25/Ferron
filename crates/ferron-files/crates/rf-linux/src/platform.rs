@@ -1020,9 +1020,7 @@ pub mod diskusage;
 pub mod duplicates;
 
 /// The document previews (Word, Excel, PowerPoint, OpenDocument, RTF, HTML, SQLite, crash dumps,
-/// prefetch files) are pure parsing with no Windows call in them: the very same source as rf-win's,
-/// so that the two cannot drift apart.
-#[path = "../../rf-win/src/docs/mod.rs"]
+/// prefetch files) are handled by Linux implementations.
 pub mod docs;
 
 pub mod drives {

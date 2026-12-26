@@ -3,7 +3,7 @@
 use std::ops::Range;
 
 use rf_ui::input::{grapheme_stop, step, word_at};
-use rf_win::winkey::ClipKey;
+use rf_linux::winkey::ClipKey;
 use unicode_segmentation::UnicodeSegmentation;
 
 /// Keep pasted search text bounded so a huge clipboard item cannot stall search or shaping (issue 5981).

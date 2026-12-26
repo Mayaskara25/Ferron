@@ -232,7 +232,7 @@ fn stop(cx: &mut App) {
     f.problem = None;
     f.questions.clear();
     for key in f.in_toast.drain() {
-        rf_win::toast_post::remove(crate::installer::APP_ID, &key);
+        rf_linux::toast_post::remove(crate::installer::APP_ID, &key);
     }
     f.incoming.clear();
     f.viewing = None;
@@ -455,7 +455,7 @@ fn forget_question(key: &str, cx: &mut App) {
     f.questions.retain(|x| x.key() != key);
     f.asked.remove(key);
     if f.in_toast.remove(key) {
-        rf_win::toast_post::remove(crate::installer::APP_ID, key);
+        rf_linux::toast_post::remove(crate::installer::APP_ID, key);
     }
     sync_window(cx);
 }
@@ -492,7 +492,7 @@ fn texts(q: &Question) -> (String, Vec<String>, Option<String>, &'static str, &'
 fn toasts_usable() -> bool {
     // (Linux: the desktop's notifications through notify-send, which need no shortcut, issue 2)
     #[cfg(target_os = "linux")]
-    return rf_win::toast_post::available();
+    return rf_linux::toast_post::available();
     #[cfg(not(target_os = "linux"))]
     dirs::data_dir().is_some_and(|d| d.join(r"Microsoft\Windows\Start Menu\Programs\rustyfiles.lnk").exists())
 }
@@ -508,11 +508,11 @@ fn toast_question(q: &Question, cx: &App) -> bool {
     all.extend(lines);
     let refs: Vec<&str> = all.iter().map(String::as_str).collect();
     let buttons = [
-        rf_win::toast_post::Button { label: no.to_string(), argument: format!("ferry:no:{key}") },
-        rf_win::toast_post::Button { label: yes.to_string(), argument: format!("ferry:yes:{key}") },
+        rf_linux::toast_post::Button { label: no.to_string(), argument: format!("ferry:no:{key}") },
+        rf_linux::toast_post::Button { label: yes.to_string(), argument: format!("ferry:yes:{key}") },
     ];
-    let toast = rf_win::toast_post::Toast { tag: &key, title: &title, lines: &refs, launch: &format!("ferry:show:{key}"), buttons: &buttons, stays: true };
-    match rf_win::toast_post::show(crate::installer::APP_ID, &toast, move |arg| {
+    let toast = rf_linux::toast_post::Toast { tag: &key, title: &title, lines: &refs, launch: &format!("ferry:show:{key}"), buttons: &buttons, stays: true };
+    match rf_linux::toast_post::show(crate::installer::APP_ID, &toast, move |arg| {
         let _ = tx.unbounded_send(Ev::Toast(arg));
     }) {
         Ok(()) => true,
@@ -557,14 +557,14 @@ fn incoming_started(offer: &Offer, cx: &mut App) {
         && cx.global::<Ferry>().events.clone().is_some_and(|tx| {
             let title = format!("{} {}", offer.from_name, t!("dosya gönderiyor"));
             let lines = [line.as_str()];
-            let toast = rf_win::toast_post::Toast { tag: &format!("in-{}", offer.transfer), title: &title, lines: &lines, launch: "ferry:none:", buttons: &[], stays: false };
-            rf_win::toast_post::show(crate::installer::APP_ID, &toast, move |arg| {
+            let toast = rf_linux::toast_post::Toast { tag: &format!("in-{}", offer.transfer), title: &title, lines: &lines, launch: "ferry:none:", buttons: &[], stays: false };
+            rf_linux::toast_post::show(crate::installer::APP_ID, &toast, move |arg| {
                 let _ = tx.unbounded_send(Ev::Toast(arg));
             })
             .is_ok()
         });
     if !shown {
-        rf_win::sound::notify();
+        rf_linux::sound::notify();
     }
 }
 
@@ -587,8 +587,8 @@ fn arrived(transfer: u64, from: String, paths: Vec<String>, cx: &mut App) {
     let what = if paths.len() == 1 { name } else { format!("{name} {} {}", t!("ve"), crate::i18n::items(paths.len() - 1)) };
     let title = format!("{from} {}", t!("dosya gönderdi"));
     let lines = [what.as_str(), t!("Görmek için tıklayın")];
-    let toast = rf_win::toast_post::Toast { tag: &format!("got-{transfer}"), title: &title, lines: &lines, launch: &format!("ferry:open:{first}"), buttons: &[], stays: false };
-    if let Err(e) = rf_win::toast_post::show(crate::installer::APP_ID, &toast, move |arg| {
+    let toast = rf_linux::toast_post::Toast { tag: &format!("got-{transfer}"), title: &title, lines: &lines, launch: &format!("ferry:open:{first}"), buttons: &[], stays: false };
+    if let Err(e) = rf_linux::toast_post::show(crate::installer::APP_ID, &toast, move |arg| {
         let _ = tx.unbounded_send(Ev::Toast(arg));
     }) {
         log::info!("ferry: no toast for an arrival: {e}");
@@ -605,7 +605,7 @@ fn mark_tree(path: &std::path::Path, from: &str) {
             }
         }
     } else if meta.is_file()
-        && let Err(e) = rf_win::fileinfo::mark_downloaded(path, from)
+        && let Err(e) = rf_linux::fileinfo::mark_downloaded(path, from)
     {
         log::info!("ferry: cannot mark {}: {e}", path.display());
     }
@@ -777,8 +777,8 @@ impl Render for QuestionView {
                                 window.on_next_frame(move |w, _| {
                                     let hwnd = crate::look::window::hwnd_of(w);
                                     let new_h = (f32::from(h) * w.scale_factor()).round() as i32;
-                                    if let Some((r, _)) = rf_win::window::rect(hwnd) {
-                                        rf_win::window::place_quietly(hwnd, [r[0], r[3] - new_h, r[2], r[3]]);
+                                    if let Some((r, _)) = rf_linux::window::rect(hwnd) {
+                                        rf_linux::window::place_quietly(hwnd, [r[0], r[3] - new_h, r[2], r[3]]);
                                     }
                                 });
                             }
@@ -939,8 +939,8 @@ pub(crate) fn page(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
             .child(button("ferry-inbox", p, t!("Değiştir…"), |_, cx| {
                 let (tx, rx) = futures::channel::oneshot::channel::<Option<PathBuf>>();
                 let title = t!("Gelen dosyaların klasörünü seçin");
-                rf_win::sta::run(move |owner| {
-                    let _ = tx.send(rf_win::dialogs::pick(owner, title, rf_win::dialogs::Pick::Folder));
+                rf_linux::sta::run(move |owner| {
+                    let _ = tx.send(rf_linux::dialogs::pick(owner, title, rf_linux::dialogs::Pick::Folder));
                 });
                 cx.spawn(async move |cx| {
                     if let Ok(Some(path)) = rx.await {
@@ -1064,7 +1064,7 @@ pub(crate) fn page_seen(window: AnyWindowHandle, cx: &mut App) {
                 let Some(view) = cx.has_global::<Ferry>().then(|| cx.global::<Ferry>().viewing.as_ref().map(|v| (v.window, v.seen))).flatten() else {
                     return true;
                 };
-                let minimized = view.0.update(cx, |_, w, _| rf_win::window::is_minimized(crate::look::window::hwnd_of(w))).unwrap_or(true);
+                let minimized = view.0.update(cx, |_, w, _| rf_linux::window::is_minimized(crate::look::window::hwnd_of(w))).unwrap_or(true);
                 if minimized || view.1.elapsed() > PAGE_GONE {
                     page_gone(cx);
                     return true;
@@ -1147,13 +1147,13 @@ fn measure(peer_id: String, cx: &mut App) {
 fn watch_link(cx: &mut App) {
     cx.spawn(async move |cx| {
         loop {
-            let link = cx.background_executor().spawn(async { rf_win::network::lan_link() }).await;
+            let link = cx.background_executor().spawn(async { rf_linux::network::lan_link() }).await;
             let running = cx.update(|cx| {
                 let Some(n) = cx.has_global::<Ferry>().then(|| cx.global::<Ferry>().nearby.clone()).flatten() else { return false };
                 let (kind, mbps) = match link {
-                    Some((rf_win::network::LinkType::Wifi, m)) => (LinkKind::Wifi, m),
-                    Some((rf_win::network::LinkType::Ethernet, m)) => (LinkKind::Ethernet, m),
-                    Some((rf_win::network::LinkType::Other, m)) => (LinkKind::Other, m),
+                    Some((rf_linux::network::LinkType::Wifi, m)) => (LinkKind::Wifi, m),
+                    Some((rf_linux::network::LinkType::Ethernet, m)) => (LinkKind::Ethernet, m),
+                    Some((rf_linux::network::LinkType::Other, m)) => (LinkKind::Other, m),
                     None => (LinkKind::Unknown, 0),
                 };
                 n.set_link(kind, mbps);
