@@ -256,13 +256,15 @@ for details.
 
 ## Development
 
-Ferron's application crates live in the root Cargo workspace; the compositor
-is a separate workspace.
+Most of Ferron's application crates live in the root Cargo workspace. The
+settings application and the compositor are separate Cargo projects, so
+`--workspace` commands at the root skip them.
 
 ```sh
 cargo check --workspace
 cargo test --workspace
 cargo build --workspace
+cargo build --manifest-path crates/ferron-settings/Cargo.toml
 cargo build --manifest-path crates/compositor/Cargo.toml
 ```
 
