@@ -599,7 +599,7 @@ binds {
     Mod+Ctrl+Shift+R { switch-preset-window-height; }
     Mod+Ctrl+R { reset-window-height; }
 
-    Mod+F { maximize-column; }
+    Mod+F { fullscreen-window; }
     Mod+Shift+F { toggle-window-floating; }
     Mod+Ctrl+Shift+F { fullscreen-window; }
 

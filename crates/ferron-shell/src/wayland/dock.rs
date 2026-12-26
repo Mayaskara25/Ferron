@@ -668,7 +668,8 @@ impl Dock {
         let layer = app.layer_shell.create_layer_surface(
             &app.qh,
             surface,
-            layer_for(settings.auto_hide),
+            // Top covers ordinary windows but stays behind true fullscreen.
+            Layer::Top,
             Some("ferron-dock"),
             Some(output),
         );
@@ -718,7 +719,6 @@ impl Dock {
             return;
         }
         let visible = !settings.auto_hide || self.pointer_inside;
-        self.layer.set_layer(layer_for(settings.auto_hide));
         self.layer.set_exclusive_zone(exclusive_zone(&settings));
         // The mode can change while the pointer keeps the same surface visible.
         self.layer.commit();
@@ -1032,16 +1032,6 @@ impl Dock {
         self.theme = Some(theme);
         self.dirty = false;
         moving || hide_pending
-    }
-}
-
-/// A dock that stays on screen sits below fullscreen windows. An auto-hiding
-/// dock has to sit above them so its reveal edge still gets the pointer.
-fn layer_for(auto_hide: bool) -> Layer {
-    if auto_hide {
-        Layer::Overlay
-    } else {
-        Layer::Top
     }
 }
 
@@ -1540,12 +1530,6 @@ mod tests {
             Some(0)
         );
         assert!(small.hit(-1., small.content_start as f64).is_none());
-    }
-
-    #[test]
-    fn only_an_auto_hiding_dock_uses_the_overlay_layer() {
-        assert_eq!(layer_for(true), Layer::Overlay);
-        assert_eq!(layer_for(false), Layer::Top);
     }
 
     #[test]
