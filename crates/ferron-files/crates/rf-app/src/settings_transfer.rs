@@ -29,7 +29,6 @@ pub const PROGRAM_KEYS: &[&str] = &[
     "open_rules",
     "toolbar_commands",
     "app_icon",
-    "theme_folder",
     "background_image",
     "dock_start_icon",
     "dock_task_manager_program",
@@ -194,6 +193,8 @@ pub fn apply_import(text: String, dialogs: Option<bool>, take_programs: bool, cx
             crate::settings::update(cx, |s| {
                 let old = s.clone();
                 *s = new;
+                s.theme = old.theme;
+                s.theme_folder = old.theme_folder.clone();
                 // this machine's window placement, session and private things
                 s.window = old.window;
                 s.session_tabs = old.session_tabs.clone();
@@ -229,7 +230,6 @@ s.recent_hidden = old.recent_hidden.clone();
                     s.open_rules = old.open_rules.clone();
                     s.toolbar_commands = old.toolbar_commands.clone();
                     s.app_icon = old.app_icon.clone();
-                    s.theme_folder = old.theme_folder.clone();
                     s.before_bundle = old.before_bundle.clone();
                     s.background_image = old.background_image.clone();
                     s.dock_start_icon = old.dock_start_icon.clone();

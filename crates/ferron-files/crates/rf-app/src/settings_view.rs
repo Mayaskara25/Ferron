@@ -23,7 +23,7 @@ use crate::select_box::{Choice, select_box};
 use crate::i18n::Lang;
 use crate::settings::{
     self, AnimPref, BackdropPref, ClickPref, DatePref, DefaultView, DeletePref, DialogPlacement, FolderAnimPref, IconThemePref, IdePref, InactiveTabStyle, PlaceholderIconsPref,
-    LayoutDirection, ProgramCommands, RendererPref, Settings, StartupPref, ThemePref,
+    LayoutDirection, ProgramCommands, RendererPref, Settings, StartupPref,
 };
 use crate::settings_nav::{self as nav, Cat, Place, Sub};
 use crate::t;
@@ -1139,7 +1139,7 @@ pub(crate) fn dropdown<T: Copy + PartialEq + 'static>(id: &'static str, p: &Pale
 /// with it, as [`toggle_expander`]'s switch does (the new tab's "Seçtiğim klasör" brings up its folder row).
 pub(crate) fn dropdown_then<T: Copy + PartialEq + 'static>(id: &'static str, p: &Palette, current: T, options: Vec<(T, String)>, set: fn(&mut Settings, T), then: impl Fn(T, &mut App) + Copy + 'static) -> AnyElement {
     let label = options.iter().find(|(v, _)| *v == current).map(|(_, l)| l.clone()).unwrap_or_default();
-    select_box(id, p, label, move |_| {
+    crate::select_box::select_box_in_window(id, p, label, move |_| {
         options
             .iter()
             .map(|(v, l)| {
@@ -1162,7 +1162,7 @@ pub(crate) fn dropdown_with_disabled<T: Copy + PartialEq + 'static>(
     set: fn(&mut Settings, T),
 ) -> AnyElement {
     let label = options.iter().find(|(v, _)| *v == current).map(|(_, l)| l.clone()).unwrap_or_default();
-    select_box(id, p, label, move |_| {
+    crate::select_box::select_box_in_window(id, p, label, move |_| {
         options
             .iter()
             .map(|(v, l)| {
@@ -4738,19 +4738,6 @@ fn selection_fade_card(p: &Palette, s: &Settings, cx: &mut App) -> AnyElement {
 fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
     let mut v: Vec<(AppearanceGroup, AnyElement)> = vec![
         // (four cards with a window in each look, design 4.7, M27: the list said the names only; Black is a released choice, F2)
-        (ag(AppearanceGroup::Theme), shell(p)
-            .child(card_body(p, L::SunMoon, t!("Tema").into(), None, None))
-            .child(crate::settings_cards::pick_cards(
-                "theme",
-                p,
-                s.theme,
-                vec![(ThemePref::System, t!("Sistem ayarını kullan").into()), (ThemePref::Light, crate::i18n::tx("Açık", "Light").into()), (ThemePref::Dark, t!("Koyu").into()), (ThemePref::Black, t!("Siyah (OLED)").into())],
-                crate::settings_cards::theme_preview,
-                true,
-                vec!["theme"],
-                |s, v| s.theme = v,
-            ))
-            .into_any_element()),
         (ag(AppearanceGroup::Theme), card(
             p,
             L::Image,
@@ -5213,53 +5200,6 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         },
         cx,
     )));
-    // the theme folder: colours and icons of the user's own (issues 93 and 94)
-    let themes = crate::themes::list();
-    let cur_theme = s.theme_folder.clone();
-    let none = t!("Yok").to_string();
-    let shown_theme = if cur_theme.is_empty() { none.clone() } else { cur_theme.clone() };
-    v.push((ag(AppearanceGroup::Theme), card(
-        p,
-        L::Palette,
-        t!("Kurulu tema"),
-        Some(t!("Ayar klasöründeki themes içinden bir klasör: theme.toml renkleri, icons klasörü simgeleri değiştirir. Biçimi GitHub'da docs/themes.md'de.")),
-        select_box("theme-folder", p, shown_theme, move |_| {
-            std::iter::once(String::new())
-                .chain(themes.iter().cloned())
-                .map(|name| {
-                    let label = if name.is_empty() { none.clone() } else { name.clone() };
-                    Choice::new(label, name == cur_theme, move |_, cx| {
-                        let n = name.clone();
-                        crate::theme_bundle::select(n, cx)
-                    })
-                })
-                .collect()
-        }),
-    )));
-    // file names coloured by their type, with the theme folder's [[file_colors]] (issue 2324)
-    v.push((ag(AppearanceGroup::Theme), card(
-        p,
-        L::FileType,
-        t!("Dosya adlarını türüne göre renklendir"),
-        Some(t!("Dosya adı, tema klasörünün theme.toml dosyasında uzantısına verdiği rengi alır ([[file_colors]], GitHub'da docs/themes.md). Klasörler olağan renginde kalır.")),
-        sw("file-type-colors", p, s.file_type_colors, |s, v| s.file_type_colors = v),
-    )));
-    // separate theme icon for empty local folders (`icons\folder-empty`, issue 3583)
-    v.push((ag(AppearanceGroup::Theme), card(
-        p,
-        L::Folder,
-        t!("Boş klasörler için ayrı tema simgesi kullan"),
-        Some(t!("Açıkken, seçili tema klasöründeki icons\\folder-empty simgesi boş yerel klasörlerde kullanılır.")),
-        sw("theme-empty-folder-icon", p, s.theme_empty_folder_icon, |s, v| s.theme_empty_folder_icon = v),
-    )));
-    v.push((ag(AppearanceGroup::Theme), link_row(p, "open-themes", L::FolderOpen, t!("Tema klasörlerini aç"), None, |_, _| {
-        if let Some(d) = crate::themes::dir() {
-            let _ = std::fs::create_dir_all(&d);
-            std::thread::spawn(move || {
-                let _ = rf_linux::shell::open(&d);
-            });
-        }
-    })));
     // font (issue 45: any font installed on this PC, like macOS SettingsAppearance)
     let current_font = s.font.clone().unwrap_or_default();
     let font_label = if current_font.is_empty() { t!("Varsayılan").to_string() } else { current_font.clone() };
@@ -7414,7 +7354,7 @@ fn shortcut_group(action: &str) -> Option<usize> {
         "GoBack" | "GoForward" | "GoUp" | "GoHome" | "GoSettings" | "GoRecycleBin" | "FocusAddress" | "FocusSearch" | "ToggleFilter"
         | "DrivePickerLeft" | "DrivePickerRight" | "GoToFolderAlias" | "SearchFolderHistory" | "QuickJump" | "Refresh" | "ShowContextMenu" => 1,
         "ToggleHidden" | "ViewDetails" | "ViewGrid" | "ViewColumns" | "ViewCards" | "ViewList" | "ViewPhotos" | "ZoomIn" | "ZoomOut" | "ToggleShelf" | "ToggleBookmarksBar"
-        | "ToggleFullscreen" | "ToggleAlwaysOnTop" | "ToggleCompactOverlay" | "TogglePreview" | "ToggleSidebar" | "ToggleTheme"
+        | "ToggleFullscreen" | "ToggleAlwaysOnTop" | "ToggleCompactOverlay" | "TogglePreview" | "ToggleSidebar"
         | "ToggleAllGroups" | "ToggleSingleClick" => 2,
         a if a.starts_with("Sort") => 3,
         "ToggleDualPane" | "SwitchPane" | "ComparePanes" | "CompareContents" | "CompareSubfolders" | "SelectCompareDifferences"
@@ -9767,16 +9707,13 @@ fn pick_into(window: &mut Window, cx: &mut App, title: &str, target: PickTarget)
     let images = [(t!("Resimler"), "*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.gif")];
     let exe = [(t!("Programlar"), "*.exe;*.cmd;*.bat")];
     let toml = [(t!("Ayar dosyası"), "*.toml")];
-    // (an import takes both kinds; an export offers the one with the themes when there are themes: issue 4434)
-    let import = [(t!("Ayar dosyası"), "*.toml;*.zip")];
-    let with_themes = [(t!("Ayarlar ve temalar"), "*.zip"), (t!("Yalnızca ayarlar"), "*.toml")];
+    let import = [(t!("Ayar dosyası"), "*.toml")];
     let docx = [(t!("DOCX şablonu"), "*.docx")];
-    let (images, exe, toml, import, with_themes, docx) = (
+    let (images, exe, toml, import, docx) = (
         images.map(|(a, b)| (a.to_string(), b.to_string())),
         exe.map(|(a, b)| (a.to_string(), b.to_string())),
         toml.map(|(a, b)| (a.to_string(), b.to_string())),
         import.map(|(a, b)| (a.to_string(), b.to_string())),
-        with_themes.map(|(a, b)| (a.to_string(), b.to_string())),
         docx.map(|(a, b)| (a.to_string(), b.to_string())),
     );
     let kind = match target {
@@ -9800,18 +9737,17 @@ fn pick_into(window: &mut Window, cx: &mut App, title: &str, target: PickTarget)
             1 | 4 | 5 | 6 => pick(owner, &title, Pick::File { filters: &f(&exe) }),
             7 => pick(owner, &title, Pick::File { filters: &[("QuickLook", "QuickLook.exe")] }),
             8 => pick(owner, &title, Pick::File { filters: &f(&docx) }),
-            2 if crate::themes::list().is_empty() => pick(owner, &title, Pick::Save { filters: &f(&toml), default_name: "rustyfiles-ayarlar.toml" }),
-            2 => pick(owner, &title, Pick::Save { filters: &f(&with_themes), default_name: "rustyfiles-ayarlar.zip" }),
+            2 => pick(owner, &title, Pick::Save { filters: &f(&toml), default_name: "rustyfiles-ayarlar.toml" }),
             _ => pick(owner, &title, Pick::File { filters: &f(&import) }),
         };
         let _ = tx.send(r);
     });
     cx.spawn(async move |cx| {
         let Ok(Some(path)) = rx.await else { return };
-        // (the file to import is read off the interface thread: the one with the themes can be large)
+        // (the file is read off the interface thread)
         let read = if kind == 3 {
             let path = path.clone();
-            Some(cx.background_spawn(async move { crate::settings_bundle::read(&path, crate::themes::dir().as_deref()) }).await)
+            Some(cx.background_spawn(async move { std::fs::read_to_string(path) }).await)
         } else {
             None
         };
@@ -9840,17 +9776,14 @@ fn pick_into(window: &mut Window, cx: &mut App, title: &str, target: PickTarget)
                 let done = cx.background_spawn(async move {
                     let table = toml::Table::try_from(&s).unwrap_or_default();
                     let text = crate::settings_transfer::export_text(&table, dialogs, &crate::settings_transfer::profile())?;
-                    match crate::themes::dir().filter(|_| crate::settings_bundle::is_bundle(&path)) {
-                        Some(root) => crate::settings_bundle::write(&path, &text, &root, &crate::themes::list()),
-                        None => Ok(std::fs::write(&path, text).map(|_| Vec::new())?),
-                    }
+                    std::fs::write(&path, text)?;
+                    Ok::<(), anyhow::Error>(())
                 });
                 // (a backup that was not made, or not whole, says so)
                 cx.spawn(async move |cx| {
                     let done = done.await;
                     cx.update(|cx| match done {
-                        Ok(left) if left.is_empty() => {}
-                        Ok(left) => notice_on(origin, t!("Ayarları dışa aktar"), format!("{}\n\n• {}", t!("Ayarlar dışa aktarıldı. Bir temanın kullanamadığı şu dosyalar dışarıda kaldı:"), short_list(&left)), cx),
+                        Ok(()) => {}
                         Err(e) => {
                             log::warn!("export settings: {e:#}");
                             notice_on(origin, t!("Ayarları dışa aktar"), format!("{}: {e}", t!("Ayarlar dışa aktarılamadı")), cx);
@@ -9863,8 +9796,8 @@ fn pick_into(window: &mut Window, cx: &mut App, title: &str, target: PickTarget)
                 // Every exit here says what happened (issue 2635): a file that cannot be read or parsed used to end the import
                 // with no prompt and no message and that looked exactly like a click that did nothing.
                 let Some(read) = read else { return };
-                let (read, themes) = match read {
-                    Ok(file) => (file.settings, file.new_themes),
+                let read = match read {
+                    Ok(text) => text,
                     Err(e) => {
                         log::warn!("import settings: {} could not be read: {e:#}", path.display());
                         notice_on(origin, t!("Ayarları içe aktar"), format!("{}: {e}", t!("Ayar dosyası okunamadı")), cx);
@@ -9886,29 +9819,19 @@ fn pick_into(window: &mut Window, cx: &mut App, title: &str, target: PickTarget)
                 let imported: toml::Table = toml::from_str(&text).unwrap_or_default();
                 let programs = crate::settings_transfer::changed_programs(&imported, &current);
                 let dialogs_on = dialogs == Some(true) && !rf_linux::dialog_reg::is_enabled(classes);
-                if programs.is_empty() && !dialogs_on && themes.is_empty() {
+                if programs.is_empty() && !dialogs_on {
                     if !crate::settings_transfer::apply_import(text, dialogs, true, cx) {
                         notice_on(origin, t!("Ayarları içe aktar"), t!("Ayarlar alınamadı. Ayrıntı günlükte.").into(), cx);
                     }
                     return;
                 }
-                // (the theme the file picks is not named a second time when it is one of those the file brings)
-                let brought = imported.get("theme_folder").and_then(|v| v.as_str()).is_some_and(|n| themes.iter().any(|t| t == n));
-                let mut what: Vec<String> = programs.iter().filter(|k| !brought || **k != "theme_folder").map(|k| program_key_name(k).to_string()).collect();
+                let mut what: Vec<String> = programs.iter().map(|k| program_key_name(k).to_string()).collect();
                 // (Ferry's three switches are one line)
                 what.dedup();
                 if dialogs_on {
                     what.push(t!("rustyfiles'ın Aç / Kaydet pencereleri").to_string());
                 }
-                if !themes.is_empty() {
-                    what.push(format!("{}: {}", t!("Yeni temalar"), short_list(&themes).replace("\n• ", ", ")));
-                }
-                // (a file that only brings themes changes no program, and does not say so)
-                let lead = if !themes.is_empty() && what.len() == 1 {
-                    t!("Bu dosyada temalar da var. Yalnızca dosyaya güveniyorsan al:")
-                } else {
-                    t!("Bu dosya rustyfiles'ın çalıştıracağı programları da değiştiriyor. Yalnızca dosyaya güveniyorsan al:")
-                };
+                let lead = t!("Bu dosya rustyfiles'ın çalıştıracağı programları da değiştiriyor. Yalnızca dosyaya güveniyorsan al:");
                 let message = format!("{lead}\n\n• {}", what.join("\n• "));
                 // The question goes to the window the click came from first (issue 2635): after the file dialog closes there
                 // may be no active window, and the import then ended here without asking or saying anything.
@@ -9946,28 +9869,9 @@ fn pick_into(window: &mut Window, cx: &mut App, title: &str, target: PickTarget)
                         Ok(1) => false,
                         _ => return,
                     };
-                    // (before the settings that name one of them)
-                    let failed = if take && !themes.is_empty() {
-                        let themes = themes.clone();
-                        cx.background_spawn(async move { crate::themes::dir().map(|d| crate::settings_bundle::install_themes(&path, &d, &themes)).unwrap_or(themes) }).await
-                    } else {
-                        Vec::new()
-                    };
                     cx.update(|cx| {
                         if !crate::settings_transfer::apply_import(text, dialogs, take, cx) {
                             notice_on(origin, t!("Ayarları içe aktar"), t!("Ayarlar alınamadı. Ayrıntı günlükte.").into(), cx);
-                            return;
-                        }
-                        // the settings may have named this theme before its folder was here: it is read again
-                        let theme = cx.global::<Settings>().theme_folder.clone();
-                        if take && themes.contains(&theme) {
-                            crate::themes::set("");
-                            crate::themes::set(&theme);
-                            crate::settings::SettingsExt::apply_text_size(cx.global::<Settings>());
-                            settings::apply_window_theme(cx);
-                        }
-                        if !failed.is_empty() {
-                            notice_on(origin, t!("Ayarları içe aktar"), format!("{}\n\n• {}", t!("Ayarlar alındı. Şu temalar alınamadı, ayrıntı günlükte:"), short_list(&failed)), cx);
                         }
                     });
                 })
@@ -9976,16 +9880,6 @@ fn pick_into(window: &mut Window, cx: &mut App, title: &str, target: PickTarget)
         });
     })
     .detach();
-}
-
-/// The first names of a list that may be long, one on each line of a message.
-fn short_list(names: &[String]) -> String {
-    const SHOWN: usize = 8;
-    let mut s = names.iter().take(SHOWN).map(String::as_str).collect::<Vec<_>>().join("\n• ");
-    if names.len() > SHOWN {
-        s.push_str(&format!("\n• … (+{})", names.len() - SHOWN));
-    }
-    s
 }
 
 /// What the import question calls a key of [`crate::settings_transfer::PROGRAM_KEYS`].

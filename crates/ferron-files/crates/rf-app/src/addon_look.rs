@@ -1,5 +1,5 @@
-//! `look.json` in the add-ons' folder: rustyfiles' look as an add-on draws it. Its theme with the colours it resolved to (the
-//! user's theme folder's included), the accent, the interface font and its size, the window material (HyperGlass with its five
+//! `look.json` in the add-ons' folder: rustyfiles' look as an add-on draws it. Its Ferron Settings theme, the accent, the interface
+//! font and its size, the window material (HyperGlass with its five
 //! values) and the language. It is written again whenever one of them changes, so an add-on that watches the file follows at once.
 //!
 //! WHY: an add-on was started with `--theme` and `--lang` only, and nothing told it the accent, the font, the material or the
@@ -43,10 +43,14 @@ fn material_name(m: crate::settings::BackdropPref) -> &'static str {
 
 /// What the file says, for the settings and the palette given. Pure.
 pub fn describe(s: &crate::settings::Settings, p: &crate::theme::Palette, font: &str) -> Value {
-    use crate::settings::ThemePref;
-    let theme = if s.theme == ThemePref::Black { "black" } else if p.dark { "dark" } else { "light" };
-    // (the Black theme is opaque black whatever the material, as rustyfiles' own windows are)
-    let material = if s.theme == ThemePref::Black { crate::settings::BackdropPref::Solid } else { s.backdrop_in_use() };
+    let theme = match crate::settings::theme_override() {
+        crate::settings::ThemePref::Black => "black",
+        crate::settings::ThemePref::Dark => "dark",
+        crate::settings::ThemePref::Light => "light",
+        crate::settings::ThemePref::System if p.dark => "dark",
+        crate::settings::ThemePref::System => "light",
+    };
+    let material = s.backdrop_in_use();
     let glass = (material == crate::settings::BackdropPref::Glass).then(|| {
         json!({
             "frost": s.hg_frost.min(100),
@@ -59,7 +63,7 @@ pub fn describe(s: &crate::settings::Settings, p: &crate::theme::Palette, font: 
     json!({
         "version": VERSION,
         "theme": theme,
-        "theme_setting": s.theme.code(),
+        "theme_setting": crate::settings::theme_override().code(),
         // (the language in use: "system" told an add-on nothing)
         "language": s.language.resolve().code(),
         "accent": hex(p.accent),
@@ -98,8 +102,7 @@ pub fn refresh(cx: &App) {
     }
     let Some(file) = path() else { return };
     let s = cx.global::<crate::settings::Settings>();
-    let mut p = crate::theme::Palette::for_appearance(s.theme, || cx.window_appearance());
-    crate::themes::apply(&mut p);
+    let p = crate::theme::Palette::for_appearance(crate::settings::theme_override(), || cx.window_appearance());
     let font = cx.try_global::<crate::settings::InterfaceFont>().map(|f| f.0.to_string()).unwrap_or_default();
     let Ok(text) = serde_json::to_string_pretty(&describe(s, &p, &font)) else { return };
     {
@@ -132,22 +135,35 @@ mod tests {
     }
 
     #[test]
-    fn the_file_names_the_theme_the_material_and_the_glass_only_with_glass() {
-        use crate::settings::{BackdropPref, Settings, ThemePref};
+    fn the_file_uses_ferron_settings_theme_and_keeps_the_chosen_material() {
+        use crate::settings::{BackdropPref, Settings, THEME, ThemePref};
+        use std::sync::atomic::Ordering;
+
+        let old_theme = THEME.swap(3, Ordering::Relaxed);
+        struct RestoreTheme(u8);
+        impl Drop for RestoreTheme {
+            fn drop(&mut self) {
+                crate::settings::THEME.store(self.0, std::sync::atomic::Ordering::Relaxed);
+            }
+        }
+        let _restore = RestoreTheme(old_theme);
         let mut s = Settings::default();
-        s.theme = ThemePref::Dark;
         s.backdrop = BackdropPref::Acrylic;
-        let v = describe(&s, &crate::theme::Palette::dark(), "Segoe UI Variable");
+        let v = describe(&s, &crate::theme::Palette::for_appearance(ThemePref::Black, || panic!()), "Segoe UI Variable");
         assert_eq!(v["version"], VERSION);
-        assert_eq!(v["theme"], "dark");
-        assert_eq!(v["theme_setting"], "dark");
+        assert_eq!(v["theme"], "black");
+        assert_eq!(v["theme_setting"], "black");
         assert_eq!(v["font"], "Segoe UI Variable");
         assert_eq!(v["text_percent"], 100);
         assert!(v["glass"].is_null());
         assert!(v["colors"]["text"].as_str().unwrap().starts_with('#'));
         assert_eq!(v["accent"], v["colors"]["accent"]);
-        s.theme = ThemePref::Black;
-        let v = describe(&s, &crate::theme::Palette::black(), "Segoe UI Variable");
-        assert_eq!((v["theme"].as_str(), v["material"].as_str()), (Some("black"), Some("solid")), "Black is opaque whatever the material");
+        assert_eq!(v["colors"]["content"], "#000000C7");
+        assert_eq!(v["material"], "acrylic");
+
+        THEME.store(1, Ordering::Relaxed);
+        let v = describe(&s, &crate::theme::Palette::for_appearance(ThemePref::Light, || panic!()), "Segoe UI Variable");
+        assert_eq!((v["theme"].as_str(), v["theme_setting"].as_str()), (Some("light"), Some("light")));
+        assert_eq!(v["colors"]["content"], "#FFFFFFD9");
     }
 }

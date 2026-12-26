@@ -908,6 +908,8 @@ const LIVE_SEARCH_WAIT_MS: u64 = 350;
 
 pub struct Workspace {
     tabs: Vec<Tab>,
+    #[cfg(target_os = "linux")]
+    window_blur: crate::window_blur::WindowBlur,
     /// Compact overlay (small, always-on-top window): the placement to restore on exit.
     compact: Option<CompactRestore>,
     active: usize,
@@ -3480,6 +3482,8 @@ impl Workspace {
 
         let mut this = Self {
             tabs: Vec::new(),
+            #[cfg(target_os = "linux")]
+            window_blur: crate::window_blur::WindowBlur::default(),
             active: 0,
             closed: Vec::new(),
             places,
@@ -13833,6 +13837,8 @@ impl Drop for Workspace {
 
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(target_os = "linux")]
+        self.window_blur.install(window);
         {
             static FIRST: std::sync::Once = std::sync::Once::new();
             FIRST.call_once(|| crate::start_mark("first render"));
@@ -13913,8 +13919,7 @@ impl Render for Workspace {
         let backdrop = if crate::glass::forced() { BackdropPref::Glass } else { backdrop };
         // (a window whose glass failed, or HyperGlass without the graphics card: Acrylic, the nearest material, see `rf_settings::glass_gpu`)
         let backdrop = if backdrop == BackdropPref::Glass && (self.glass_failed || !crate::settings::glass_gpu()) { BackdropPref::Acrylic } else { backdrop };
-        // (and it asks for no glass, Acrylic or tinted Mica of its own: the palette paints it; so does the pure black theme, whose
-        // black must not let anything through)
+        // (black and white surfaces come from Ferron Settings; leave Files' backdrop material out of that choice)
         let black = crate::settings::theme_override() == crate::settings::ThemePref::Black;
         let backdrop = if picker_matte || black { BackdropPref::Solid } else { backdrop };
         if self.applied_backdrop != Some(backdrop) {
@@ -14866,11 +14871,6 @@ impl Render for Workspace {
                 if let Some(dir) = this.active_tab().read(cx).location().path().map(Path::to_path_buf) {
                     crate::ctx_menu::open_terminal_admin(dir);
                 }
-            }))
-            .on_action(cx.listener(|_, _: &ToggleTheme, window, cx| {
-                use crate::settings::ThemePref;
-                let dark = crate::theme::Palette::for_window(window).dark;
-                crate::settings::update(cx, |s| s.theme = if dark { ThemePref::Light } else { ThemePref::Dark });
             }))
             .on_action(cx.listener(|this, _: &OrganizeFolder, window, cx| {
                 match this.active_tab().read(cx).location().path().map(Path::to_path_buf) {

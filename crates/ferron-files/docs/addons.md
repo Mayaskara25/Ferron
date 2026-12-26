@@ -23,7 +23,7 @@ An add-on is listed, and every update of it is taken, only when all of these hol
 5. **Undoes itself.** If it changes anything outside its own folder and its settings (a Run entry, a scheduled task, the cursors,
    hidden files), it takes an argument that puts it all back, named in the entry's `uninstall`. rustyfiles runs it just before Remove.
 6. **look: follows rustyfiles' look.** It reads [`look.json`](#the-look-lookjson) when it starts and follows it while it runs:
-   - the theme (light, dark or black) and the colours of the file,
+   - the Ferron Settings theme (light or black/dark) and the colours Files uses,
    - the accent colour,
    - the interface font and the text size,
    - the language, where the add-on has that language (English is the fallback),
@@ -62,8 +62,8 @@ UAC prompt can be answered), then ends whatever still runs from its folder and d
 
 ## The look: `look.json`
 
-rustyfiles writes it whenever its look changes: the theme or the theme folder, the accent (also Windows' accent when rustyfiles
-follows it), the font or text size, the material or HyperGlass' values, the language. It is written whole and then moved into place,
+rustyfiles writes it whenever its look changes: the Ferron Settings theme, the accent, the font or text size, the material or
+HyperGlass' values, or the language. It is written whole and then moved into place,
 so a reader never sees half of it. The example below shows the layout; the values are whatever the user chose. Watch the file (`ReadDirectoryChangesW` on its folder, or its modified time now and then) and
 apply a new one while running.
 
@@ -79,9 +79,9 @@ apply a new one while running.
   "material": "glass",
   "glass": { "frost": 50, "tint": 50, "refraction": 50, "saturation": 50, "surface": 50 },
   "colors": {
-    "window": "#20202066",
+    "window": "#00000000",
     "sidebar": "#00000000",
-    "content": "#14141473",
+    "content": "#000000C7",
     "card": "#2C2C2C",
     "text": "#FFFFFFF0",
     "text_secondary": "#FFFFFFB3",
@@ -101,15 +101,15 @@ apply a new one while running.
 | Field | What it is |
 |---|---|
 | `version` | The file's layout. A new field does not raise it; a changed meaning does. Read what you know, ignore the rest. |
-| `theme` | What is on screen now: `light`, `dark` or `black` (opaque black, no material). |
-| `theme_setting` | What the user chose: `system`, `light`, `dark` or `black`. |
+| `theme` | What is on screen now: `light`, `dark` or `black`. Black/dark uses the translucent surface Files draws on Linux. |
+| `theme_setting` | Ferron Settings' choice: `light` or `black`; `system` until its first theme value arrives. |
 | `language` | The language rustyfiles' interface is in now (`en`, `tr`, `de`...), never `system`. |
-| `accent` | The accent colour in use (the user's, the theme folder's or Windows'). |
+| `accent` | The accent colour in use. |
 | `font` | The interface font's family. |
 | `text_percent` | The text size, percent of the usual (87, 93, 100, 112 or 125). |
 | `material` | The window material in use: `mica`, `mica_alt`, `acrylic`, `solid` or `glass`. It is the one rustyfiles really draws: without a graphics card that can draw HyperGlass it is `acrylic`, and where Windows has no materials (Windows 10) `solid`. |
 | `glass` | With `glass`: HyperGlass' five values, 0 to 100. `null` otherwise. |
-| `colors` | The palette rustyfiles draws with, the theme folder's colours included. `#RRGGBB`, or `#RRGGBBAA` for a colour meant to lie over the material. |
+| `colors` | The palette Files draws with. `#RRGGBB`, or `#RRGGBBAA` for a translucent colour. |
 
 ## HyperGlass
 

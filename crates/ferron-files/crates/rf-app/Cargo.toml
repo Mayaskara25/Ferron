@@ -52,6 +52,10 @@ unicode-segmentation = "1"
 rf-linux.workspace = true
 # Follow the desktop's reduced-motion setting through the same portal client as rf-gpui.
 ashpd = { version = "0.14", default-features = false, features = ["async-io", "settings"] }
+zbus = { version = "5", default-features = false, features = ["async-io"] }
+wayland-client = "0.31"
+wayland-backend = { version = "0.3", features = ["client_system"] }
+wayland-protocols = { version = "0.32", features = ["client", "staging", "unstable"] }
 
 [dev-dependencies]
 # each test thread keeps its own language (tests switch languages in parallel)

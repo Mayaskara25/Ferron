@@ -866,7 +866,7 @@ fn start_program(exe: std::path::PathBuf, extra: Option<&'static str>, cx: &mut 
 /// An add-on's program with rustyfiles' theme, language and look, and `extra` arguments after them.
 pub(crate) fn start_program_with(exe: std::path::PathBuf, extra: Vec<String>, cx: &mut App) {
     let s = cx.global::<crate::settings::Settings>();
-    let theme = match s.theme {
+    let theme = match crate::settings::theme_override() {
         crate::settings::ThemePref::System => "system",
         crate::settings::ThemePref::Light => "light",
         crate::settings::ThemePref::Dark => "dark",
@@ -2318,8 +2318,6 @@ fn store(p: &Palette, cx: &mut App) -> Vec<AnyElement> {
     if !rows.is_empty() {
         out.push(v_flex().w_full().gap_2().children(rows).into_any_element());
     }
-    let cols = columns(cx);
-    out.extend(themes_section(p, cols, cx));
     out
 }
 

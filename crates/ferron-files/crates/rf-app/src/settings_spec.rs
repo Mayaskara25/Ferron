@@ -241,7 +241,6 @@ pub(crate) const PLACEMENT: &[Place] = {
     p("picker_place", Some(WindowsDialogs), State),
     p("picker_search_everywhere", Some(WindowsDialogs), State),
     // 1.2 appearance/theme
-    p("theme", Some(AppearanceTheme), Top),
     p("accent_color", Some(AppearanceTheme), Top),
     p("accent_active_tab", Some(AppearanceTheme), Child),
     p("accent_address_bar", Some(AppearanceTheme), Child),
@@ -253,9 +252,6 @@ pub(crate) const PLACEMENT: &[Place] = {
     p("icon_theme", Some(AppearanceTheme), Top),
     p("icon_theme_pack", Some(AppearanceTheme), Top),
     p("app_icon", Some(AppearanceTheme), Top),
-    p("theme_folder", Some(AppearanceTheme), Top),
-    p("file_type_colors", Some(AppearanceTheme), Top),
-    p("theme_empty_folder_icon", Some(AppearanceTheme), Top),
     p("before_bundle", Some(AppearanceTheme), State),
     // 1.2 appearance/glass
     p("backdrop", Some(AppearanceGlass), Top),
@@ -1517,8 +1513,6 @@ pub(crate) const LABELS: &[(&str, &str, Shown)] = &[
     ("folders_follow_sort", "Klasörler sıralamayla birlikte döner", Shown::Switch),
     ("remember_folded_groups", "Daraltılan grupları hatırla", Shown::Switch),
     ("name_column_fills", "Boş kalan genişliği Ad sütunu alsın", Shown::Switch),
-    ("file_type_colors", "Dosya adlarını türüne göre renklendir", Shown::Switch),
-    ("theme_empty_folder_icon", "Boş klasörler için ayrı tema simgesi kullan", Shown::Switch),
     ("home_as_this_pc", "Ana sayfanın adı \"Bu bilgisayar\" olsun", Shown::Switch),
     ("conflict_primary", "Ad çakışmasında öne çıkan yanıt", Shown::Name),
     ("conflict_in_dialog", "Ad çakışmasını pencerenin ortasında sor", Shown::Switch),

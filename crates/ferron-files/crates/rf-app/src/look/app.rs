@@ -265,6 +265,7 @@ pub fn main() {
         }
         crate::settings::apply_window_theme(cx);
         crate::theme::follow_system_accent(cx);
+        crate::theme::follow_ferron_theme(cx);
         cx.set_global(LookSettings::load());
         sync_tray(cx);
         // önizleme penceresi kapanınca DirectLook çalışmayı sürdürür (arka planda bekler)

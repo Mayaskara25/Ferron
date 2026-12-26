@@ -40,7 +40,6 @@ pub mod bench;
 mod bench_view;
 mod brand;
 mod ui_font;
-mod settings_bundle;
 mod settings_transfer;
 mod donate;
 mod ferry;
@@ -161,6 +160,8 @@ mod theme;
 mod themes;
 mod theme_bundle;
 mod themes_market;
+#[cfg(target_os = "linux")]
+mod window_blur;
 mod thumb_cache;
 mod workspace;
 
@@ -2130,6 +2131,7 @@ pub fn main() {
         cx.on_keyboard_layout_change(actions::rebind).detach();
         keymap_editor::init(cx);
         theme::follow_system_accent(cx);
+        theme::follow_ferron_theme(cx);
         if let Some(page) = &settings_arg {
             settings_view::open_link(page, cx);
         }

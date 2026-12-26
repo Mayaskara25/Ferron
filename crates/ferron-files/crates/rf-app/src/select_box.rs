@@ -113,21 +113,39 @@ pub fn select_box(id: impl Into<SharedString>, p: &Palette, label: impl Into<Sha
 
 /// [`select_box`] at a given height (to line up with other controls in a row).
 pub fn select_box_h(id: impl Into<SharedString>, p: &Palette, label: impl Into<SharedString>, height: f32, choices: impl Fn(&App) -> Vec<Choice> + 'static) -> AnyElement {
-    field(id, p, label, height, false, choices)
+    field(id, p, label, height, false, false, choices)
+}
+
+/// A selector whose menu stays in the owning window instead of opening a separate native popup window.
+pub fn select_box_in_window(
+    id: impl Into<SharedString>,
+    p: &Palette,
+    label: impl Into<SharedString>,
+    choices: impl Fn(&App) -> Vec<Choice> + 'static,
+) -> AnyElement {
+    field(id, p, label, 32., false, true, choices)
 }
 
 /// [`select_box_h`] as wide as the box it is put in, for a column of a row that has a width of its own. The field's usual smallest
 /// width ([`MIN_W`]) is wider than a narrow column: there the field stood out of its column and over what was beside it (issue 12, a
 /// user's picture of the rule editor: "Extension" lay over "is one of").
 pub fn select_box_fill(id: impl Into<SharedString>, p: &Palette, label: impl Into<SharedString>, height: f32, choices: impl Fn(&App) -> Vec<Choice> + 'static) -> AnyElement {
-    field(id, p, label, height, true, choices)
+    field(id, p, label, height, true, false, choices)
 }
 
 /// The smallest and the largest width of a field that sizes itself.
 pub const MIN_W: f32 = 180.0;
 const MAX_W: f32 = 320.0;
 
-fn field(id: impl Into<SharedString>, p: &Palette, label: impl Into<SharedString>, height: f32, fill: bool, choices: impl Fn(&App) -> Vec<Choice> + 'static) -> AnyElement {
+fn field(
+    id: impl Into<SharedString>,
+    p: &Palette,
+    label: impl Into<SharedString>,
+    height: f32,
+    fill: bool,
+    prefer_in_window: bool,
+    choices: impl Fn(&App) -> Vec<Choice> + 'static,
+) -> AnyElement {
     let key: SharedString = id.into();
     let bounds = Rc::new(Cell::new(Bounds::<Pixels>::default()));
     let seen = bounds.clone();
@@ -171,7 +189,7 @@ fn field(id: impl Into<SharedString>, p: &Palette, label: impl Into<SharedString
                 .and_then(|h| h.closed.clone())
                 .is_some_and(|(k, at)| k == key && at.elapsed() < Duration::from_millis(250));
             if !just_closed {
-                open(key, bounds.get(), choices(cx), window, cx);
+                open(key, bounds.get(), choices(cx), prefer_in_window, window, cx);
             }
         })
         .into_any_element()
@@ -264,7 +282,7 @@ fn label_width(label: &str, badge: Option<&str>) -> f32 {
     7.4 * label.chars().count() as f32 + extra
 }
 
-fn open(key: SharedString, field: Bounds<Pixels>, choices: Vec<Choice>, window: &mut Window, cx: &mut App) {
+fn open(key: SharedString, field: Bounds<Pixels>, choices: Vec<Choice>, prefer_in_window: bool, window: &mut Window, cx: &mut App) {
     if choices.is_empty() {
         return;
     }
@@ -299,7 +317,7 @@ fn open(key: SharedString, field: Bounds<Pixels>, choices: Vec<Choice>, window: 
 
     let dark = palette.dark;
     let main = window.window_handle();
-    if crate::fluent_menu::in_window_menus() || crate::workspace::main_windows(cx).contains(&main) {
+    if prefer_in_window || crate::fluent_menu::in_window_menus() || crate::workspace::main_windows(cx).contains(&main) {
         let (ww, wh) = (f32::from(win.size.width), f32::from(win.size.height));
         let (fx, ftop) = (f32::from(field.origin.x), f32::from(field.origin.y));
         let fbottom = ftop + f32::from(field.size.height);
@@ -389,8 +407,8 @@ pub fn overlay(window: &Window, cx: &App) -> Option<AnyElement> {
         .child(view);
     let popup = if crate::settings::animations() {
         popup
-            .with_animation(("select-popup-in", 0u32), Animation::new(Duration::from_millis(140)).with_easing(ease_out_quint()), move |el, t| {
-                el.opacity(t).top(px(y - 6. * (1. - t)))
+            .with_animation(("select-popup-in", 0u32), Animation::new(Duration::from_millis(180)).with_easing(ease_out_quint()), move |el, t| {
+                el.opacity(t).top(px(y - 8. * (1. - t)))
             })
             .into_any_element()
     } else {

@@ -6484,6 +6484,10 @@ dependencies = [
  "unicode-bidi",
  "unicode-segmentation",
  "ureq",
+ "wayland-backend",
+ "wayland-client",
+ "wayland-protocols",
+ "zbus 5.19.0",
  "zstd",
 ]
 

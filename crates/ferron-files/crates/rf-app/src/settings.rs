@@ -48,7 +48,6 @@ impl SettingsExt for Settings {
         crate::background::sync_tray(self.run_in_background, self.hide_tray_icon);
         crate::background::sync_explorer_catch(self.catch_explorer_windows);
         crate::cursor_blur::sync(self);
-        crate::themes::set(&self.theme_folder);
         rf_linux::thumb_disk::configure(
             local_data_dir().map(|d| d.join("thumbcache")),
             self.thumb_disk_cache,
@@ -109,7 +108,7 @@ impl SettingsExt for Settings {
             PlainDrag::Copy => 2,
         });
         rf_linux::embedded_thumb::set_enabled(self.own_thumbnails);
-        let wanted_dark = match self.theme {
+        let wanted_dark = match theme_override() {
             ThemePref::System => None,
             ThemePref::Light => Some(false),
             ThemePref::Dark | ThemePref::Black => Some(true),
@@ -119,15 +118,6 @@ impl SettingsExt for Settings {
         // every GPUI window's frame and material from its first frame: a light app on a dark Windows opened its menus black and kept
         // them dark-tinted
         gpui_platform_windows::set_frame_dark(wanted_dark);
-        THEME.store(
-            match self.theme {
-                ThemePref::System => 0,
-                ThemePref::Light => 1,
-                ThemePref::Dark => 2,
-                ThemePref::Black => 3,
-            },
-            Ordering::Relaxed,
-        );
         set_effective_dark(compute_effective_dark());
         ICON_THEME.store(match self.icon_theme {
             IconThemePref::Freedesktop => 2,
@@ -149,7 +139,7 @@ impl SettingsExt for Settings {
     }
 
     fn apply_text_size(&self) {
-        TEXT_PERCENT.store(crate::themes::text_percent().unwrap_or(self.text_percent), Ordering::Relaxed);
+        TEXT_PERCENT.store(self.text_percent, Ordering::Relaxed);
     }
 }
 
@@ -197,7 +187,7 @@ pub fn start_renderer_mode(dock: bool) -> gpui_platform_windows::hybrid::Rendere
 /// follow as our palette does: their colours were set once, by [`apply_window_theme`] at start, and a hover tooltip kept the
 /// old background under the new text (issue 954).
 pub fn follow_system_appearance(cx: &mut App) {
-    if matches!(cx.global::<Settings>().theme, ThemePref::System) {
+    if theme_override() == ThemePref::System {
         apply_window_theme(cx);
     }
 }
@@ -250,15 +240,14 @@ pub(crate) fn popup_material(choice: MenuMaterial) -> rf_ui::look::Material {
     }
 }
 
-/// Resolve the same palette as the windows, including the theme folder's accent.
+/// Resolve the same palette as the windows, following Ferron Settings' appearance.
 pub fn apply_window_theme(cx: &mut App) {
     let family = refresh_interface_font(cx);
     #[cfg(windows)]
     if let Some(panel) = crate::dock::panel_theme(cx) {
         return panel.install(family, cx);
     }
-    let mut p = crate::theme::Palette::for_appearance(cx.global::<Settings>().theme, || cx.window_appearance());
-    crate::themes::apply(&mut p);
+    let p = crate::theme::Palette::for_appearance(theme_override(), || cx.window_appearance());
     p.install(family, cx);
     // (the add-ons follow the same look: docs/addons.md)
     crate::addon_look::refresh(cx);
@@ -271,11 +260,9 @@ impl Global for InterfaceFont {}
 /// The interface font as Settings choose it (a theme's own, the chosen family, Explorer's Segoe UI or the system's), kept as the
 /// desktop's own copy too.
 pub(crate) fn refresh_interface_font(cx: &mut App) -> SharedString {
-    // A theme overrides the chosen family only while it is active and the family is available.
-    crate::themes::prepare_font(cx);
     let s = cx.global::<Settings>();
     let explorer_font = s.windows_file_explorer_theme && s.explorer_metrics;
-    let chosen = crate::themes::font().or_else(|| s.font.clone());
+    let chosen = s.font.clone();
     let family: SharedString = if let Some(f) = chosen {
         // the built-in Inal Sans is loaded only when it is the chosen font
         crate::ui_font::prepare(&f, cx);
@@ -310,7 +297,7 @@ pub fn prewarm_icon_pack(cx: &mut App) {
 
 /// DirectLook is a separate process and may already be showing a preview.
 pub(crate) fn window_theme_changed(old: &Settings, new: &Settings) -> bool {
-    old.theme != new.theme || old.theme_folder != new.theme_folder || old.accent_color != new.accent_color
+    old.accent_color != new.accent_color
         || old.menu_material != new.menu_material || old.font != new.font || old.text_percent != new.text_percent
         || old.windows_file_explorer_theme != new.windows_file_explorer_theme || old.explorer_metrics != new.explorer_metrics
 }
@@ -359,8 +346,7 @@ pub fn update(cx: &mut App, f: impl FnOnce(&mut Settings)) {
     if window_changed {
         apply_window_theme(cx);
     }
-    let icon_pack_changed = s.icon_theme != old.icon_theme || s.icon_theme_pack != old.icon_theme_pack || s.theme_folder != old.theme_folder;
-    let theme_changed = s.theme != old.theme;
+    let icon_pack_changed = s.icon_theme != old.icon_theme || s.icon_theme_pack != old.icon_theme_pack;
     std::thread::spawn(move || {
         s.save();
         // after the save, or DirectLook reads the old value (two tray icons once background mode was turned on)
@@ -372,8 +358,8 @@ pub fn update(cx: &mut App, f: impl FnOnce(&mut Settings)) {
     });
     // (Ferry follows its settings: started, stopped, started anew, or shown to others differently)
     crate::ferry::apply(cx);
-    if icon_pack_changed || theme_changed {
-        // A newly installed pack must be visible without a restart, and a system-theme switch must pick the other variant.
+    if icon_pack_changed {
+        // A newly installed pack must be visible without a restart.
         crate::icon_theme::clear_caches();
         crate::image_cache::clear_for_pack_change(cx);
     }
@@ -390,17 +376,9 @@ pub fn update(cx: &mut App, f: impl FnOnce(&mut Settings)) {
 /// written once the changes have settled (the pane resize does the same), so a drag is not hundreds of writes.
 pub fn update_live(cx: &mut App, f: impl FnOnce(&mut Settings)) {
     static SERIAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let old = cx.global::<Settings>().clone();
     cx.update_global::<Settings, _>(|s, _| f(s));
     CHANGES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     cx.global::<Settings>().apply_side_effects();
-    let look_changed = old.theme != cx.global::<Settings>().theme;
-    if look_changed {
-        apply_window_theme(cx);
-        crate::icon_theme::clear_caches();
-        crate::image_cache::clear_for_pack_change(cx);
-        prewarm_icon_pack(cx);
-    }
     crate::addon_look::refresh(cx);
     cx.refresh_windows();
     let mine = SERIAL.fetch_add(1, Ordering::Relaxed) + 1;
