@@ -3,6 +3,17 @@ use zbus::interface;
 
 pub struct ApplicationsService;
 
+type LegacyApplication = (String, String, String, String, Vec<String>, Vec<String>);
+type ApplicationWithIcons = (
+    String,
+    String,
+    String,
+    String,
+    Vec<String>,
+    Vec<String>,
+    Vec<String>,
+);
+
 async fn helper(args: &[&str]) -> zbus::fdo::Result<Vec<u8>> {
     let exe = std::env::current_exe().map_err(|e| zbus::fdo::Error::Failed(e.to_string()))?;
     let mut cmd = async_process::Command::new(exe.with_file_name("ferron-apps"));
@@ -28,20 +39,37 @@ async fn helper(args: &[&str]) -> zbus::fdo::Result<Vec<u8>> {
     Ok(result.stdout)
 }
 
+async fn load_applications() -> zbus::fdo::Result<Vec<ApplicationInfo>> {
+    serde_json::from_slice(&helper(&["--list-applications"]).await?)
+        .map_err(|error| zbus::fdo::Error::Failed(error.to_string()))
+}
+
 #[interface(name = "org.ferron.Applications")]
 impl ApplicationsService {
-    /// Return installed applications.
-    ///
-    /// Tuple fields:
-    /// (desktop_id, name, description, executable, keywords, categories)
-    async fn list_applications(
-        &self,
-    ) -> zbus::fdo::Result<Vec<(String, String, String, String, Vec<String>, Vec<String>)>> {
-        let applications: Vec<ApplicationInfo> =
-            serde_json::from_slice(&helper(&["--list-applications"]).await?)
-                .map_err(|e| zbus::fdo::Error::Failed(e.to_string()))?;
+    /// Return installed applications using the original metadata shape.
+    async fn list_applications(&self) -> zbus::fdo::Result<Vec<LegacyApplication>> {
+        Ok(load_applications()
+            .await?
+            .into_iter()
+            .map(|app| {
+                let ApplicationInfo {
+                    id,
+                    name,
+                    description,
+                    executable,
+                    keywords,
+                    categories,
+                    ..
+                } = app;
+                (id, name, description, executable, keywords, categories)
+            })
+            .collect())
+    }
 
-        Ok(applications
+    /// Return installed applications including the icon names resolved by GIO.
+    async fn list_applications_with_icons(&self) -> zbus::fdo::Result<Vec<ApplicationWithIcons>> {
+        Ok(load_applications()
+            .await?
             .into_iter()
             .map(|app| {
                 (
@@ -49,6 +77,7 @@ impl ApplicationsService {
                     app.name,
                     app.description,
                     app.executable,
+                    app.icon_names,
                     app.keywords,
                     app.categories,
                 )

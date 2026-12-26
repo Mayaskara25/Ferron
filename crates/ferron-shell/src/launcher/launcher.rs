@@ -415,9 +415,12 @@ pub fn draw(
                 let icon_radius = (7.0 * scale).round();
                 match item.kind {
                     LauncherEntryKind::Application => {
-                        if let Some(pixels) =
-                            app_icons.get_or_load(&item.id, icon_size as u32, icon_radius)
-                        {
+                        if let Some(pixels) = app_icons.get_or_load_with_names(
+                            &item.id,
+                            &item.icon_names,
+                            icon_size as u32,
+                            icon_radius,
+                        ) {
                             cv.blit_premul(icon_x, icon_y, icon_size, icon_size, pixels);
                         } else {
                             let icon_color = application_icon_color(&item.id);

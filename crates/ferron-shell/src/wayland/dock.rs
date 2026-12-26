@@ -25,7 +25,7 @@ const HIDE_DELAY: Duration = Duration::from_millis(650);
 const PIN_MENU_WIDTH: i32 = 160;
 const PIN_MENU_HEIGHT: i32 = 36;
 
-pub(super) fn watch_settings(tx: Sender<DockSettings>) {
+pub(super) fn watch_settings(tx: Sender<DockSettings>, catalog: Sender<Vec<ApplicationInfo>>) {
     let path = dock_settings::config_path();
     let Some(directory) = path.parent().map(std::path::Path::to_path_buf) else {
         eprintln!("Ferron dock: settings path has no parent directory");
@@ -58,7 +58,27 @@ pub(super) fn watch_settings(tx: Sender<DockSettings>) {
                 return;
             }
 
-            let mut buffer = [0; 2048];
+            // Listen for package-manager and per-user installs on the same
+            // thread as the dock preferences. A fresh helper avoids stale GIO caches.
+            let roots = crate::launcher::icons::xdg_data_dirs();
+            let watch_apps = |watcher: &Inotify| {
+                for root in &roots {
+                    let dir = root.join("applications");
+                    let mask = WatchMask::CLOSE_WRITE
+                        | WatchMask::MOVED_TO
+                        | WatchMask::MOVED_FROM
+                        | WatchMask::DELETE
+                        | WatchMask::CREATE;
+                    if watcher.watches().add(&dir, mask).is_err() {
+                        // The first user install may create applications/ itself.
+                        let _ = watcher.watches().add(root, mask);
+                    }
+                    // Packages can finish installing icons after the desktop file.
+                    let _ = watcher.watches().add(root.join("icons/hicolor"), mask);
+                }
+            };
+            watch_apps(&watcher);
+            let mut buffer = [0; 8192];
             loop {
                 let events = match watcher.read_events_blocking(&mut buffer) {
                     Ok(events) => events,
@@ -67,9 +87,33 @@ pub(super) fn watch_settings(tx: Sender<DockSettings>) {
                         return;
                     }
                 };
-                let changed = events
-                    .into_iter()
-                    .any(|event| event.name.as_deref() == Some(filename.as_os_str()));
+                let mut changed = false;
+                let mut refresh = false;
+                let mut rewatch = false;
+                for event in events {
+                    let Some(name) = event.name else {
+                        continue;
+                    };
+                    changed |= name == filename;
+                    rewatch |= name == "applications";
+                    refresh |= name == "icon-theme.cache"
+                        || name.as_encoded_bytes().ends_with(b".desktop");
+                }
+                if rewatch {
+                    watch_apps(&watcher);
+                }
+                if refresh || rewatch {
+                    // Let installers finish writing the desktop entry and its icon.
+                    thread::sleep(Duration::from_millis(200));
+                    match load_application_catalog() {
+                        Ok(apps) => {
+                            if catalog.send(apps).is_err() {
+                                return;
+                            }
+                        }
+                        Err(error) => eprintln!("Ferron dock: application refresh failed: {error}"),
+                    }
+                }
                 if !changed {
                     continue;
                 }
@@ -91,15 +135,72 @@ pub(super) fn watch_settings(tx: Sender<DockSettings>) {
 struct Entry {
     id: String,
     desktop_id: Option<String>,
+    icon_names: Vec<String>,
     name: String,
     windows: Vec<u64>,
     launcher: bool,
 }
 
+// Window classes do not necessarily match desktop filenames. Index only
+// unambiguous aliases so apps sharing a wrapper cannot steal each other's pins.
+#[derive(Default)]
+struct Catalog {
+    apps: Vec<ApplicationInfo>,
+    ids: HashMap<String, usize>,
+    aliases: HashMap<String, Option<usize>>,
+}
+
+impl Catalog {
+    fn new(apps: Vec<ApplicationInfo>) -> Self {
+        let mut ids = HashMap::new();
+        let mut aliases = HashMap::new();
+        for (index, app) in apps.iter().enumerate() {
+            ids.insert(app_key(&app.id), index);
+            let executable = std::path::Path::new(&app.executable)
+                .file_name()
+                .and_then(OsStr::to_str);
+            for alias in [app.startup_wm_class.as_deref(), executable]
+                .into_iter()
+                .flatten()
+            {
+                let key = app_key(alias);
+                if key.is_empty() {
+                    continue;
+                }
+                let entry = aliases.entry(key).or_insert(Some(index));
+                if *entry != Some(index) {
+                    *entry = None;
+                }
+            }
+        }
+        Self { apps, ids, aliases }
+    }
+
+    fn resolve(&self, class: &str) -> Option<&ApplicationInfo> {
+        let lookup = |key: &str| {
+            let index = self
+                .ids
+                .get(key)
+                .copied()
+                .or_else(|| self.aliases.get(key).copied().flatten())?;
+            self.apps.get(index)
+        };
+        let key = app_key(class);
+        if let Some(app) = lookup(&key) {
+            return Some(app);
+        }
+        // e.g. com.rustyfiles.linux is installed as rustyfiles.desktop.
+        let lower = class.to_ascii_lowercase();
+        let base = lower.strip_suffix(".linux").unwrap_or(&lower);
+        let (_, leaf) = base.rsplit_once('.')?;
+        lookup(&app_key(leaf))
+    }
+}
+
 pub(super) struct Apps {
     entries: Vec<Entry>,
     pinned_apps: Vec<String>,
-    applications: Vec<ApplicationInfo>,
+    catalog: Catalog,
     running_apps: Vec<(u64, String)>,
     focused: Option<u64>,
     titles: HashMap<u64, String>,
@@ -113,7 +214,7 @@ impl Default for Apps {
         let mut apps = Self {
             entries: Vec::new(),
             pinned_apps: DockSettings::default().pinned_apps,
-            applications: Vec::new(),
+            catalog: Catalog::default(),
             running_apps: Vec::new(),
             focused: None,
             titles: HashMap::new(),
@@ -138,7 +239,7 @@ impl Apps {
 
         let mut apps = Self {
             pinned_apps: settings.pinned_apps.clone(),
-            applications,
+            catalog: Catalog::new(applications),
             ..Self::default()
         };
         apps.rebuild_entries();
@@ -166,49 +267,60 @@ impl Apps {
         self.rebuild_entries();
     }
 
+    pub(super) fn replace_catalog(&mut self, applications: Vec<ApplicationInfo>) {
+        self.catalog = Catalog::new(applications);
+        self.icons = AppIconCache::default();
+        self.rebuild_entries();
+    }
+
     fn rebuild_entries(&mut self) {
         let mut windows_by_app = HashMap::<String, Vec<u64>>::new();
+        let mut running = Vec::new();
         for (window, app_id) in &self.running_apps {
-            windows_by_app
-                .entry(app_key(app_id))
-                .or_default()
-                .push(*window);
+            let app = self.catalog.resolve(app_id);
+            let key = app_key(app.map_or(app_id.as_str(), |app| &app.id));
+            let windows = windows_by_app.entry(key.clone()).or_default();
+            if windows.is_empty() {
+                running.push((key, app_id, app));
+            }
+            windows.push(*window);
         }
 
         let mut entries = vec![Entry {
             id: "launcher".into(),
             desktop_id: None,
+            icon_names: Vec::new(),
             name: "Applications".into(),
             windows: Vec::new(),
             launcher: true,
         }];
         let mut pinned_keys = HashSet::new();
         for desktop_id in &self.pinned_apps {
-            let app = self.applications.iter().find(|app| app.id == *desktop_id);
+            let app = self.catalog.apps.iter().find(|app| app.id == *desktop_id);
             let id = app
                 .map(|app| app.id.clone())
                 .unwrap_or_else(|| desktop_id.clone());
             let key = app_key(&id);
+            let name = app.map_or_else(|| fallback_app_name(&id), |app| app.name.clone());
             pinned_keys.insert(key.clone());
             entries.push(Entry {
                 id,
                 desktop_id: Some(desktop_id.clone()),
-                name: app.map_or_else(|| fallback_app_name(&key), |app| app.name.clone()),
+                icon_names: app.map_or_else(Vec::new, |app| app.icon_names.clone()),
+                name,
                 windows: windows_by_app.remove(&key).unwrap_or_default(),
                 launcher: false,
             });
         }
 
-        let mut running_keys = HashSet::new();
-        for (_, app_id) in &self.running_apps {
-            let key = app_key(app_id);
-            if pinned_keys.contains(&key) || !running_keys.insert(key.clone()) {
+        for (key, app_id, app) in running {
+            if pinned_keys.contains(&key) {
                 continue;
             }
-            let app = self.applications.iter().find(|app| app_key(&app.id) == key);
             entries.push(Entry {
                 id: app.map_or_else(|| app_id.clone(), |app| app.id.clone()),
                 desktop_id: app.map(|app| app.id.clone()),
+                icon_names: app.map_or_else(Vec::new, |app| app.icon_names.clone()),
                 name: app.map_or_else(|| app_id.clone(), |app| app.name.clone()),
                 windows: windows_by_app.remove(&key).unwrap_or_default(),
                 launcher: false,
@@ -317,16 +429,20 @@ fn canonical_app_id(id: &str) -> String {
 }
 
 fn app_key(id: &str) -> String {
-    canonical_app_id(id).to_ascii_lowercase()
+    canonical_app_id(id)
+        .to_ascii_lowercase()
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .collect()
 }
 
 fn fallback_app_name(key: &str) -> String {
-    match key {
-        "org.gnome.nautilus" => "Files".into(),
-        "google-chrome" => "Google Chrome".into(),
+    match app_key(key).as_str() {
+        "orggnomenautilus" => "Files".into(),
+        "googlechrome" => "Google Chrome".into(),
         "vscode" => "Visual Studio Code".into(),
         "alacritty" => "Terminal".into(),
-        "ferron-settings-cpui" => "Settings".into(),
+        "ferronsettingscpui" => "Settings".into(),
         _ => key.strip_suffix(".desktop").unwrap_or(key).to_owned(),
     }
 }
@@ -1035,10 +1151,16 @@ fn draw(
                     Color(0xff000000 | c),
                 );
             }
-        } else if matches!(entry.id.as_str(), "ferron-settings-cpui" | "ferron-settings-cpui.desktop") {
+        } else if matches!(
+            entry.id.as_str(),
+            "ferron-settings-cpui" | "ferron-settings-cpui.desktop"
+        ) {
             cv.fill_rounded_rect(bounds, r, Color::rgb(199, 204, 216));
             settings::draw_tinted_svg(cv, svgs, GEAR, x, y, size, Color::rgb(67, 75, 91));
-        } else if let Some(pixels) = apps.icons.get_or_load(&entry.id, size as u32, r) {
+        } else if let Some(pixels) =
+            apps.icons
+                .get_or_load_with_names(&entry.id, &entry.icon_names, size as u32, r)
+        {
             cv.blit_premul(x, y, size, size, pixels);
         } else {
             cv.fill_rounded_rect(bounds, r, Color::rgb(68, 110, 182));
@@ -1266,18 +1388,68 @@ mod tests {
         assert!(DockSettings::parse("pin = ../firefox.desktop\n").is_err());
     }
 
+    fn application(id: &str, executable: &str) -> ApplicationInfo {
+        ApplicationInfo {
+            id: format!("{id}.desktop"),
+            name: id.into(),
+            description: String::new(),
+            executable: executable.into(),
+            startup_wm_class: None,
+            icon_names: vec![format!("{id}-icon")],
+            keywords: Vec::new(),
+            categories: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn installing_rustyfiles_updates_running_windows_and_groups_the_pin() {
+        let mut apps = Apps::default();
+        apps.update(Windows {
+            apps: vec![
+                (17, "com.rustyfiles.linux".into()),
+                (18, "rustyfiles".into()),
+            ],
+            ..Default::default()
+        });
+        apps.replace_catalog(vec![application("rustyfiles", "/usr/bin/rustyfiles")]);
+        let entry = apps.entries.last().unwrap();
+        assert_eq!(entry.desktop_id.as_deref(), Some("rustyfiles.desktop"));
+        assert_eq!(entry.windows, vec![17, 18]);
+        assert_eq!(entry.icon_names, ["rustyfiles-icon"]);
+        apps.set_pinned_apps(&["rustyfiles.desktop".into()]);
+        assert_eq!(apps.entries.len(), 2);
+        assert_eq!(apps.entries[1].windows, vec![17, 18]);
+    }
+
+    #[test]
+    fn catalog_resolves_classes_and_skips_ambiguous_wrappers() {
+        let mut a = application("one", "/bin/wrapper");
+        a.startup_wm_class = Some("ExampleWindow".into());
+        let c = Catalog::new(vec![
+            a,
+            application("two", "/bin/wrapper"),
+            application("org.example.Editor", "/bin/edit"),
+        ]);
+        assert_eq!(c.resolve("examplewindow").unwrap().id, "one.desktop");
+        assert_eq!(c.resolve("edit").unwrap().id, "org.example.Editor.desktop");
+        assert!(c.resolve("wrapper").is_none());
+        assert!(c.resolve("org.example.unknown").is_none());
+    }
+
     #[test]
     fn running_desktop_apps_are_ordered_after_pins() {
         let mut apps = Apps::default();
         apps.pinned_apps.push("org.mozilla.firefox.desktop".into());
-        apps.applications.push(ApplicationInfo {
+        apps.replace_catalog(vec![ApplicationInfo {
             id: "org.mozilla.firefox.desktop".into(),
             name: "Firefox".into(),
             description: String::new(),
             executable: "firefox".into(),
+            startup_wm_class: None,
+            icon_names: Vec::new(),
             keywords: Vec::new(),
             categories: Vec::new(),
-        });
+        }]);
         apps.update(Windows {
             apps: vec![(27, "firefox".into()), (31, "other".into())],
             ..Default::default()
@@ -1296,6 +1468,7 @@ mod tests {
         assert!(firefox < other);
         assert_eq!(apps.entries[firefox].windows, vec![27]);
     }
+
     #[test]
     fn terminal_rows_target_individual_windows() {
         let mut apps = Apps::default();

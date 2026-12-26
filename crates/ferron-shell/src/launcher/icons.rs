@@ -2,15 +2,23 @@ use std::collections::HashMap;
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use ferron_ui::gfx::{clip_premul_rounded, render_svg_cover_argb_premul};
 use image::imageops::{self, FilterType};
 
 #[derive(Default)]
 pub struct AppIconCache {
-    icon_paths: HashMap<String, Option<PathBuf>>,
+    icon_paths: HashMap<String, CachedIconPath>,
     rasterized: HashMap<(String, u32), Option<Vec<u32>>>,
 }
+
+struct CachedIconPath {
+    path: Option<PathBuf>,
+    checked_at: Instant,
+}
+
+const MISSING_ICON_RETRY: Duration = Duration::from_secs(3);
 
 impl AppIconCache {
     pub(crate) fn retain(&mut self, keep: impl Fn(&str) -> bool) {
@@ -20,25 +28,58 @@ impl AppIconCache {
     /// Returns a cached premultiplied ARGB buffer (`size × size`) rendered with cover fit
     /// and rounded corners for `desktop_id`, or `None` if no icon file could be resolved.
     pub fn get_or_load(&mut self, desktop_id: &str, size: u32, radius: f32) -> Option<&[u32]> {
+        self.get_or_load_with_names(desktop_id, &[], size, radius)
+    }
+
+    pub fn get_or_load_with_names(
+        &mut self,
+        desktop_id: &str,
+        icon_names: &[String],
+        size: u32,
+        radius: f32,
+    ) -> Option<&[u32]> {
         if size == 0 || desktop_id.is_empty() {
             return None;
         }
         let key = (desktop_id.to_owned(), size);
         if !self.rasterized.contains_key(&key) {
-            let path = self.resolve_path(desktop_id).cloned();
-            let pixels = path.and_then(|p| rasterize_cover_icon(&p, size, radius));
-            self.rasterized.insert(key.clone(), pixels);
+            let path = self.resolve_path(desktop_id, icon_names);
+            if let Some(path) = path {
+                if let Some(pixels) = rasterize_cover_icon(&path, size, radius) {
+                    self.rasterized.insert(key.clone(), Some(pixels));
+                }
+            }
         }
         self.rasterized.get(&key).and_then(|opt| opt.as_deref())
     }
 
-    fn resolve_path(&mut self, desktop_id: &str) -> Option<&PathBuf> {
-        if !self.icon_paths.contains_key(desktop_id) {
-            let found = find_desktop_icon_name(desktop_id)
-                .and_then(|icon_name| resolve_icon_file(&icon_name));
-            self.icon_paths.insert(desktop_id.to_owned(), found);
+    fn resolve_path(&mut self, desktop_id: &str, icon_names: &[String]) -> Option<PathBuf> {
+        let should_refresh =
+            self.icon_paths
+                .get(desktop_id)
+                .is_none_or(|cached| match &cached.path {
+                    Some(path) => !path.is_file(),
+                    None => cached.checked_at.elapsed() >= MISSING_ICON_RETRY,
+                });
+        if should_refresh {
+            let found = icon_names
+                .iter()
+                .find_map(|name| resolve_icon_file(name))
+                .or_else(|| {
+                    find_desktop_icon_name(desktop_id)
+                        .and_then(|icon_name| resolve_icon_file(&icon_name))
+                });
+            self.icon_paths.insert(
+                desktop_id.to_owned(),
+                CachedIconPath {
+                    path: found,
+                    checked_at: Instant::now(),
+                },
+            );
         }
-        self.icon_paths.get(desktop_id).and_then(|opt| opt.as_ref())
+        self.icon_paths
+            .get(desktop_id)
+            .and_then(|cached| cached.path.clone())
     }
 }
 
@@ -93,7 +134,7 @@ fn rasterize_cover_icon(path: &Path, size: u32, radius: f32) -> Option<Vec<u32>>
     Some(pixels)
 }
 
-fn xdg_data_dirs() -> Vec<PathBuf> {
+pub(crate) fn xdg_data_dirs() -> Vec<PathBuf> {
     let mut dirs = Vec::new();
     if let Some(data_home) = env::var_os("XDG_DATA_HOME").filter(|v| !v.is_empty()) {
         dirs.push(PathBuf::from(data_home));
@@ -173,13 +214,32 @@ fn parse_icon_from_desktop(path: &Path) -> Option<String> {
 }
 
 fn resolve_icon_file(icon_name: &str) -> Option<PathBuf> {
+    let icon_name = icon_name.strip_prefix("file://").unwrap_or(icon_name);
     let direct = Path::new(icon_name);
     if direct.is_absolute() && direct.is_file() {
         return Some(direct.to_path_buf());
     }
+    let icon_name = icon_name_stem(icon_name);
 
     let data_dirs = xdg_data_dirs();
-    let themes = ["hicolor", "Adwaita", "Papirus", "breeze", "AdwaitaLegacy"];
+    let mut themes = vec![
+        "hicolor".to_owned(),
+        "Adwaita".to_owned(),
+        "Papirus".to_owned(),
+        "breeze".to_owned(),
+        "AdwaitaLegacy".to_owned(),
+    ];
+    for base in &data_dirs {
+        if let Ok(entries) = fs::read_dir(base.join("icons")) {
+            themes.extend(entries.flatten().filter_map(|entry| {
+                let path = entry.path();
+                (path.is_dir()).then(|| entry.file_name().to_string_lossy().into_owned())
+            }));
+        }
+    }
+    themes.sort();
+    themes.dedup();
+    themes.sort_by_key(|theme| if theme == "hicolor" { 0 } else { 1 });
     let size_dirs = [
         "scalable/apps",
         "256x256/apps",
@@ -196,7 +256,7 @@ fn resolve_icon_file(icon_name: &str) -> Option<PathBuf> {
 
     for base in &data_dirs {
         let icons_dir = base.join("icons");
-        for theme in themes {
+        for theme in &themes {
             let theme_dir = icons_dir.join(theme);
             if !theme_dir.is_dir() {
                 continue;
@@ -224,19 +284,29 @@ fn resolve_icon_file(icon_name: &str) -> Option<PathBuf> {
         }
     }
 
-    let pixmaps = Path::new("/usr/share/pixmaps");
-    for ext in exts {
-        let candidate = pixmaps.join(format!("{icon_name}.{ext}"));
-        if candidate.is_file() {
-            return Some(candidate);
+    for base in &data_dirs {
+        let pixmaps = base.join("pixmaps");
+        for ext in exts {
+            let candidate = pixmaps.join(format!("{icon_name}.{ext}"));
+            if candidate.is_file() {
+                return Some(candidate);
+            }
         }
-    }
-    let exact_pixmap = pixmaps.join(icon_name);
-    if exact_pixmap.is_file() {
-        return Some(exact_pixmap);
+        let exact_pixmap = pixmaps.join(icon_name);
+        if exact_pixmap.is_file() {
+            return Some(exact_pixmap);
+        }
     }
 
     None
+}
+
+fn icon_name_stem(icon_name: &str) -> &str {
+    icon_name
+        .strip_suffix(".svg")
+        .or_else(|| icon_name.strip_suffix(".png"))
+        .or_else(|| icon_name.strip_suffix(".webp"))
+        .unwrap_or(icon_name)
 }
 
 #[cfg(test)]
@@ -270,5 +340,47 @@ mod tests {
         // Center pixel should be opaque red, corner pixel clipped transparent.
         assert_eq!((pixels[12 * 24 + 12] >> 24) & 0xFF, 255);
         assert_eq!((pixels[0] >> 24) & 0xFF, 0);
+    }
+
+    #[test]
+    fn missing_icon_paths_are_retried_after_installation() {
+        let path = env::temp_dir().join(format!("ferron_retry_icon_{}.svg", std::process::id()));
+        fs::write(
+            &path,
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10" fill="#ff0000"/></svg>"##,
+        )
+        .unwrap();
+
+        let mut cache = AppIconCache::default();
+        cache.icon_paths.insert(
+            "new-app.desktop".into(),
+            CachedIconPath {
+                path: None,
+                checked_at: Instant::now() - MISSING_ICON_RETRY,
+            },
+        );
+        let found = cache.resolve_path("new-app.desktop", &[path.to_string_lossy().into_owned()]);
+        let _ = fs::remove_file(&path);
+
+        assert_eq!(found.as_deref(), Some(path.as_path()));
+    }
+
+    #[test]
+    fn icon_name_extensions_are_removed_before_theme_lookup() {
+        assert_eq!(icon_name_stem("app-icon.svg"), "app-icon");
+        assert_eq!(icon_name_stem("app-icon.png"), "app-icon");
+        assert_eq!(icon_name_stem("app-icon"), "app-icon");
+    }
+
+    #[test]
+    fn installed_rustyfiles_icon_resolves_and_rasterizes() {
+        if !Path::new("/usr/share/applications/rustyfiles.desktop").is_file() {
+            return;
+        }
+
+        let icon_name = find_desktop_icon_name("rustyfiles.desktop").unwrap();
+        let path = resolve_icon_file(&icon_name).unwrap();
+        let pixels = rasterize_cover_icon(&path, 32, 7.0).unwrap();
+        assert!(pixels.iter().any(|pixel| pixel >> 24 != 0));
     }
 }

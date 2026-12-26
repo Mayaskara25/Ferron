@@ -48,6 +48,7 @@ pub struct LauncherItem {
     pub subtitle: String,
     pub path: Option<PathBuf>,
     pub executable: String,
+    pub icon_names: Vec<String>,
     pub keywords: Vec<String>,
     pub categories: Vec<String>,
 }
@@ -66,6 +67,7 @@ impl LauncherItem {
             subtitle,
             path: None,
             executable: app.executable,
+            icon_names: app.icon_names,
             keywords: app.keywords,
             categories: app.categories,
         }
@@ -86,6 +88,7 @@ impl LauncherItem {
             subtitle,
             path: Some(path),
             executable: String::new(),
+            icon_names: Vec::new(),
             keywords: Vec::new(),
             categories: Vec::new(),
         }
@@ -816,6 +819,7 @@ mod tests {
             name: name.to_owned(),
             description: String::new(),
             executable: executable.to_owned(),
+            icon_names: Vec::new(),
             keywords: Vec::new(),
             categories: Vec::new(),
         }))

@@ -947,7 +947,8 @@ pub fn run(
         DockSettings::default()
     });
     let (dock_settings_tx, dock_settings_rx) = channel::channel();
-    dock::watch_settings(dock_settings_tx);
+    let (catalog_tx, catalog_rx) = channel::channel();
+    dock::watch_settings(dock_settings_tx, catalog_tx);
     let audio_state = AudioBackend::get().ok();
     let mut app = ShellApp {
         conn: conn.clone(),
@@ -1007,6 +1008,17 @@ pub fn run(
             }
         })
         .expect("failed to insert quick controls channel");
+
+    loop_handle
+        .insert_source(catalog_rx, |event, _, app| {
+            if let ChannelEvent::Msg(applications) = event {
+                app.dock_apps.replace_catalog(applications);
+                for bar in app.bars.values_mut() {
+                    bar.dock.dirty = true;
+                }
+            }
+        })
+        .expect("failed to insert application catalog channel");
 
     loop_handle
         .insert_source(dock_settings_rx, |event, _, app| {
