@@ -1,0 +1,36 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    env:
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_PROFILE_TEST_DEBUG: 0
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config clang libclang-dev cmake \
+            libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev libpulse-dev libpam0g-dev \
+            libsystemd-dev libfontconfig-dev libfreetype-dev libdbus-1-dev libglib2.0-dev \
+            libudev-dev libinput-dev libgbm-dev libegl-dev libvulkan-dev libasound2-dev \
+            libssl-dev libzstd-dev libx11-xcb-dev libxcb1-dev libpipewire-0.3-dev \
+            libspa-0.2-dev libseat-dev
+
+      - name: Install Rust
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+
+      # test_get_battery needs a running UPower service with a battery to report.
+      - name: Test the root workspace
+        run: cargo test --workspace --locked -- --skip test_get_battery
