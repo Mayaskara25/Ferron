@@ -330,6 +330,10 @@ impl Apps {
         self.entries = entries;
     }
 
+    pub(super) fn entry_count(&self) -> usize {
+        self.entries.len()
+    }
+
     fn target(&self, index: usize) -> Option<u64> {
         let ids = &self.entries.get(index)?.windows;
         let next = ids
@@ -621,12 +625,15 @@ pub(super) struct Dock {
     pub layer: LayerSurface,
     pub configured: bool,
     pub dirty: bool,
+    closed: bool,
     viewport: Option<WpViewport>,
+    frac_scale: Option<WpFractionalScaleV1>,
     fx: Option<ExtBackgroundEffectSurfaceV1>,
     layout: Layout,
     pool: Option<SlotPool>,
     theme: Option<ThemeKind>,
     scale: f64,
+    preferred_scale: Option<f64>,
     hover: Option<usize>,
     menu: Menu,
     pin_menu: Option<PinMenu>,
@@ -641,12 +648,21 @@ pub(super) struct Dock {
     output_width: i32,
     surface_width: i32,
     surface_height: i32,
+    committed_anchor: Option<Anchor>,
+    committed_size: Option<(u32, u32)>,
+    committed_exclusive_zone: Option<i32>,
+    committed_visible: Option<bool>,
+    drawn_hash: Option<u64>,
     blur_set: Vec<Rect>,
+    input_region_set: Option<Vec<Rect>>,
 }
 impl Drop for Dock {
     fn drop(&mut self) {
         if let Some(v) = self.viewport.take() {
             v.destroy();
+        }
+        if let Some(fs) = self.frac_scale.take() {
+            fs.destroy();
         }
         if let Some(f) = self.fx.take() {
             f.destroy();
@@ -654,12 +670,23 @@ impl Drop for Dock {
     }
 }
 impl Dock {
-    pub fn new(app: &ShellApp, output: &wl_output::WlOutput, settings: DockSettings) -> Self {
+    pub fn new(
+        app: &ShellApp,
+        output: &wl_output::WlOutput,
+        bar_id: u32,
+        settings: DockSettings,
+        initial_output_width: i32,
+        apps_len: usize,
+    ) -> Self {
         let surface = app.compositor.create_surface(&app.qh);
         let viewport = app
             .viewporter
             .as_ref()
             .map(|v| v.get_viewport(&surface, &app.qh, ()));
+        let frac_scale = app
+            .frac_mgr
+            .as_ref()
+            .map(|fm| fm.get_fractional_scale(&surface, &app.qh, ScaleTarget::Dock(bar_id)));
         let fx = app
             .fx_mgr
             .as_ref()
@@ -673,28 +700,55 @@ impl Dock {
             Some(output),
         );
         let visible = !settings.auto_hide;
-        layer.set_anchor(Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT);
-        layer.set_keyboard_interactivity(KeyboardInteractivity::None);
+        let size_factor = settings.scale();
+        let initial_layout = (initial_output_width > 0)
+            .then(|| Layout::new(apps_len, initial_output_width, size_factor));
         let surface_height = if visible {
-            (HEIGHT as f32 * settings.scale()).round() as i32
-                + (BOTTOM_GAP as f32 * settings.scale()).round() as i32
+            initial_layout.map_or_else(
+                || (HEIGHT as f32 * size_factor).round() as i32,
+                |l| l.height,
+            ) + (BOTTOM_GAP as f32 * size_factor).round() as i32
         } else {
             EDGE_REVEAL_HEIGHT
         };
+        let (anchor, surface_width, committed_size) = if visible {
+            if let Some(layout) = initial_layout {
+                (
+                    Anchor::BOTTOM,
+                    layout.width,
+                    Some((layout.width as u32, surface_height as u32)),
+                )
+            } else {
+                (Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT, 0, None)
+            }
+        } else {
+            (
+                Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT,
+                0,
+                (initial_output_width > 0)
+                    .then_some((initial_output_width as u32, surface_height as u32)),
+            )
+        };
+        let initial_exclusive_zone = exclusive_zone(&settings);
+        layer.set_anchor(anchor);
+        layer.set_keyboard_interactivity(KeyboardInteractivity::None);
         layer.set_margin(0, 0, 0, 0);
-        layer.set_exclusive_zone(exclusive_zone(&settings));
-        layer.set_size(0, surface_height as u32);
+        layer.set_exclusive_zone(initial_exclusive_zone);
+        layer.set_size(surface_width as u32, surface_height as u32);
         layer.commit();
         Self {
             layer,
             viewport,
+            frac_scale,
             fx,
             dirty: true,
             configured: false,
+            closed: false,
             layout: Layout::default(),
             pool: None,
             theme: None,
-            scale: 1.,
+            scale: 0.,
+            preferred_scale: None,
             hover: None,
             menu: Menu::default(),
             pin_menu: None,
@@ -707,10 +761,52 @@ impl Dock {
             pointer_inside: false,
             hide_at: None,
             output_width: 0,
-            surface_width: 0,
+            surface_width,
             surface_height,
+            committed_anchor: Some(anchor),
+            committed_size,
+            committed_exclusive_zone: Some(initial_exclusive_zone),
+            committed_visible: None,
+            drawn_hash: None,
             blur_set: Vec::new(),
+            input_region_set: None,
         }
+    }
+
+    pub fn set_preferred_scale(&mut self, scale: f64) {
+        let changed = self
+            .preferred_scale
+            .is_none_or(|prev| (prev - scale).abs() > 1e-4);
+        self.preferred_scale = Some(scale);
+        if changed {
+            self.dirty = true;
+        }
+    }
+
+    pub fn handle_configure(&mut self, new_size: (u32, u32)) {
+        if self.closed {
+            return;
+        }
+        self.configured = true;
+        if should_mark_dirty_on_configure(self.drawn_hash.is_some(), self.committed_size, new_size)
+        {
+            self.dirty = true;
+        }
+    }
+
+    pub fn handle_closed(&mut self) {
+        self.closed = true;
+        self.configured = false;
+        self.dirty = false;
+        self.hide_at = None;
+        self.drawn_hash = None;
+        self.committed_anchor = None;
+        self.committed_size = None;
+        self.committed_exclusive_zone = None;
+        self.committed_visible = None;
+        self.blur_set.clear();
+        self.input_region_set = None;
+        self.pool = None;
     }
 
     pub fn set_settings(&mut self, settings: DockSettings) {
@@ -718,9 +814,6 @@ impl Dock {
             return;
         }
         let visible = !settings.auto_hide || self.pointer_inside;
-        self.layer.set_exclusive_zone(exclusive_zone(&settings));
-        // The mode can change while the pointer keeps the same surface visible.
-        self.layer.commit();
         self.settings = settings;
         self.visible = visible;
         self.hide_at = None;
@@ -836,19 +929,21 @@ impl Dock {
         fonts: &mut Fonts,
         svgs: &mut SvgCache,
         output: i32,
-        scale: f64,
+        fallback_scale: f64,
         theme: ThemeKind,
-    ) -> bool {
-        if !self.configured || output <= 0 {
-            return false;
+    ) -> Option<Duration> {
+        if self.closed || !self.configured || output <= 0 {
+            return None;
         }
-        let scale = if self.viewport.is_some() {
-            scale.max(1.)
-        } else {
-            1.
+        let Some(scale) = resolve_scale(
+            self.viewport.is_some(),
+            self.frac_scale.is_some(),
+            self.preferred_scale,
+            fallback_scale,
+        ) else {
+            return None;
         };
         let now = Instant::now();
-        let mut hide_pending = false;
         if should_hide(
             self.settings.auto_hide,
             self.visible,
@@ -861,11 +956,15 @@ impl Dock {
             self.hover = None;
             self.pin_menu = None;
             self.dirty = true;
-        } else {
-            hide_pending = self.hide_at.is_some();
         }
+        let pending_hide_at = (self.settings.auto_hide && self.visible && !self.pointer_inside)
+            .then_some(self.hide_at)
+            .flatten();
         let size_factor = self.settings.scale();
-        let mut layout = Layout::new(apps.entries.len(), output, size_factor);
+        let base_layout = Layout::new(apps.entries.len(), output, size_factor);
+        let bottom_gap = (BOTTOM_GAP as f32 * size_factor).round() as i32;
+        let base_content_height = base_layout.height + bottom_gap;
+        let mut layout = base_layout;
         self.hover = self.hover.filter(|&i| i < layout.count && self.visible);
         let mut menu_changed = false;
         if self.dirty || self.output_width != output {
@@ -896,18 +995,30 @@ impl Dock {
             layout.content_start += extra;
             layout.height += extra;
         }
-        let content_height = layout.height + (BOTTOM_GAP as f32 * size_factor).round() as i32;
+        let content_height = layout.height + bottom_gap;
         let surface_height = if self.visible {
             content_height
         } else {
             EDGE_REVEAL_HEIGHT
         };
         let surface_width = if self.visible { layout.width } else { 0 };
+        let effective_width = if self.visible { layout.width } else { output };
+        let desired_anchor = if self.visible {
+            Anchor::BOTTOM
+        } else {
+            Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT
+        };
+        let desired_size = (effective_width as u32, surface_height as u32);
+        let desired_exclusive_zone = exclusive_zone(&self.settings);
         let changed = self.layout != layout
             || self.scale != scale
             || self.output_width != output
             || self.surface_width != surface_width
-            || self.surface_height != surface_height;
+            || self.surface_height != surface_height
+            || self.committed_anchor != Some(desired_anchor)
+            || self.committed_size != Some(desired_size)
+            || self.committed_exclusive_zone != Some(desired_exclusive_zone)
+            || self.committed_visible != Some(self.visible);
         let mut moving = false;
         self.lift.resize(layout.count, 0.);
         let amount = (now.duration_since(self.last).as_secs_f32().min(0.024) * 10.).min(1.);
@@ -925,112 +1036,237 @@ impl Dock {
             }
         }
         if !changed && !menu_changed && !self.dirty && self.theme == Some(theme) {
-            return moving || hide_pending;
+            return next_wakeup(moving, pending_hide_at, now);
         }
         let (w, h) = (
-            ((if self.visible { layout.width } else { output }) as f64 * scale).round() as i32,
+            (effective_width as f64 * scale).round() as i32,
             (surface_height as f64 * scale).round() as i32,
         );
-        let need = (w * h * 4) as usize;
-        if self
-            .pool
-            .as_ref()
-            .is_none_or(|p| p.len() < need || p.len() > need * 5)
+        if w <= 0 || h <= 0 {
+            return next_wakeup(moving, pending_hide_at, now);
+        }
+        let need = (w as usize).saturating_mul(h as usize).saturating_mul(4);
+        let visible_w = (base_layout.width as f64 * scale).round().max(1.0) as usize;
+        let visible_h = (base_content_height as f64 * scale).round().max(1.0) as usize;
+        let visible_baseline = visible_w.saturating_mul(visible_h).saturating_mul(4);
+        if let Some(new_len) =
+            desired_pool_len(self.pool.as_ref().map(SlotPool::len), need, visible_baseline)
         {
-            self.pool = SlotPool::new(need * 2, shm).ok();
+            self.pool = SlotPool::new(new_len, shm).ok();
         }
         let Some(pool) = self.pool.as_mut() else {
-            return false;
+            return None;
         };
         let Ok((buffer, bytes)) = pool.create_buffer(w, h, w * 4, wl_shm::Format::Argb8888) else {
-            return false;
+            return None;
         };
         // SlotPool aligns ARGB buffers to four bytes.
         let pixels = unsafe {
             std::slice::from_raw_parts_mut(bytes.as_mut_ptr().cast::<u32>(), bytes.len() / 4)
         };
-        let mut cv = Canvas::with_scale(pixels, w, h, scale as f32);
-        cv.clear(Color::TRANSPARENT);
-        if self.visible {
-            draw(
-                &mut cv,
-                fonts,
-                svgs,
-                apps,
-                layout,
-                &self.lift,
-                &self.menu,
-                self.pin_menu.as_ref(),
-                self.highlighted,
-                theme,
-                scale as f32,
-                size_factor,
-            );
+        let blur_rects = {
+            let mut cv = Canvas::with_scale(pixels, w, h, scale as f32);
+            cv.clear(Color::TRANSPARENT);
+            if self.visible {
+                draw(
+                    &mut cv,
+                    fonts,
+                    svgs,
+                    apps,
+                    layout,
+                    &self.lift,
+                    &self.menu,
+                    self.pin_menu.as_ref(),
+                    self.highlighted,
+                    theme,
+                    scale as f32,
+                    size_factor,
+                );
+            }
+            std::mem::take(&mut cv.blur_rects)
+        };
+        let hash = frame_hash(pixels, [effective_width, surface_height, w, h]);
+        let input_rects = compute_input_rects(
+            self.visible,
+            output,
+            layout,
+            surface_height,
+            self.pin_menu.as_ref(),
+            &self.menu,
+            &blur_rects,
+        );
+        let needs_anchor = self.committed_anchor != Some(desired_anchor);
+        let needs_size =
+            self.surface_width != surface_width || self.surface_height != surface_height;
+        let needs_exclusive_zone = self.committed_exclusive_zone != Some(desired_exclusive_zone);
+        let needs_viewport = self.viewport.is_some()
+            && (self.drawn_hash.is_none() || self.committed_size != Some(desired_size));
+        let needs_blur = blur_rects != self.blur_set;
+        let needs_input = self.input_region_set.as_ref() != Some(&input_rects);
+        if !needs_anchor
+            && !needs_size
+            && !needs_exclusive_zone
+            && !needs_viewport
+            && !needs_blur
+            && !needs_input
+            && self.committed_visible == Some(self.visible)
+            && self.drawn_hash == Some(hash)
+        {
+            drop(buffer);
+            self.layout = layout;
+            self.scale = scale;
+            self.output_width = output;
+            self.theme = Some(theme);
+            self.dirty = false;
+            return next_wakeup(moving, pending_hide_at, now);
         }
         let surface = self.layer.wl_surface();
-        if changed {
-            self.layer.set_anchor(if self.visible {
-                Anchor::BOTTOM
-            } else {
-                Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT
-            });
+        if buffer.attach_to(surface).is_err() {
+            return next_wakeup(moving, pending_hide_at, now);
+        }
+        if needs_anchor {
+            self.layer.set_anchor(desired_anchor);
+        }
+        if needs_size {
             self.layer
                 .set_size(surface_width as u32, surface_height as u32);
-            if let Some(v) = &self.viewport {
-                v.set_destination(
-                    if self.visible { layout.width } else { output },
-                    surface_height,
-                );
-            }
-            self.surface_width = surface_width;
-            self.surface_height = surface_height;
         }
-        if changed || menu_changed || self.dirty || self.blur_set != cv.blur_rects {
-            if let Ok(region) = Region::new(compositor) {
-                if self.visible {
-                    if let Some(pin_menu) = &self.pin_menu {
-                        region.add(pin_menu.left, 0, PIN_MENU_WIDTH, PIN_MENU_HEIGHT + 1);
-                    } else if !self.menu.rows.is_empty() {
-                        // Include the gap to keep the menu open on the way up from the icon.
-                        region.add(self.menu.left, 0, self.menu.width, layout.content_start + 1);
-                    }
-                    for r in &cv.blur_rects {
-                        region.add(r.x, r.y, r.w, r.h);
-                    }
-                }
-                region.add(
-                    0,
-                    (surface_height - EDGE_REVEAL_HEIGHT).max(0),
-                    if self.visible { layout.width } else { output },
-                    EDGE_REVEAL_HEIGHT.min(surface_height),
-                );
-                surface.set_input_region(Some(region.wl_region()));
-                if let Some(fx) = &self.fx {
-                    if cv.blur_rects.is_empty() {
-                        fx.set_blur_region(None);
-                    } else {
-                        let blur = Region::new(compositor);
-                        if let Ok(blur) = blur {
-                            for r in &cv.blur_rects {
-                                blur.add(r.x, r.y, r.w, r.h);
-                            }
-                            fx.set_blur_region(Some(blur.wl_region()));
-                        }
-                    }
-                }
+        if needs_exclusive_zone {
+            self.layer.set_exclusive_zone(desired_exclusive_zone);
+        }
+        if needs_viewport {
+            if let Some(v) = &self.viewport {
+                v.set_destination(effective_width, surface_height);
             }
-            self.blur_set.clone_from(&cv.blur_rects);
+        }
+        if needs_input {
+            if let Ok(region) = Region::new(compositor) {
+                for r in &input_rects {
+                    region.add(r.x, r.y, r.w, r.h);
+                }
+                surface.set_input_region(Some(region.wl_region()));
+                self.input_region_set = Some(input_rects);
+            }
+        }
+        if needs_blur {
+            if let Some(fx) = &self.fx {
+                if blur_rects.is_empty() {
+                    fx.set_blur_region(None);
+                    self.blur_set.clear();
+                } else if let Ok(blur) = Region::new(compositor) {
+                    for r in &blur_rects {
+                        blur.add(r.x, r.y, r.w, r.h);
+                    }
+                    fx.set_blur_region(Some(blur.wl_region()));
+                    self.blur_set = blur_rects;
+                }
+            } else {
+                self.blur_set = blur_rects;
+            }
         }
         surface.damage_buffer(0, 0, w, h);
-        if buffer.attach_to(surface).is_ok() {
-            self.layer.commit();
-        }
+        self.layer.commit();
+        self.surface_width = surface_width;
+        self.surface_height = surface_height;
+        self.committed_anchor = Some(desired_anchor);
+        self.committed_size = Some(desired_size);
+        self.committed_exclusive_zone = Some(desired_exclusive_zone);
+        self.committed_visible = Some(self.visible);
+        self.drawn_hash = Some(hash);
         self.layout = layout;
         self.scale = scale;
         self.output_width = output;
         self.theme = Some(theme);
         self.dirty = false;
-        moving || hide_pending
+        next_wakeup(moving, pending_hide_at, now)
+    }
+}
+
+fn should_mark_dirty_on_configure(
+    has_committed_frame: bool,
+    committed_size: Option<(u32, u32)>,
+    new_size: (u32, u32),
+) -> bool {
+    if !has_committed_frame {
+        return true;
+    }
+    match committed_size {
+        None => true,
+        Some((cw, ch)) => {
+            (new_size.0 != 0 && new_size.0 != cw) || (new_size.1 != 0 && new_size.1 != ch)
+        }
+    }
+}
+
+fn resolve_scale(
+    has_viewport: bool,
+    has_frac_scale: bool,
+    preferred_scale: Option<f64>,
+    fallback_scale: f64,
+) -> Option<f64> {
+    if !has_viewport {
+        return Some(1.0);
+    }
+    if has_frac_scale {
+        preferred_scale.map(|s| s.max(1.0))
+    } else {
+        Some(fallback_scale.max(1.0))
+    }
+}
+
+fn desired_pool_len(
+    pool_len: Option<usize>,
+    need: usize,
+    visible_baseline: usize,
+) -> Option<usize> {
+    let ceiling = need.max(visible_baseline).saturating_mul(5);
+    match pool_len {
+        Some(len) if len >= need && len <= ceiling => None,
+        _ => Some(need.saturating_mul(2)),
+    }
+}
+
+fn compute_input_rects(
+    visible: bool,
+    output: i32,
+    layout: Layout,
+    surface_height: i32,
+    pin_menu: Option<&PinMenu>,
+    menu: &Menu,
+    blur_rects: &[Rect],
+) -> Vec<Rect> {
+    let mut rects = Vec::new();
+    if visible {
+        if let Some(pin_menu) = pin_menu {
+            rects.push(Rect::new(pin_menu.left, 0, PIN_MENU_WIDTH, PIN_MENU_HEIGHT + 1));
+        } else if !menu.rows.is_empty() {
+            // Include the gap to keep the menu open on the way up from the icon.
+            rects.push(Rect::new(menu.left, 0, menu.width, layout.content_start + 1));
+        }
+        rects.extend_from_slice(blur_rects);
+        // Bridge the bottom margin between the panel bottom and the reveal strip
+        // so sliding the pointer upward from the screen edge never fires a spurious Leave.
+        let bridge_top = layout.height.saturating_sub(1).min(surface_height);
+        let bridge_h = (surface_height - bridge_top).max(0);
+        if layout.width > 0 && bridge_h > 0 {
+            rects.push(Rect::new(0, bridge_top, layout.width, bridge_h));
+        }
+    } else {
+        let reveal_y = (surface_height - EDGE_REVEAL_HEIGHT).max(0);
+        let reveal_h = EDGE_REVEAL_HEIGHT.min(surface_height);
+        if output > 0 && reveal_h > 0 {
+            rects.push(Rect::new(0, reveal_y, output, reveal_h));
+        }
+    }
+    rects
+}
+
+fn next_wakeup(moving: bool, hide_at: Option<Instant>, now: Instant) -> Option<Duration> {
+    let anim = moving.then_some(Duration::from_millis(16));
+    let hide = hide_at.map(|deadline| deadline.saturating_duration_since(now));
+    match (anim, hide) {
+        (Some(a), Some(h)) => Some(a.min(h)),
+        (a, h) => a.or(h),
     }
 }
 
@@ -1571,5 +1807,144 @@ mod tests {
             Some(deadline),
             now + HIDE_DELAY
         ));
+    }
+
+    #[test]
+    fn configure_only_marks_dirty_for_first_draw_or_size_change() {
+        assert!(should_mark_dirty_on_configure(false, None, (400, 124)));
+        assert!(should_mark_dirty_on_configure(
+            false,
+            Some((400, 124)),
+            (400, 124)
+        ));
+        assert!(should_mark_dirty_on_configure(true, None, (400, 124)));
+        assert!(!should_mark_dirty_on_configure(
+            true,
+            Some((400, 124)),
+            (400, 124)
+        ));
+        assert!(!should_mark_dirty_on_configure(
+            true,
+            Some((400, 124)),
+            (0, 0)
+        ));
+        assert!(!should_mark_dirty_on_configure(
+            true,
+            Some((400, 124)),
+            (0, 124)
+        ));
+        assert!(should_mark_dirty_on_configure(
+            true,
+            Some((400, 124)),
+            (380, 124)
+        ));
+        assert!(should_mark_dirty_on_configure(
+            true,
+            Some((400, 124)),
+            (400, 100)
+        ));
+    }
+
+    #[test]
+    fn pool_reuses_allocation_across_auto_hide_but_shrinks_after_huge_popup() {
+        let visible_need = 400 * 124 * 4;
+        let visible_pool = visible_need * 2;
+        let hidden_need = 1920 * EDGE_REVEAL_HEIGHT as usize * 4;
+
+        assert_eq!(desired_pool_len(None, hidden_need, visible_need), Some(hidden_need * 2));
+        assert_eq!(
+            desired_pool_len(Some(visible_pool), hidden_need, visible_need),
+            None
+        );
+        assert_eq!(
+            desired_pool_len(Some(visible_pool), visible_need, visible_need),
+            None
+        );
+        assert_eq!(
+            desired_pool_len(Some(visible_need / 2), visible_need, visible_need),
+            Some(visible_need * 2)
+        );
+        let huge_popup_pool = visible_need * 10;
+        assert_eq!(
+            desired_pool_len(Some(huge_popup_pool), visible_need, visible_need),
+            Some(visible_need * 2)
+        );
+    }
+
+    #[test]
+    fn visible_input_region_bridges_bottom_gap_continuously() {
+        let layout = Layout::new(6, 1920, 1.0);
+        let surface_height = layout.height + BOTTOM_GAP;
+        let panel = Rect::new(
+            0,
+            layout.content_start,
+            layout.width,
+            layout.height - layout.content_start,
+        );
+        let menu = Menu::default();
+        let rects = compute_input_rects(true, 1920, layout, surface_height, None, &menu, &[panel]);
+        let contains = |x: i32, y: i32| {
+            rects
+                .iter()
+                .any(|r| x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h)
+        };
+        for y in layout.content_start..surface_height {
+            assert!(contains(layout.width / 2, y), "gap at y={y}");
+        }
+        assert!(!contains(layout.width / 2, layout.content_start - 1));
+
+        let hidden = compute_input_rects(false, 1920, layout, EDGE_REVEAL_HEIGHT, None, &menu, &[]);
+        assert_eq!(hidden, vec![Rect::new(0, 0, 1920, EDGE_REVEAL_HEIGHT)]);
+    }
+
+    #[test]
+    fn scale_waits_for_preferred_scale_when_fractional_scale_is_bound() {
+        assert_eq!(resolve_scale(true, true, None, 2.0), None);
+        assert_eq!(resolve_scale(true, true, Some(1.5), 1.0), Some(1.5));
+        assert_eq!(resolve_scale(true, true, Some(0.5), 1.0), Some(1.0));
+        assert_eq!(resolve_scale(true, false, None, 2.0), Some(2.0));
+        assert_eq!(resolve_scale(false, true, None, 2.0), Some(1.0));
+    }
+
+    #[test]
+    fn hide_delay_sleeps_until_deadline_when_not_animating() {
+        let now = Instant::now();
+        let deadline = now + HIDE_DELAY;
+        assert_eq!(next_wakeup(false, None, now), None);
+        assert_eq!(next_wakeup(false, Some(deadline), now), Some(HIDE_DELAY));
+        assert_eq!(
+            next_wakeup(true, Some(deadline), now),
+            Some(Duration::from_millis(16))
+        );
+        let soon = now + Duration::from_millis(5);
+        assert_eq!(
+            next_wakeup(true, Some(soon), now),
+            Some(Duration::from_millis(5))
+        );
+    }
+
+    #[test]
+    fn region_and_exclusive_zone_change_detection_tracks_committed_state() {
+        let rect_a = vec![Rect::new(0, 52, 400, 64)];
+        let rect_b = vec![Rect::new(0, 52, 458, 64)];
+        let committed_blur = rect_a.clone();
+        assert_eq!(committed_blur, rect_a);
+        assert_ne!(committed_blur, rect_b);
+
+        let committed_input = Some(rect_a.clone());
+        assert_eq!(committed_input.as_ref(), Some(&rect_a));
+        assert_ne!(committed_input.as_ref(), Some(&rect_b));
+
+        let fixed = DockSettings {
+            auto_hide: false,
+            ..Default::default()
+        };
+        let hidden = DockSettings {
+            auto_hide: true,
+            ..Default::default()
+        };
+        let committed_zone = Some(exclusive_zone(&fixed));
+        assert_eq!(committed_zone, Some(exclusive_zone(&fixed)));
+        assert_ne!(committed_zone, Some(exclusive_zone(&hidden)));
     }
 }

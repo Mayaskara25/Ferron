@@ -103,6 +103,38 @@ fn ferron_shell_menu_layer_enables_non_xray_blur() {
 }
 
 #[test]
+fn ferron_dock_layer_enables_non_xray_blur() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+
+    let layer = f.client(id).create_layer(None, Layer::Top, "ferron-dock");
+    let surface = layer.surface.clone();
+    layer.set_configure_props(LayerConfigureProps {
+        anchor: Some(Anchor::Bottom),
+        size: Some((400, 116)),
+        ..Default::default()
+    });
+    layer.commit();
+    f.roundtrip(id);
+
+    let layer = f.client(id).layer(&surface);
+    layer.attach_new_buffer();
+    layer.set_size(400, 116);
+    layer.ack_last_and_commit();
+    f.double_roundtrip(id);
+
+    let mapped = f
+        .ferron()
+        .mapped_layer_surfaces
+        .values()
+        .find(|mapped| mapped.surface().namespace() == "ferron-dock")
+        .unwrap();
+    assert_eq!(mapped.rules().background_effect.blur, Some(true));
+    assert_eq!(mapped.rules().background_effect.xray, Some(false));
+}
+
+#[test]
 fn margin_overflow() {
     let mut f = Fixture::new();
     f.add_output(1, (1920, 1080));

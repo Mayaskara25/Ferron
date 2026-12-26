@@ -67,7 +67,12 @@ use ferron_ui::gfx::{Canvas, Color, Rect, SvgCache};
 const BTN_LEFT: u32 = 0x110;
 const BTN_RIGHT: u32 = 0x111;
 const BTN_MIDDLE: u32 = 0x112;
-const POPUP_SCALE_ID: u32 = u32::MAX;
+#[derive(Clone, Copy)]
+enum ScaleTarget {
+    Bar(u32),
+    Dock(u32),
+    Popup,
+}
 
 pub struct BarSurface {
     dock: dock::Dock,
@@ -226,16 +231,30 @@ impl ShellApp {
             let frac_scale = self
                 .frac_mgr
                 .as_ref()
-                .map(|fm| fm.get_fractional_scale(surf, &self.qh, id));
+                .map(|fm| fm.get_fractional_scale(surf, &self.qh, ScaleTarget::Bar(id)));
             let fx = self
                 .fx_mgr
                 .as_ref()
                 .map(|mgr| mgr.get_background_effect(surf, &self.qh, ()));
+            let initial_output_width = self
+                .outputs
+                .info(&output)
+                .and_then(|info| info.logical_size)
+                .map(|(w, _)| w)
+                .unwrap_or(0);
+            let dock = dock::Dock::new(
+                self,
+                &output,
+                id,
+                self.dock_settings.clone(),
+                initial_output_width,
+                self.dock_apps.entry_count(),
+            );
 
             self.bars.insert(
                 id,
                 BarSurface {
-                    dock: dock::Dock::new(self, &output, self.dock_settings.clone()),
+                    dock,
                     output,
                     layer,
                     viewport,
@@ -514,7 +533,7 @@ impl ShellApp {
         let frac_scale = self
             .frac_mgr
             .as_ref()
-            .map(|fm| fm.get_fractional_scale(surf, &self.qh, POPUP_SCALE_ID));
+            .map(|fm| fm.get_fractional_scale(surf, &self.qh, ScaleTarget::Popup));
         let fx = self
             .fx_mgr
             .as_ref()
@@ -1248,9 +1267,8 @@ pub fn run(
     loop {
         let mut timeout = app.paint_osd();
         app.tick_center(&mut timeout);
-        let mut moving = false;
         for bar in app.bars.values_mut() {
-            moving |= bar.dock.paint(
+            if let Some(wait) = bar.dock.paint(
                 &mut app.dock_apps,
                 &app.shm,
                 &app.compositor,
@@ -1259,11 +1277,9 @@ pub fn run(
                 bar.w,
                 bar.scale,
                 app.theme,
-            );
-        }
-        if moving {
-            let frame = std::time::Duration::from_millis(16);
-            timeout = Some(timeout.unwrap_or(frame).min(frame));
+            ) {
+                timeout = Some(timeout.map_or(wait, |current| current.min(wait)));
+            }
         }
         app.flush_all();
         event_loop
@@ -1333,6 +1349,10 @@ impl LayerShellHandler for ShellApp {
             self.close_popup();
             return;
         }
+        if let Some(bar) = self.bars.values_mut().find(|b| &b.dock.layer == layer) {
+            bar.dock.handle_closed();
+            return;
+        }
         let id = self
             .bars
             .iter()
@@ -1352,8 +1372,7 @@ impl LayerShellHandler for ShellApp {
         _: u32,
     ) {
         if let Some(bar) = self.bars.values_mut().find(|b| &b.dock.layer == layer) {
-            bar.dock.configured = true;
-            bar.dock.dirty = true;
+            bar.dock.handle_configure(configure.new_size);
             return;
         }
         if let Some(osd) = self.osd.as_mut().filter(|o| &o.layer == layer) {
@@ -1560,6 +1579,12 @@ impl PointerHandler for ShellApp {
                                 .toggle_pin(&desktop_id, &mut self.dock_settings)
                             {
                                 eprintln!("Ferron dock: could not update pinned apps: {error}");
+                            } else {
+                                let settings = self.dock_settings.clone();
+                                for bar in self.bars.values_mut() {
+                                    bar.dock.set_settings(settings.clone());
+                                    bar.dock.dirty = true;
+                                }
                             }
                         }
                         click => self.dock_apps.activate(click),
@@ -1969,28 +1994,38 @@ impl Dispatch<WpFractionalScaleManagerV1, ()> for ShellApp {
     }
 }
 
-impl Dispatch<WpFractionalScaleV1, u32> for ShellApp {
+impl Dispatch<WpFractionalScaleV1, ScaleTarget> for ShellApp {
     fn event(
         app: &mut Self,
         _: &WpFractionalScaleV1,
         event: wp_fractional_scale_v1::Event,
-        id: &u32,
+        target: &ScaleTarget,
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
         if let wp_fractional_scale_v1::Event::PreferredScale { scale } = event {
             let s = (scale as f64) / 120.0;
-            if *id == POPUP_SCALE_ID {
-                if let Some(popup) = app.popup.as_mut() {
-                    if (popup.scale - s).abs() > 1e-4 {
-                        popup.scale = s;
-                        popup.dirty = true;
+            match *target {
+                ScaleTarget::Popup => {
+                    if let Some(popup) = app.popup.as_mut() {
+                        if (popup.scale - s).abs() > 1e-4 {
+                            popup.scale = s;
+                            popup.dirty = true;
+                        }
                     }
                 }
-            } else if let Some(bar) = app.bars.get_mut(id) {
-                if (bar.scale - s).abs() > 1e-4 {
-                    bar.scale = s;
-                    bar.dirty = true;
+                ScaleTarget::Dock(bar_id) => {
+                    if let Some(bar) = app.bars.get_mut(&bar_id) {
+                        bar.dock.set_preferred_scale(s);
+                    }
+                }
+                ScaleTarget::Bar(bar_id) => {
+                    if let Some(bar) = app.bars.get_mut(&bar_id) {
+                        if (bar.scale - s).abs() > 1e-4 {
+                            bar.scale = s;
+                            bar.dirty = true;
+                        }
+                    }
                 }
             }
         }
