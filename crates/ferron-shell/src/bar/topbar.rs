@@ -18,6 +18,7 @@ pub enum HoverTarget {
     Battery,
     Wifi,
     Settings,
+    Clock,
 }
 
 fn right_item_bounds(
@@ -198,6 +199,9 @@ pub fn hover_target(
     let (wifi_bounds, battery_bounds, settings_bounds) =
         right_item_bounds(bar_width, bar_height, clock_width, battery_width, scale);
 
+    if x >= (bar_width - clock_width - (20.0 * scale).round() as i32) as f64 {
+        return HoverTarget::Clock;
+    }
     if let Some(index) = tray_bounds(wifi_bounds, tray_count, scale)
         .position(|r| x >= r.x as f64 && x < (r.x + r.w) as f64)
     {
@@ -304,6 +308,7 @@ pub fn draw(
     };
 
     let hovered_bounds = match hovered {
+        HoverTarget::Clock => Some(Rect::new(cv.w - padding - clock_width, 0, clock_width, cv.h)),
         HoverTarget::Wifi => Some(wifi_bounds),
         HoverTarget::Battery => Some(battery_bounds),
         HoverTarget::Settings => Some(settings_bounds),
@@ -349,6 +354,20 @@ pub fn draw(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clock_is_clickable_at_each_output_scale() {
+        let mut fonts = Fonts::new();
+        for scale in [1., 1.25, 2.] {
+            let w = (1000. * scale) as i32;
+            let x = w - clock::measure(&mut fonts, scale) / 2;
+            assert_eq!(
+                hover_target(x as f64, 10., w, (28. * scale) as i32, &mut fonts,
+                    None, &GlobalMenuSnapshot::default(), 0, scale),
+                HoverTarget::Clock
+            );
+        }
+    }
 
     #[test]
     fn tray_hit_boxes_match_drawn_slots() {

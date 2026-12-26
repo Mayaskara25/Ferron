@@ -280,8 +280,9 @@ impl Ui {
     pub fn sync(&mut self) {
         let items: Vec<Notification> = {
             let mut store = self.store.lock().unwrap();
-            if store.items.len() > render::MAX_CARDS {
-                for dropped in store.items.drain(render::MAX_CARDS..) {
+            let limit = if store.center_open { 0 } else { render::MAX_CARDS };
+            if store.items.len() > limit {
+                for dropped in store.items.drain(limit..) {
                     let _ = self.closed.try_send(CloseRequest {
                         activate: false,
                         id: dropped.id,
@@ -394,7 +395,7 @@ impl Ui {
     fn remove(&mut self, id: u32, reason: u32, primary: bool) {
         let mut store = self.store.lock().unwrap();
         let activate = primary && store.items.iter().any(|n| n.id == id && n.default_action);
-        store.items.retain(|n| n.id != id);
+        store.remove(id);
         drop(store);
         let _ = self.closed.try_send(CloseRequest {
             id,

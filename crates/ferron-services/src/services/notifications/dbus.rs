@@ -137,7 +137,53 @@ impl Notifications {
             .get("suppress-sound")
             .and_then(|v| bool::try_from(v).ok())
             .unwrap_or(false);
-        let resolved_icon = icon_from(&hints).or_else(|| Some(icon::resolve(&app_icon, &app_name)));
+        let desktop = hints
+            .get("desktop-entry")
+            .and_then(|v| <&str>::try_from(v).ok())
+            .unwrap_or_default()
+            .trim_end_matches(".desktop");
+        let transient = hints
+            .get("transient")
+            .and_then(|v| bool::try_from(v).ok())
+            .unwrap_or(false);
+        let sender = if desktop.is_empty() {
+            &app_name
+        } else {
+            desktop
+        };
+        let (key, label) = match sender.to_lowercase().as_str() {
+            "code" | "vscode" | "visual studio code" | "com.visualstudio.code" => {
+                ("vscode", "Visual Studio Code")
+            }
+            "chrome" | "google chrome" | "google-chrome" | "com.google.chrome" => {
+                ("google-chrome", "Google Chrome")
+            }
+            "brave" | "brave browser" | "brave-browser" | "com.brave.browser" => {
+                ("brave-browser", "Brave")
+            }
+            "firefox" | "org.mozilla.firefox" => ("firefox", "Firefox"),
+            "chromium" | "org.chromium.chromium" => ("chromium", "Chromium"),
+            _ => (
+                desktop,
+                if app_name.is_empty() {
+                    desktop
+                } else {
+                    &app_name
+                },
+            ),
+        };
+        let resolved_icon =
+            icon::resolve_app_icon(key, if key.is_empty() { &app_name } else { key })
+                .or_else(|| {
+                    if key == "vscode" {
+                        icon::resolve_app_icon("code", "Visual Studio Code")
+                    } else {
+                        None
+                    }
+                })
+                .or_else(|| icon_from(&hints))
+                .or_else(|| Some(icon::resolve(&app_icon, &app_name)));
+        let label = label.to_owned();
 
         let id = {
             let mut store = self.store.lock().unwrap();
@@ -156,6 +202,7 @@ impl Notifications {
                 icon: resolved_icon,
                 default_action: actions.chunks_exact(2).any(|pair| pair[0] == "default"),
             });
+            store.remember(&label, transient);
             id
         };
 

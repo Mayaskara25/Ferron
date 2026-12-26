@@ -1,3 +1,4 @@
+pub mod center_text;
 mod anim;
 mod config;
 mod render;
@@ -132,6 +133,7 @@ pub fn run() {
 /// the last card's exit animation. A bounded wake token covers startup/teardown races.
 pub fn start() {
     let store = shared();
+    store.lock().unwrap().keep_history = true;
     let (wake, pending) = mpsc::sync_channel(1);
     let active = Arc::new(Mutex::new(None::<calloop::ping::Ping>));
     let signal = active.clone();
@@ -141,12 +143,27 @@ pub fn start() {
             ping.ping();
         }
     });
+    let _ = CENTER.set((store.clone(), active.clone()));
     std::thread::Builder::new()
         .name("ferron-banners".into())
         .spawn(move || {
             while pending.recv().is_ok() {
-                if store.lock().unwrap().items.is_empty() {
-                    continue;
+                {
+                    let mut queue = store.lock().unwrap();
+                    // The center already displays new entries. Avoid creating a
+                    // second Wayland connection just to retire their banners.
+                    if queue.center_open {
+                        for banner in queue.items.drain(..) {
+                            let _ = closed.try_send(CloseRequest {
+                                id: banner.id,
+                                reason: ferron_services::services::notifications::REASON_EXPIRED,
+                                activate: false,
+                            });
+                        }
+                    }
+                    if queue.items.is_empty() {
+                        continue;
+                    }
                 }
                 if let Err(err) = show_cards(store.clone(), closed.clone(), &active) {
                     eprintln!("Could not show notification: {err}");
@@ -322,5 +339,21 @@ mod tests {
         }
         assert!(DISMISS_USAGE.contains("ferron-shell --notifications dismiss all"));
         assert!(DISMISS_USAGE.contains("NotificationClosed"));
+    }
+}
+
+type Center = (Shared, Arc<Mutex<Option<calloop::ping::Ping>>>);
+static CENTER: std::sync::OnceLock<Center> = std::sync::OnceLock::new();
+
+pub fn center_store() -> Option<&'static Shared> {
+    CENTER.get().map(|(store, _)| store)
+}
+
+pub fn set_center_open(open: bool) {
+    if let Some((store, signal)) = CENTER.get() {
+        store.lock().unwrap().center_open = open;
+        if let Some(ping) = signal.lock().unwrap().as_ref() {
+            ping.ping();
+        }
     }
 }

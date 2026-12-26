@@ -44,10 +44,22 @@ pub struct CloseRequest {
     pub activate: bool,
 }
 
+pub struct HistoryItem {
+    pub id: u32,
+    pub sender: String,
+    pub summary: String,
+    pub body: String,
+    pub received: std::time::SystemTime,
+    pub icon: Option<Icon>,
+}
+
 #[derive(Default)]
 pub struct Store {
     pub items: Vec<Notification>,
     next_id: u32,
+    pub history: Vec<Arc<HistoryItem>>,
+    pub center_open: bool,
+    pub keep_history: bool,
 }
 
 impl Store {
@@ -65,13 +77,57 @@ impl Store {
         self.items.insert(0, notification);
     }
 
+    // Banners expire separately. Store only short previews and small thumbnails.
+    pub fn remember(&mut self, sender: &str, transient: bool) {
+        let Some(n) = self.items.first() else { return };
+        self.history.retain(|item| item.id != n.id);
+        if !self.keep_history || transient {
+            return;
+        }
+        let preview = |s: &str| {
+            s.split_whitespace()
+                .take(128)
+                .collect::<Vec<_>>()
+                .join(" ")
+                .chars()
+                .take(512)
+                .collect()
+        };
+        let icon = n.icon.as_ref().and_then(|icon| {
+            if icon.width.max(icon.height) <= 64 {
+                return Some(icon.clone());
+            }
+            let source = image::RgbaImage::from_raw(icon.width, icon.height, icon.rgba.clone())?;
+            let thumb = image::imageops::thumbnail(&source, 64, 64);
+            Some(Icon {
+                width: 64,
+                height: 64,
+                rgba: thumb.into_raw(),
+            })
+        });
+        self.history.insert(
+            0,
+            Arc::new(HistoryItem {
+                id: n.id,
+                sender: preview(sender),
+                summary: preview(&n.summary),
+                body: preview(&n.body),
+                received: std::time::SystemTime::now(),
+                icon,
+            }),
+        );
+        self.history.truncate(64);
+    }
+
     pub fn remove(&mut self, id: u32) -> bool {
+        self.history.retain(|n| n.id != id);
         let before = self.items.len();
         self.items.retain(|n| n.id != id);
         self.items.len() != before
     }
 
     pub fn remove_many(&mut self, ids: &[u32]) {
+        self.history.retain(|n| !ids.contains(&n.id));
         self.items.retain(|n| !ids.contains(&n.id));
     }
 }

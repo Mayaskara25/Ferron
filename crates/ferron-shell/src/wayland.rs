@@ -1,3 +1,4 @@
+mod center;
 mod dock;
 #[path = "dock_settings.rs"]
 mod dock_settings;
@@ -109,6 +110,7 @@ pub struct MenuPopupSurface {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum PopupKind {
+    Center,
     GlobalMenu,
     Tray,
     Battery,
@@ -122,6 +124,7 @@ enum SliderDrag {
 }
 
 pub struct ShellApp {
+    center: center::Center,
     pub conn: Connection,
     pub qh: QueueHandle<Self>,
     pub registry: RegistryState,
@@ -459,6 +462,9 @@ impl ShellApp {
         let bar_scale = bar.scale;
         let (width, height) = size;
 
+        if self.popup.as_ref().is_some_and(|p| p.kind == PopupKind::Center) {
+            self.close_popup();
+        }
         if let Some(popup) = self.popup.as_mut() {
             if popup.bar_id == bar_id {
                 popup.menu_index = menu_index;
@@ -598,6 +604,10 @@ impl ShellApp {
 
     fn close_popup(&mut self) {
         if let Some(p) = self.popup.take() {
+            if p.kind == PopupKind::Center {
+                ferron_notifications::set_center_open(false);
+                self.center = center::Center::default();
+            }
             if p.kind == PopupKind::Settings {
                 self.quick.state.record_options = false;
             }
@@ -772,6 +782,7 @@ impl ShellApp {
             let mut cv = Canvas::with_scale(buf, pw, ph, scale as f32);
             cv.clear(Color::TRANSPARENT);
             match popup.kind {
+                PopupKind::Center => self.center.draw(&mut cv, &mut self.fonts, self.theme),
                 PopupKind::Battery => battery::draw_status(
                     &mut cv,
                     &mut self.fonts,
@@ -823,6 +834,15 @@ impl ShellApp {
         popup.drawn_hash = hash;
 
         let surf = popup.layer.wl_surface();
+        if popup.kind == PopupKind::Center {
+            if let Ok(region) = Region::new(&self.compositor) {
+                region.add(0, 0, popup.w, 50);
+                for r in &blur_rects {
+                    region.add(r.x, r.y, r.w, r.h);
+                }
+                surf.set_input_region(Some(region.wl_region()));
+            }
+        }
         if let Some(vp) = &popup.viewport {
             vp.set_destination(popup.w.max(1), popup.h.max(1));
         }
@@ -954,6 +974,7 @@ pub fn run(
     dock::watch_settings(dock_settings_tx, catalog_tx);
     let audio_state = AudioBackend::get().ok();
     let mut app = ShellApp {
+        center: center::Center::default(),
         conn: conn.clone(),
         qh,
         registry,
@@ -1221,6 +1242,7 @@ pub fn run(
 
     loop {
         let mut timeout = app.paint_osd();
+        app.tick_center(&mut timeout);
         let mut moving = false;
         for bar in app.bars.values_mut() {
             moving |= bar.dock.paint(
@@ -1641,6 +1663,7 @@ impl PointerHandler for ShellApp {
                                     self.open_or_switch_popup(bar_id, idx);
                                 }
                             }
+                            HoverTarget::Clock => self.toggle_center(bar_id),
                             HoverTarget::Battery => {
                                 if self.popup.as_ref().is_some_and(|p| {
                                     p.bar_id == bar_id && p.kind == PopupKind::Battery
@@ -1675,6 +1698,13 @@ impl PointerHandler for ShellApp {
                 continue;
             }
             match self.popup.as_ref().map(|popup| popup.kind) {
+                Some(PopupKind::Center) => {
+                    if matches!(event.kind, PointerEventKind::Axis { .. } | PointerEventKind::Press { .. }) {
+                        self.center.pointer(event);
+                        self.popup.as_mut().unwrap().dirty = true;
+                    }
+                    continue;
+                }
                 Some(PopupKind::Battery) => continue,
                 Some(PopupKind::Settings) => {
                     let scale = self.popup.as_ref().map_or(1.0, |popup| popup.scale as f32);

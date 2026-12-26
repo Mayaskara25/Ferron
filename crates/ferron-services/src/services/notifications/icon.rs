@@ -58,17 +58,30 @@ fn find_app_icon(name: &str, app: &str) -> Option<Icon> {
 
     if !name.is_empty() {
         push_candidate(&mut candidates, name.to_owned());
+        // Prefer an explicit theme ID over a web app sharing its browser executable.
+        if let Some(icon) = candidates
+            .pop()
+            .and_then(|key| resolve_icon_file(&key))
+            .and_then(|path| load_icon_from_path(&path))
+        {
+            return Some(icon);
+        }
     }
     if !app.is_empty() {
         let lower = app.trim().to_ascii_lowercase();
         let slug = lower.replace(' ', "-");
         for desktop_icon in find_desktop_icons(&lower, &slug) {
-            push_candidate(&mut candidates, desktop_icon);
+            // Only trust absolute paths declared in installed desktop files.
+            if Path::new(&desktop_icon).is_absolute() {
+                candidates.push(desktop_icon);
+            } else {
+                push_candidate(&mut candidates, desktop_icon);
+            }
         }
         push_candidate(&mut candidates, slug);
         push_candidate(&mut candidates, lower);
     }
-    if !name.is_empty() {
+    if !name.is_empty() && !name.eq_ignore_ascii_case(app) {
         let lower = name.trim().to_ascii_lowercase();
         for desktop_icon in find_desktop_icons(&lower, &lower.replace(' ', "-")) {
             push_candidate(&mut candidates, desktop_icon);
@@ -76,10 +89,13 @@ fn find_app_icon(name: &str, app: &str) -> Option<Icon> {
     }
 
     for key in &candidates {
-        if let Some(path) = resolve_icon_file(key) {
-            if let Some(icon) = load_icon_from_path(&path) {
-                return Some(icon);
-            }
+        let path = if Path::new(key).is_absolute() {
+            Some(PathBuf::from(key))
+        } else {
+            resolve_icon_file(key)
+        };
+        if let Some(icon) = path.and_then(|path| load_icon_from_path(&path)) {
+            return Some(icon);
         }
     }
     None
@@ -158,9 +174,10 @@ fn find_desktop_icons(app_lower: &str, app_slug: &str) -> Vec<String> {
                 .map(str::to_ascii_lowercase)
                 .unwrap_or_default();
 
-            if stem == app_slug
-                || stem == app_lower
-                || name_lower == app_lower
+            if stem == app_slug || stem == app_lower {
+                return vec![icon_name];
+            }
+            if name_lower == app_lower
                 || wm_class_lower == app_lower
                 || wm_class_lower == app_slug
                 || exec_base == app_slug

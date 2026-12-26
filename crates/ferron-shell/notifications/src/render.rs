@@ -417,7 +417,7 @@ fn text(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn blit(
+pub(crate) fn blit(
     pixels: &mut [u8],
     width: u32,
     height: u32,
