@@ -36,6 +36,7 @@ struct Screen {
     output: wl_output::WlOutput,
     surface: SessionLockSurface,
     size: (u32, u32),
+    scale: i32,
     background: Vec<u32>,
 }
 struct Locker {
@@ -45,18 +46,170 @@ struct Locker {
     outputs: OutputState,
     seats: SeatState,
     registry: RegistryState,
-    keyboard: Option<wl_keyboard::WlKeyboard>,
+    keyboards: Vec<(wl_seat::WlSeat, wl_keyboard::WlKeyboard)>,
+    modifiers: Modifiers,
     shm: Shm,
     pool: SlotPool,
     view: view::View,
     input: Zeroizing<String>,
     profiles: auth::Profiles,
-    finger: Option<Receiver<bool>>,
-    checking: Option<Receiver<bool>>,
-    retry: Option<Instant>,
+    finger: Option<Receiver<auth::AuthOutcome>>,
+    checking: Option<Receiver<auth::AuthOutcome>>,
+    fingerprint_unavailable: bool,
+    retry: Option<(Instant, &'static str)>,
+    was_locked: bool,
     dirty: bool,
     finished: bool,
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum KeyAction {
+    SubmitPassword,
+    RetryFingerprint,
+    Mutated,
+    Ignored,
+}
+
+fn physical_dimensions(size: (u32, u32), scale: i32) -> Option<(u32, u32)> {
+    let scale = u32::try_from(scale.max(1)).ok()?;
+    let w = size.0.checked_mul(scale)?;
+    let h = size.1.checked_mul(scale)?;
+    if w == 0 || h == 0 {
+        return None;
+    }
+    let _ = i32::try_from(w).ok()?.checked_mul(4)?;
+    let _ = i32::try_from(h).ok()?;
+    let _ = (w as usize).checked_mul(h as usize)?.checked_mul(4)?;
+    Some((w, h))
+}
+
+fn retry_feedback(outcome: auth::AuthOutcome) -> Option<(Duration, &'static str)> {
+    match outcome {
+        auth::AuthOutcome::Authenticated => None,
+        auth::AuthOutcome::Denied => Some((Duration::from_secs(2), "Could not unlock. Try again.")),
+        auth::AuthOutcome::Unavailable => {
+            Some((Duration::from_secs(4), "Authentication service unavailable."))
+        }
+        auth::AuthOutcome::Error => {
+            Some((Duration::from_secs(3), "Authentication error. Try again."))
+        }
+    }
+}
+
+fn format_status(
+    checking: bool,
+    retry_message: Option<&'static str>,
+    finger_active: bool,
+    can_retry_finger: bool,
+    caps_lock: bool,
+) -> String {
+    let base = if checking {
+        "Verifying…"
+    } else if let Some(message) = retry_message {
+        message
+    } else if finger_active {
+        "Touch the sensor or enter your PIN"
+    } else if can_retry_finger {
+        "Enter PIN or press Enter to retry fingerprint"
+    } else {
+        "Press Enter to unlock"
+    };
+    if caps_lock && !checking {
+        format!("Caps Lock is on · {base}")
+    } else {
+        base.to_owned()
+    }
+}
+
+fn apply_key_input(
+    input: &mut Zeroizing<String>,
+    modifiers: Modifiers,
+    event: &KeyEvent,
+    can_retry_finger: bool,
+) -> KeyAction {
+    match event.keysym {
+        Keysym::Return | Keysym::KP_Enter if !input.is_empty() => KeyAction::SubmitPassword,
+        Keysym::Return | Keysym::KP_Enter if can_retry_finger => KeyAction::RetryFingerprint,
+        Keysym::Return | Keysym::KP_Enter => KeyAction::Ignored,
+        Keysym::BackSpace => {
+            input.pop();
+            KeyAction::Mutated
+        }
+        Keysym::Escape => {
+            input.zeroize();
+            KeyAction::Mutated
+        }
+        Keysym::u | Keysym::U if modifiers.ctrl => {
+            input.zeroize();
+            KeyAction::Mutated
+        }
+        _ if modifiers.ctrl || modifiers.alt || modifiers.logo => KeyAction::Ignored,
+        _ => {
+            if let Some(text) = event.utf8.as_deref().filter(|s| {
+                !s.is_empty() && !s.chars().any(char::is_control) && input.len() + s.len() <= 512
+            }) {
+                input.push_str(text);
+                KeyAction::Mutated
+            } else {
+                KeyAction::Ignored
+            }
+        }
+    }
+}
+
+fn listen_sleep(handle: calloop::LoopHandle<'_, Locker>) {
+    let (tx, events) = calloop::channel::channel::<bool>();
+    if handle
+        .insert_source(events, |event, _, locker| {
+            if let calloop::channel::Event::Msg(going_to_sleep) = event {
+                locker.handle_sleep_event(going_to_sleep);
+            }
+        })
+        .is_err()
+    {
+        return;
+    }
+    let _ = std::thread::Builder::new()
+        .name("lock-sleep".into())
+        .spawn(move || {
+            if let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+            {
+                runtime.block_on(watch_prepare_for_sleep(tx));
+            }
+        });
+}
+
+async fn watch_prepare_for_sleep(tx: calloop::channel::Sender<bool>) {
+    use futures::StreamExt;
+
+    let Ok(bus) = zbus::Connection::system().await else {
+        return;
+    };
+    let Ok(proxy) = zbus::Proxy::new(
+        &bus,
+        "org.freedesktop.login1",
+        "/org/freedesktop/login1",
+        "org.freedesktop.login1.Manager",
+    )
+    .await
+    else {
+        return;
+    };
+    let Ok(mut stream) = proxy.receive_signal("PrepareForSleep").await else {
+        return;
+    };
+    while let Some(signal) = stream.next().await {
+        let Ok(going_to_sleep) = signal.body().deserialize::<bool>() else {
+            continue;
+        };
+        if tx.send(going_to_sleep).is_err() {
+            break;
+        }
+    }
+}
+
 pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let user = users::get_current_username()
         .and_then(|s| s.into_string().ok())
@@ -86,7 +239,8 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         outputs: OutputState::new(&globals, &qh),
         registry: RegistryState::new(&globals),
         seats: SeatState::new(&globals, &qh),
-        keyboard: None,
+        keyboards: Vec::new(),
+        modifiers: Modifiers::default(),
         shm,
         pool,
         view,
@@ -94,7 +248,9 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         profiles,
         finger: None,
         checking: None,
+        fingerprint_unavailable: false,
         retry: None,
+        was_locked: false,
         screens: Vec::new(),
         dirty: true,
         finished: false,
@@ -105,6 +261,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     conn.flush()?;
     let _media = music::listen(events.handle());
+    listen_sleep(events.handle());
     // Give the first frame a short, bounded window to use the wallpaper.
     // Slow or missing files must never block locking.
     let deadline = Instant::now() + Duration::from_millis(150);
@@ -134,30 +291,47 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
         if app.finished {
-            return Err("Lock request ended by compositor".into());
+            app.input.zeroize();
+            return Err(if app.was_locked {
+                "Session lock ended by compositor while locked"
+            } else {
+                "Compositor refused session lock request"
+            }
+            .into());
         }
-        let finger = auth::poll(&mut app.finger);
-        let typed = auth::poll(&mut app.checking);
-        if app.lock.is_locked() && (finger == Some(true) || typed == Some(true)) {
+        let finger = auth::poll_outcome(&mut app.finger);
+        let typed = auth::poll_outcome(&mut app.checking);
+        if app.lock.is_locked()
+            && (finger == Some(auth::AuthOutcome::Authenticated)
+                || typed == Some(auth::AuthOutcome::Authenticated))
+        {
             app.input.zeroize();
             app.lock.unlock();
             conn.roundtrip()?;
             return Ok(());
         }
-        if typed == Some(false) {
-            app.retry = Some(Instant::now() + Duration::from_secs(2));
+        if let Some(outcome) = finger {
+            if outcome == auth::AuthOutcome::Unavailable {
+                app.fingerprint_unavailable = true;
+            }
+        }
+        if let Some(outcome) = typed {
+            if let Some((duration, message)) = retry_feedback(outcome) {
+                app.retry = Some((Instant::now() + duration, message));
+            }
         }
         app.dirty |= finger.is_some() || typed.is_some();
         if loading && Instant::now() < deadline {
             continue;
         }
-        if app.retry.is_some_and(|t| Instant::now() >= t) {
+        if app.retry.is_some_and(|(t, _)| Instant::now() >= t) {
             app.retry = None;
             app.dirty = true;
         }
         let now = chrono::Local::now().minute();
         if app.dirty || minute != now {
             app.paint();
+            conn.flush()?;
             minute = now;
         }
     }
@@ -174,28 +348,52 @@ impl Locker {
             output,
             surface,
             size: (0, 0),
+            scale: 1,
             background: vec![],
         });
     }
+    fn release_seat_keyboard(&mut self, seat: &wl_seat::WlSeat) {
+        let mut i = 0;
+        while i < self.keyboards.len() {
+            if &self.keyboards[i].0 == seat {
+                let (_, keyboard) = self.keyboards.swap_remove(i);
+                keyboard.release();
+            } else {
+                i += 1;
+            }
+        }
+    }
+    fn handle_sleep_event(&mut self, going_to_sleep: bool) {
+        if going_to_sleep {
+            self.input.zeroize();
+            self.dirty = true;
+        } else {
+            self.retry = None;
+            self.fingerprint_unavailable = false;
+            self.finger = None;
+            if self.lock.is_locked() && self.checking.is_none() {
+                self.finger = self.profiles.fingerprint_outcome(self.view.user.clone());
+            }
+            self.dirty = true;
+        }
+    }
     fn paint(&mut self) {
         self.dirty = false;
-        let status = if self.checking.is_some() {
-            "Verifying…"
-        } else if self.retry.is_some() {
-            "Could not unlock. Try again."
-        } else if self.finger.is_some() {
-            "Touch the sensor or enter your PIN"
-        } else if self.profiles.supports_fingerprint() && self.input.is_empty() {
-            "Enter PIN or press Enter to retry fingerprint"
-        } else {
-            "Press Enter to unlock"
-        };
+        let status = format_status(
+            self.checking.is_some(),
+            self.retry.map(|(_, message)| message),
+            self.finger.is_some(),
+            self.profiles.supports_fingerprint()
+                && !self.fingerprint_unavailable
+                && self.input.is_empty(),
+            self.modifiers.caps_lock,
+        );
         for screen in &mut self.screens {
-            let (w, h) = screen.size;
-            if w == 0 || h == 0 {
+            let Some((w, h)) = physical_dimensions(screen.size, screen.scale) else {
                 continue;
-            }
-            if screen.background.is_empty() {
+            };
+            let expected_pixels = (w as usize) * (h as usize);
+            if screen.background.len() != expected_pixels {
                 screen.background = self.view.background(w, h);
             }
             let Ok((buffer, bytes)) =
@@ -213,9 +411,10 @@ impl Locker {
             self.view.draw(
                 &mut Canvas::new(pixels, w as i32, h as i32),
                 self.input.chars().count(),
-                status,
+                &status,
             );
             let surface = screen.surface.wl_surface();
+            surface.set_buffer_scale(screen.scale.max(1));
             surface.damage_buffer(0, 0, w as i32, h as i32);
             if buffer.attach_to(surface).is_ok() {
                 surface.commit();
@@ -225,40 +424,47 @@ impl Locker {
         }
     }
     fn handle_key_event(&mut self, event: KeyEvent) {
-        if !self.lock.is_locked() || self.checking.is_some() || self.retry.is_some() {
+        if !self.lock.is_locked() || self.checking.is_some() {
             return;
         }
-        match event.keysym {
-            Keysym::Return | Keysym::KP_Enter if !self.input.is_empty() => {
+        let had_retry = self.retry.take().is_some();
+        let can_retry_finger = self.finger.is_none() && !self.fingerprint_unavailable;
+        match apply_key_input(&mut self.input, self.modifiers, &event, can_retry_finger) {
+            KeyAction::SubmitPassword => {
                 let input =
                     std::mem::replace(&mut self.input, Zeroizing::new(String::with_capacity(512)));
-                self.checking = Some(self.profiles.password(self.view.user.clone(), input));
+                self.checking = Some(self.profiles.password_outcome(self.view.user.clone(), input));
+                self.dirty = true;
             }
-            Keysym::Return | Keysym::KP_Enter if self.finger.is_none() => {
-                self.finger = self.profiles.fingerprint(self.view.user.clone());
+            KeyAction::RetryFingerprint => {
+                self.finger = self.profiles.fingerprint_outcome(self.view.user.clone());
+                self.dirty = true;
             }
-            Keysym::BackSpace => {
-                self.input.pop();
+            KeyAction::Mutated => {
+                self.dirty = true;
             }
-            Keysym::Escape => self.input.zeroize(),
-            _ => {
-                if let Some(text) = event.utf8.filter(|s| {
-                    !s.chars().any(char::is_control) && self.input.len() + s.len() <= 512
-                }) {
-                    self.input.push_str(&text);
+            KeyAction::Ignored => {
+                if had_retry {
+                    self.dirty = true;
                 }
             }
         }
-        self.dirty = true;
     }
 }
 impl SessionLockHandler for Locker {
     fn locked(&mut self, _: &Connection, _: &QueueHandle<Self>, _: SessionLock) {
-        self.finger = self.profiles.fingerprint(self.view.user.clone());
+        self.was_locked = true;
+        self.finger = self.profiles.fingerprint_outcome(self.view.user.clone());
         self.dirty = true;
     }
     fn finished(&mut self, _: &Connection, _: &QueueHandle<Self>, _: SessionLock) {
+        self.input.zeroize();
         self.finished = true;
+        if self.was_locked {
+            eprintln!("Ferron lock: session lock ended by compositor while locked");
+        } else {
+            eprintln!("Ferron lock: compositor refused session lock request before locking");
+        }
     }
     fn configure(
         &mut self,
@@ -273,8 +479,10 @@ impl SessionLockHandler for Locker {
             .iter_mut()
             .find(|s| s.surface.wl_surface() == surface.wl_surface())
         {
-            s.size = config.new_size;
-            s.background.clear();
+            if s.size != config.new_size {
+                s.size = config.new_size;
+                s.background.clear();
+            }
             self.dirty = true;
         }
     }
@@ -284,10 +492,22 @@ impl CompositorHandler for Locker {
         &mut self,
         _: &Connection,
         _: &QueueHandle<Self>,
-        _: &wl_surface::WlSurface,
-        _: i32,
+        surface: &wl_surface::WlSurface,
+        new_factor: i32,
     ) {
-        self.dirty = true;
+        let scale = new_factor.max(1);
+        if let Some(s) = self
+            .screens
+            .iter_mut()
+            .find(|s| s.surface.wl_surface() == surface)
+        {
+            if s.scale != scale {
+                s.scale = scale;
+                s.surface.wl_surface().set_buffer_scale(scale);
+                s.background.clear();
+                self.dirty = true;
+            }
+        }
     }
 
     fn transform_changed(
@@ -366,8 +586,13 @@ impl SeatHandler for Locker {
         seat: wl_seat::WlSeat,
         capability: Capability,
     ) {
-        if capability == Capability::Keyboard && self.keyboard.is_none() {
-            self.keyboard = self.seats.get_keyboard(qh, &seat, None).ok();
+        if capability == Capability::Keyboard
+            && !self.keyboards.iter().any(|(existing, _)| existing == &seat)
+        {
+            match self.seats.get_keyboard(qh, &seat, None) {
+                Ok(keyboard) => self.keyboards.push((seat, keyboard)),
+                Err(err) => eprintln!("Ferron lock: failed to bind seat keyboard: {err}"),
+            }
         }
     }
 
@@ -375,17 +600,17 @@ impl SeatHandler for Locker {
         &mut self,
         _: &Connection,
         _: &QueueHandle<Self>,
-        _: wl_seat::WlSeat,
+        seat: wl_seat::WlSeat,
         capability: Capability,
     ) {
         if capability == Capability::Keyboard {
-            if let Some(keyboard) = self.keyboard.take() {
-                keyboard.release();
-            }
+            self.release_seat_keyboard(&seat);
         }
     }
 
-    fn remove_seat(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_seat::WlSeat) {}
+    fn remove_seat(&mut self, _: &Connection, _: &QueueHandle<Self>, seat: wl_seat::WlSeat) {
+        self.release_seat_keyboard(&seat);
+    }
 }
 
 impl KeyboardHandler for Locker {
@@ -409,6 +634,10 @@ impl KeyboardHandler for Locker {
         _: &wl_surface::WlSurface,
         _: u32,
     ) {
+        self.modifiers.ctrl = false;
+        self.modifiers.alt = false;
+        self.modifiers.logo = false;
+        self.modifiers.shift = false;
     }
 
     fn press_key(
@@ -451,10 +680,15 @@ impl KeyboardHandler for Locker {
         _: &QueueHandle<Self>,
         _: &wl_keyboard::WlKeyboard,
         _: u32,
-        _modifiers: Modifiers,
+        modifiers: Modifiers,
         _: RawModifiers,
         _: u32,
     ) {
+        let caps_changed = self.modifiers.caps_lock != modifiers.caps_lock;
+        self.modifiers = modifiers;
+        if caps_changed {
+            self.dirty = true;
+        }
     }
 }
 
@@ -465,3 +699,98 @@ delegate_shm!(Locker);
 delegate_keyboard!(Locker);
 delegate_seat!(Locker);
 delegate_session_lock!(Locker);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn key_event(keysym: Keysym, utf8: Option<&str>) -> KeyEvent {
+        KeyEvent {
+            time: 0,
+            raw_code: 0,
+            keysym,
+            utf8: utf8.map(str::to_owned),
+        }
+    }
+
+    #[test]
+    fn physical_dimensions_scales_and_guards_overflow() {
+        assert_eq!(physical_dimensions((1920, 1080), 2), Some((3840, 2160)));
+        assert_eq!(physical_dimensions((1920, 1080), 0), Some((1920, 1080)));
+        assert_eq!(physical_dimensions((0, 1080), 2), None);
+        assert_eq!(physical_dimensions((u32::MAX, 10), 2), None);
+    }
+
+    #[test]
+    fn key_input_handles_ctrl_u_and_ignores_shortcut_modifiers() {
+        let mut input = Zeroizing::new(String::from("secret"));
+        let ctrl = Modifiers {
+            ctrl: true,
+            ..Modifiers::default()
+        };
+        let alt = Modifiers {
+            alt: true,
+            ..Modifiers::default()
+        };
+        let logo = Modifiers {
+            logo: true,
+            ..Modifiers::default()
+        };
+
+        assert_eq!(
+            apply_key_input(&mut input, ctrl, &key_event(Keysym::c, Some("c")), false),
+            KeyAction::Ignored
+        );
+        assert_eq!(
+            apply_key_input(&mut input, alt, &key_event(Keysym::a, Some("a")), false),
+            KeyAction::Ignored
+        );
+        assert_eq!(
+            apply_key_input(&mut input, logo, &key_event(Keysym::l, Some("l")), false),
+            KeyAction::Ignored
+        );
+        assert_eq!(input.as_str(), "secret");
+
+        assert_eq!(
+            apply_key_input(&mut input, ctrl, &key_event(Keysym::u, None), false),
+            KeyAction::Mutated
+        );
+        assert!(input.is_empty());
+
+        assert_eq!(
+            apply_key_input(
+                &mut input,
+                Modifiers::default(),
+                &key_event(Keysym::a, Some("a")),
+                false
+            ),
+            KeyAction::Mutated
+        );
+        assert_eq!(input.as_str(), "a");
+        assert_eq!(
+            apply_key_input(
+                &mut input,
+                Modifiers::default(),
+                &key_event(Keysym::Return, None),
+                false
+            ),
+            KeyAction::SubmitPassword
+        );
+    }
+
+    #[test]
+    fn status_text_reflects_caps_lock_and_auth_states() {
+        assert_eq!(
+            format_status(false, None, false, false, true),
+            "Caps Lock is on · Press Enter to unlock"
+        );
+        assert_eq!(
+            format_status(true, None, false, false, true),
+            "Verifying…"
+        );
+        assert_eq!(
+            format_status(false, Some("Could not unlock. Try again."), false, false, false),
+            "Could not unlock. Try again."
+        );
+    }
+}

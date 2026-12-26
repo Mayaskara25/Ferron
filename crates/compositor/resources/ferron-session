@@ -23,8 +23,11 @@ if command -v systemctl >/dev/null 2>&1; then
         result=$?
     fi
     trap - HUP INT TERM
-    systemctl --user stop ferron-desktop.target
-    systemctl --user unset-environment WAYLAND_DISPLAY DISPLAY XDG_SESSION_TYPE XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP NIRI_SOCKET
+    systemctl --user stop ferron-desktop.target 2>/dev/null || :
+    systemctl --user start ferron-shutdown.target 2>/dev/null \
+        || systemctl --user stop graphical-session.target graphical-session-pre.target 2>/dev/null \
+        || :
+    systemctl --user unset-environment WAYLAND_DISPLAY DISPLAY XDG_SESSION_ID XDG_SESSION_TYPE XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP XDG_SEAT XDG_VTNR NIRI_SOCKET 2>/dev/null || :
     exit "$result"
 elif hash dinitctl >/dev/null 2>&1; then
     # Check that the user dinit daemon is running

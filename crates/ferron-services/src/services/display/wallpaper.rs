@@ -6,7 +6,7 @@ use calloop::EventLoop;
 use calloop::{Interest, Mode, PostAction, generic::Generic};
 use calloop_wayland_source::WaylandSource;
 use ferron_themes::{ThemeKind, WallpaperConfig};
-use image::{DynamicImage, GenericImageView};
+use image::{DynamicImage, GenericImageView, ImageDecoder, ImageReader};
 use inotify::{Inotify, WatchMask};
 use smithay_client_toolkit::compositor::{CompositorHandler, CompositorState};
 use smithay_client_toolkit::output::{OutputHandler, OutputState};
@@ -61,6 +61,17 @@ struct WallpaperApp {
 }
 
 impl WallpaperApp {
+    fn remove_surface(&mut self, id: u32) {
+        if let Some(surface) = self.surfaces.remove(&id) {
+            if let Some(fs) = surface.frac_scale {
+                fs.destroy();
+            }
+            if let Some(vp) = surface.viewport {
+                vp.destroy();
+            }
+        }
+    }
+
     fn sync_outputs(&mut self) {
         let current_outputs: Vec<wl_output::WlOutput> = self.outputs.outputs().collect();
 
@@ -71,14 +82,7 @@ impl WallpaperApp {
             .map(|(id, _)| *id)
             .collect();
         for id in to_remove {
-            if let Some(s) = self.surfaces.remove(&id) {
-                if let Some(fs) = s.frac_scale {
-                    fs.destroy();
-                }
-                if let Some(vp) = s.viewport {
-                    vp.destroy();
-                }
-            }
+            self.remove_surface(id);
         }
 
         for output in current_outputs {
@@ -163,12 +167,13 @@ impl WallpaperApp {
         let Some(mut surface) = self.surfaces.remove(&id) else {
             return;
         };
-        surface.dirty = false;
 
-        let scale = surface.scale.max(1.0);
-        let pw = ((surface.w as f64) * scale).round().max(1.0) as i32;
-        let ph = ((surface.h as f64) * scale).round().max(1.0) as i32;
-        let need = (pw as usize) * (ph as usize) * 4;
+        let Some((pw, ph, stride, need)) =
+            compute_physical_buffer(surface.w, surface.h, surface.scale)
+        else {
+            self.surfaces.insert(id, surface);
+            return;
+        };
 
         // wl_buffer keeps the compositor side alive after commit. A static
         // wallpaper needs no persistent client mapping or reusable back buffer.
@@ -177,7 +182,7 @@ impl WallpaperApp {
             return;
         };
 
-        let Ok((buffer, bytes)) = pool.create_buffer(pw, ph, pw * 4, wl_shm::Format::Argb8888)
+        let Ok((buffer, bytes)) = pool.create_buffer(pw, ph, stride, wl_shm::Format::Argb8888)
         else {
             self.surfaces.insert(id, surface);
             return;
@@ -191,12 +196,19 @@ impl WallpaperApp {
         let wl_surface = surface.layer.wl_surface();
         if let Some(vp) = &surface.viewport {
             vp.set_destination(surface.w.max(1), surface.h.max(1));
+        } else {
+            wl_surface.set_buffer_scale(surface.scale.round().max(1.0) as i32);
         }
         wl_surface.damage_buffer(0, 0, pw, ph);
-        if let Err(err) = buffer.attach_to(wl_surface) {
-            eprintln!("Ferron wallpaper: failed to attach buffer: {err}");
+        match buffer.attach_to(wl_surface) {
+            Ok(()) => {
+                surface.layer.commit();
+                surface.dirty = false;
+            }
+            Err(err) => {
+                eprintln!("Ferron wallpaper: failed to attach buffer: {err}");
+            }
         }
-        surface.layer.commit();
 
         self.surfaces.insert(id, surface);
     }
@@ -441,8 +453,54 @@ fn fallback_color(theme: ThemeKind) -> u32 {
     }
 }
 
+const MAX_WALLPAPER_ALLOC_BYTES: u64 = 256 * 1024 * 1024;
+const MAX_WALLPAPER_DIMENSION: u32 = 16384;
+
+fn wallpaper_image_limits() -> image::Limits {
+    let mut limits = image::Limits::default();
+    limits.max_alloc = Some(MAX_WALLPAPER_ALLOC_BYTES);
+    limits.max_image_width = Some(MAX_WALLPAPER_DIMENSION);
+    limits.max_image_height = Some(MAX_WALLPAPER_DIMENSION);
+    limits
+}
+
+fn compute_physical_buffer(w: i32, h: i32, scale: f64) -> Option<(i32, i32, i32, usize)> {
+    if w <= 0 || h <= 0 || !scale.is_finite() {
+        return None;
+    }
+    let scale = scale.max(1.0);
+    let pw_f = ((w as f64) * scale).round().max(1.0);
+    let ph_f = ((h as f64) * scale).round().max(1.0);
+    if !pw_f.is_finite()
+        || !ph_f.is_finite()
+        || pw_f > i32::MAX as f64
+        || ph_f > i32::MAX as f64
+    {
+        return None;
+    }
+    let pw = pw_f as i32;
+    let ph = ph_f as i32;
+    let stride = pw.checked_mul(4)?;
+    let need = usize::try_from(pw)
+        .ok()?
+        .checked_mul(usize::try_from(ph).ok()?)?
+        .checked_mul(4)?;
+    Some((pw, ph, stride, need))
+}
+
 pub fn load_wallpaper_image(path: &Path) -> Option<DynamicImage> {
-    match image::open(path) {
+    let result = (|| -> image::ImageResult<DynamicImage> {
+        let mut reader = ImageReader::open(path)?.with_guessed_format()?;
+        reader.limits(wallpaper_image_limits());
+        let mut decoder = reader.into_decoder()?;
+        let orientation = decoder
+            .orientation()
+            .unwrap_or(image::metadata::Orientation::NoTransforms);
+        let mut img = DynamicImage::from_decoder(decoder)?;
+        img.apply_orientation(orientation);
+        Ok(img)
+    })();
+    match result {
         Ok(img) => Some(img),
         Err(error) => {
             eprintln!(
@@ -459,9 +517,24 @@ impl CompositorHandler for WallpaperApp {
         &mut self,
         _: &Connection,
         _: &QueueHandle<Self>,
-        _: &wl_surface::WlSurface,
-        _: i32,
+        wl_surface: &wl_surface::WlSurface,
+        new_factor: i32,
     ) {
+        let factor = new_factor.max(1);
+        let scale = factor as f64;
+        if let Some(surface) = self
+            .surfaces
+            .values_mut()
+            .find(|s| s.layer.wl_surface() == wl_surface)
+        {
+            if surface.frac_scale.is_none() && (surface.scale - scale).abs() > 1e-4 {
+                surface.scale = scale;
+                if surface.viewport.is_none() {
+                    surface.layer.wl_surface().set_buffer_scale(factor);
+                }
+                surface.dirty = true;
+            }
+        }
     }
     fn transform_changed(
         &mut self,
@@ -513,7 +586,7 @@ impl LayerShellHandler for WallpaperApp {
             .find(|(_, s)| &s.layer == layer)
             .map(|(id, _)| *id)
         {
-            self.surfaces.remove(&id);
+            self.remove_surface(id);
         }
     }
 
@@ -527,14 +600,15 @@ impl LayerShellHandler for WallpaperApp {
     ) {
         if let Some(surface) = self.surfaces.values_mut().find(|s| &s.layer == layer) {
             let (w, h) = configure.new_size;
-            if w > 0 {
-                surface.w = w as i32;
-            }
-            if h > 0 {
-                surface.h = h as i32;
-            }
+            let new_w = if w > 0 { w as i32 } else { surface.w };
+            let new_h = if h > 0 { h as i32 } else { surface.h };
+            let changed = !surface.configured || new_w != surface.w || new_h != surface.h;
+            surface.w = new_w;
+            surface.h = new_h;
             surface.configured = true;
-            surface.dirty = true;
+            if changed {
+                surface.dirty = true;
+            }
         }
     }
 }
@@ -644,5 +718,26 @@ mod tests {
         ));
         render_into_argb(&mut buf, 4, 4, Some(&img), ThemeKind::Black);
         assert!(buf.iter().all(|&px| px == 0xFF12_3456));
+    }
+
+    #[test]
+    fn compute_physical_buffer_scales_and_rejects_invalid_or_overflow() {
+        assert_eq!(
+            compute_physical_buffer(1920, 1080, 1.5),
+            Some((2880, 1620, 2880 * 4, 2880 * 1620 * 4))
+        );
+        assert_eq!(compute_physical_buffer(0, 1080, 1.0), None);
+        assert_eq!(compute_physical_buffer(1920, -1, 1.0), None);
+        assert_eq!(compute_physical_buffer(1920, 1080, f64::NAN), None);
+        assert_eq!(compute_physical_buffer(i32::MAX, 2, 2.0), None);
+    }
+
+    #[test]
+    fn wallpaper_image_limits_are_bounded() {
+        let limits = wallpaper_image_limits();
+        assert_eq!(limits.max_alloc, Some(MAX_WALLPAPER_ALLOC_BYTES));
+        assert_eq!(limits.max_image_width, Some(MAX_WALLPAPER_DIMENSION));
+        assert_eq!(limits.max_image_height, Some(MAX_WALLPAPER_DIMENSION));
+        assert!(load_wallpaper_image(Path::new("/nonexistent/ferron-wallpaper.png")).is_none());
     }
 }

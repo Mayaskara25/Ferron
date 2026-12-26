@@ -3,9 +3,98 @@
 set -euo pipefail
 cd "$(dirname "$(realpath "$0")")/../.."
 case ${1:-} in
-    ""|--build-only) ;;
-    *) echo "Usage: $0 [--build-only]" >&2; exit 2 ;;
+    ""|--build-only|--uninstall) ;;
+    *) echo "Usage: $0 [--build-only|--uninstall]" >&2; exit 2 ;;
 esac
+prefix=${DESTDIR:-}
+if [[ -n $prefix && ( $prefix != /* || $prefix == / ) ]]; then
+    echo "DESTDIR must be an absolute staging directory other than /" >&2
+    exit 2
+fi
+if [[ -z $prefix && $EUID == 0 ]]; then
+    echo "Run as the desktop user, without sudo." >&2
+    exit 1
+fi
+
+config=${XDG_CONFIG_HOME:-$HOME/.config}
+data=${XDG_DATA_HOME:-$HOME/.local/share}
+user_config=$config/ferron/config.kdl
+units=$config/systemd/user
+backup_suffix=.ferron-backup
+
+backup_if_foreign() {
+    local src=$1 target=$2 marker=${3:-}
+    local backup=$target$backup_suffix
+    if [[ -e $target && ! -e $backup ]] && ! cmp -s -- "$src" "$target"; then
+        if [[ -z $marker ]] || ! grep -qsF "$marker" "$target"; then
+            cp -a -- "$target" "$backup"
+        fi
+    fi
+}
+
+restore_or_remove() {
+    local target=$1
+    local backup=$target$backup_suffix
+    if [[ -e $backup ]]; then
+        mv -f -- "$backup" "$target"
+    else
+        rm -f -- "$target"
+    fi
+}
+
+if [[ ${1:-} == --uninstall ]]; then
+    admin=()
+    if [[ -z $prefix ]]; then
+        admin=(sudo)
+        sudo -v
+        systemctl --user stop \
+            ferron-desktop.target \
+            ferron-shell.service \
+            ferron-services.service \
+            ferron-wallpaper.service \
+            ferron-stasis.service \
+            ferron-auth-agent.service 2>/dev/null || true
+        "${admin[@]}" systemctl disable --now bustd.service 2>/dev/null || true
+    fi
+
+    for binary in ferron-shell ferron-apps ferron-services ferron-wallpaper stasis ferron-settings ferron-auth ferron-settings-cpui oo7-daemon; do
+        rm -f -- "$prefix$HOME/.local/bin/$binary"
+    done
+    for unit in \
+        ferron-desktop.target \
+        ferron-shutdown.target \
+        ferron-services.service \
+        ferron-shell.service \
+        ferron-wallpaper.service \
+        ferron-auth-agent.service \
+        ferron-stasis.service; do
+        rm -f -- "$prefix$units/$unit"
+    done
+    if [[ -e $prefix$units/oo7-daemon.service$backup_suffix ]] \
+        || grep -qsF '%h/.local/bin/oo7-daemon' "$prefix$units/oo7-daemon.service" 2>/dev/null; then
+        restore_or_remove "$prefix$units/oo7-daemon.service"
+    fi
+    restore_or_remove "$prefix$data/dbus-1/services/org.freedesktop.Notifications.service"
+    rm -f -- "$prefix$data/applications/ferron-settings-cpui.desktop"
+
+    "${admin[@]}" rm -f -- \
+        "$prefix/usr/local/bin/ferron" \
+        "$prefix/usr/local/bin/ferron-session" \
+        "$prefix/usr/share/xdg-desktop-portal/ferron-portals.conf" \
+        "$prefix/usr/local/bin/bustd" \
+        "$prefix/etc/systemd/system/bustd.service" \
+        "$prefix/usr/share/wayland-sessions/ferron.desktop"
+
+    if [[ -z $prefix ]]; then
+        systemctl --user daemon-reload 2>/dev/null || true
+        "${admin[@]}" systemctl daemon-reload
+        printf '%s\n' 'Uninstalled Ferron. User configs were preserved.'
+    else
+        printf 'Removed staged Ferron from %s\n' "$prefix"
+    fi
+    exit 0
+fi
+
 export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-2}"
 cargo_cmd=(cargo)
 if command -v rtk >/dev/null; then cargo_cmd=(rtk cargo); fi
@@ -31,29 +120,22 @@ release crates/oo7 target/oo7 -p oo7-daemon --bin oo7-daemon --no-default-featur
 res=crates/compositor/resources
 bin=crates/compositor/target/release/ferron
 settings=crates/ferron-settings
-config=${XDG_CONFIG_HOME:-$HOME/.config}
-data=${XDG_DATA_HOME:-$HOME/.local/share}
-user_config=$config/ferron/config.kdl
 "$bin" validate -c "$res/default-config.kdl"
 if [[ -f $user_config ]]; then "$bin" validate -c "$user_config"; fi
 sh -n "$res/ferron-session"
 if command -v desktop-file-validate >/dev/null; then desktop-file-validate "$res/ferron.desktop"; fi
 if [[ ${1:-} == --build-only ]]; then exit 0; fi
 
-prefix=${DESTDIR:-}
-if [[ -n $prefix && ( $prefix != /* || $prefix == / ) ]]; then
-    echo "DESTDIR must be an absolute staging directory other than /" >&2
-    exit 2
-fi
 admin=()
-if [[ -z $prefix && $EUID != 0 ]]; then admin=(sudo); sudo -v; fi
+if [[ -z $prefix ]]; then admin=(sudo); sudo -v; fi
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
 put() {
     "${admin[@]}" install -Dm"$1" "$2" "$prefix$3"
 }
 user_file() {
     install -Dm"$1" "$2" "$prefix$3"
 }
-units=$config/systemd/user
 for binary in ferron-shell ferron-apps ferron-services ferron-wallpaper; do
     user_file 755 "target/release/$binary" "$HOME/.local/bin/$binary"
 done
@@ -64,16 +146,25 @@ done
 # Retain existing desktop actions and shortcuts after the Settings rename.
 ln -sfn ferron-settings "$prefix$HOME/.local/bin/ferron-settings-cpui"
 user_file 755 target/oo7/release/oo7-daemon "$HOME/.local/bin/oo7-daemon"
-for unit in "$res"/ferron-{desktop.target,services.service,shell.service} \
+for unit in "$res"/ferron-{desktop.target,shutdown.target,services.service,shell.service} \
     crates/ferron-services/data/ferron-wallpaper.service \
     "$settings"/integration/ferron-auth-agent.service; do
     user_file 644 "$unit" "$units/${unit##*/}"
 done
-user_file 644 crates/ferron-shell/notifications/data/org.freedesktop.Notifications.service "$data/dbus-1/services/org.freedesktop.Notifications.service"
-sed 's|/usr/bin/stasis|%h/.local/bin/stasis|g' crates/stasis/packaging/systemd/user/stasis.service > "$prefix$units/ferron-stasis.service"
+notif_src=crates/ferron-shell/notifications/data/org.freedesktop.Notifications.service
+notif_dst=$data/dbus-1/services/org.freedesktop.Notifications.service
+backup_if_foreign "$notif_src" "$prefix$notif_dst" 'ferron-shell'
+user_file 644 "$notif_src" "$notif_dst"
+sed \
+    -e 's|/usr/bin/stasis|%h/.local/bin/stasis|g' \
+    -e 's|^PartOf=graphical-session\.target$|PartOf=graphical-session.target ferron-desktop.target|' \
+    -e '/^RestartSec=/a TimeoutStopSec=5s' \
+    crates/stasis/packaging/systemd/user/stasis.service > "$work/ferron-stasis.service"
+user_file 644 "$work/ferron-stasis.service" "$units/ferron-stasis.service"
 if [[ ! -f $prefix$units/oo7-daemon.service ]]; then
     sed 's|@dbus_known_name@|org.freedesktop.secrets|;s|@libexecdir@/@binary@|%h/.local/bin/oo7-daemon|;s/WantedBy=default.target/WantedBy=graphical-session.target/; /^\[Service\]/a Environment=RUST_LOG=warn' \
-        crates/oo7/server/data/oo7-daemon.service.in > "$prefix$units/oo7-daemon.service"
+        crates/oo7/server/data/oo7-daemon.service.in > "$work/oo7-daemon.service"
+    user_file 644 "$work/oo7-daemon.service" "$units/oo7-daemon.service"
 fi
 if [[ ! -f $prefix$config/stasis/stasis.rune ]]; then
     user_file 644 "$res/stasis.rune" "$config/stasis/stasis.rune"
@@ -84,8 +175,10 @@ fi
 if [[ ! -f $prefix$user_config ]]; then
     user_file 644 "$res/default-config.kdl" "$user_config"
 elif grep -qx 'spawn-at-startup "waybar"' "$prefix$user_config"; then
-    cp -n "$prefix$user_config" "$prefix$user_config.before-shell"
-    sed -i 's/^spawn-at-startup "waybar"$/\/\/ The Ferron session starts the shell bar./' "$prefix$user_config"
+    if [[ ! -e $prefix$user_config.before-shell ]]; then
+        cp -a -- "$prefix$user_config" "$prefix$user_config.before-shell"
+    fi
+    sed -i --follow-symlinks 's/^spawn-at-startup "waybar"$/\/\/ The Ferron session starts the shell bar./' "$prefix$user_config"
 fi
 
 put 755 "$bin" /usr/local/bin/ferron
@@ -105,7 +198,7 @@ if [[ -z $prefix ]]; then
     fi
     bash crates/ferron-shell/notifications/migrate.sh
     systemctl --user daemon-reload
-    systemctl --user try-restart ferron-services.service ferron-wallpaper.service ferron-shell.service
+    systemctl --user try-restart ferron-services.service ferron-wallpaper.service ferron-shell.service ferron-stasis.service
     printf '%s\n' 'Installed Ferron. Save your work and reboot before choosing Ferron in SDDM.'
 else
     printf 'Staged Ferron in %s\n' "$prefix"

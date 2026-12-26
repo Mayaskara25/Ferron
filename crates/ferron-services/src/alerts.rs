@@ -2,30 +2,47 @@
 use ferron_services::services::hardware;
 use futures_lite::StreamExt;
 use std::{process::Command, time::Duration};
-use tokio::process::{Child, Command as AsyncCommand};
+use tokio::{
+    process::{Child, Command as AsyncCommand},
+    sync::watch,
+    task::JoinHandle,
+};
 
-pub fn start() {
+pub fn start(mut shutdown: watch::Receiver<bool>) -> JoinHandle<()> {
     // Hardware connection and disconnection notifications.
     hardware::start();
 
+    let journal_shutdown = shutdown.clone();
+
     // Fingerprint verification events.
-    tokio::spawn(async {
-        loop {
-            if let Err(e) = reader().await {
+    let fingerprint_task = tokio::spawn(async move {
+        while !*shutdown.borrow() {
+            if let Err(e) = reader(&mut shutdown).await {
                 eprintln!("Fingerprint events: {e}");
             }
 
-            tokio::time::sleep(Duration::from_secs(5)).await;
+            if *shutdown.borrow() {
+                break;
+            }
+
+            tokio::select! {
+                _ = tokio::time::sleep(Duration::from_secs(5)) => {}
+                _ = wait_for_shutdown(&mut shutdown) => break,
+            }
         }
     });
 
     // Memory management notifications.
     if let Err(e) = std::thread::Builder::new()
         .name("bustd-events".into())
-        .spawn(|| {
-            loop {
+        .spawn(move || {
+            while !*journal_shutdown.borrow() {
                 if let Err(e) = journal() {
                     eprintln!("Memory alerts: {e}");
+                }
+
+                if *journal_shutdown.borrow() {
+                    break;
                 }
 
                 std::thread::sleep(Duration::from_secs(10));
@@ -34,27 +51,67 @@ pub fn start() {
     {
         eprintln!("Cannot start memory alerts: {e}");
     }
+
+    fingerprint_task
 }
 
-async fn reader() -> zbus::Result<()> {
-    let bus = zbus::Connection::system().await?;
-    let mut signals = zbus::MessageStream::for_match_rule(
-        "type='signal',sender='net.reactivated.Fprint',interface='net.reactivated.Fprint.Device'",
-        &bus,
-        None,
-    )
-    .await?;
+async fn wait_for_shutdown(shutdown: &mut watch::Receiver<bool>) {
+    while !*shutdown.borrow_and_update() {
+        if shutdown.changed().await.is_err() {
+            break;
+        }
+    }
+}
+
+async fn kill_and_reap(child: &mut Option<Child>) {
+    if let Some(mut process) = child.take() {
+        let _ = process.kill().await;
+        let _ = process.wait().await;
+    }
+}
+
+async fn reader(shutdown: &mut watch::Receiver<bool>) -> zbus::Result<()> {
+    let bus = tokio::select! {
+        res = zbus::Connection::system() => res?,
+        _ = wait_for_shutdown(shutdown) => return Ok(()),
+    };
+    let mut signals = tokio::select! {
+        res = zbus::MessageStream::for_match_rule(
+            "type='signal',sender='net.reactivated.Fprint',interface='net.reactivated.Fprint.Device'",
+            &bus,
+            None,
+        ) => res?,
+        _ = wait_for_shutdown(shutdown) => return Ok(()),
+    };
     let popup = std::env::current_exe()?.with_file_name("ferron-auth");
     let mut child: Option<Child> = None;
     loop {
+        let mut shutdown_requested = false;
         let next = if let Some(p) = &mut child {
             tokio::select! {
-            event=signals.next()=>event,
-            _=p.wait()=>{ child=None; continue; }
+                _ = wait_for_shutdown(shutdown) => {
+                    shutdown_requested = true;
+                    None
+                }
+                event = signals.next() => event,
+                _ = p.wait() => {
+                    child = None;
+                    continue;
+                }
             }
         } else {
-            signals.next().await
+            tokio::select! {
+                _ = wait_for_shutdown(shutdown) => {
+                    shutdown_requested = true;
+                    None
+                }
+                event = signals.next() => event,
+            }
         };
+        if shutdown_requested {
+            kill_and_reap(&mut child).await;
+            return Ok(());
+        }
         let Some(msg) = next else { break };
         let msg = msg?;
         match msg.header().member().map(|m| m.as_str()) {
@@ -65,13 +122,12 @@ async fn reader() -> zbus::Result<()> {
                 }
             }
             Some("VerifyStatus") if msg.body().deserialize::<(String, bool)>()?.1 => {
-                if let Some(mut p) = child.take() {
-                    let _ = p.kill().await;
-                }
+                kill_and_reap(&mut child).await;
             }
             _ => {}
         }
     }
+    kill_and_reap(&mut child).await;
     Ok(())
 }
 #[derive(Default)]
@@ -213,4 +269,33 @@ fn only_confirmed_exits() {
         e.parse("[bustd-closed] 123 Web Content").as_deref(),
         Some("Web Content")
     );
+}
+
+#[tokio::test]
+async fn shutdown_wait_resolves_on_signal_or_drop() {
+    let (tx, mut rx) = watch::channel(false);
+    tx.send(true).unwrap();
+    tokio::time::timeout(Duration::from_secs(1), wait_for_shutdown(&mut rx))
+        .await
+        .expect("shutdown wait should resolve when signaled");
+
+    let (tx_drop, mut rx_drop) = watch::channel(false);
+    drop(tx_drop);
+    tokio::time::timeout(Duration::from_secs(1), wait_for_shutdown(&mut rx_drop))
+        .await
+        .expect("shutdown wait should resolve when sender drops");
+}
+
+#[tokio::test]
+async fn kill_and_reap_terminates_running_child() {
+    let spawned = AsyncCommand::new("sh")
+        .args(["-c", "sleep 60"])
+        .kill_on_drop(true)
+        .spawn()
+        .expect("spawn sleep child");
+    let mut child = Some(spawned);
+    tokio::time::timeout(Duration::from_secs(2), kill_and_reap(&mut child))
+        .await
+        .expect("kill_and_reap should complete promptly");
+    assert!(child.is_none());
 }
