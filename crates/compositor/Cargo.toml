@@ -35,6 +35,7 @@ default-features = false
 # version = "0.1.0"
 git = "https://github.com/Smithay/smithay.git"
 rev = "65aa86fa5236e41775c313408102a5d5c2d1e2ca"
+default-features = false
 # path = "../smithay/smithay-drm-extras"
 
 [package]
@@ -73,7 +74,7 @@ glam = "0.33"
 input = { version = "0.10.0", features = ["libinput_1_21"] }
 keyframe = { version = "1.1.1", default-features = false }
 libc = "0.2.189"
-libdisplay-info = "0.3.0"
+libdisplay-info = "0.4.0"
 log = { version = "0.4", features = ["max_level_trace", "release_max_level_debug"] }
 niri-config = { package = "ferron-config", version = "26.4.0", path = "ferron-config" }
 niri-ipc = { package = "ferron-ipc", version = "26.4.0", path = "ferron-ipc", features = ["clap"] }
