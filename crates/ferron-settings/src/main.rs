@@ -1,14 +1,18 @@
 mod app_icons;
 mod appearance;
+mod bluetooth;
 mod blur;
 mod credentials;
 mod desktop_dock;
 mod display;
+mod ethernet;
 mod gallery;
 mod keybinds;
 mod notifications;
+mod power;
 mod sidebar;
 mod sound;
+mod stasis_config;
 mod users;
 
 #[path = "../../ferron-themes/src/wallpaper.rs"]
@@ -29,8 +33,10 @@ struct Settings {
     display: display::Display,
     gallery: gallery::Gallery,
     wifi: wifi::Wifi,
+    ethernet: ethernet::Ethernet,
+    bluetooth: bluetooth::Bluetooth,
+    power: power::Power,
     keybinds: keybinds::Keybinds,
-    bluetooth_enabled: bool,
     users: users::Users,
     animations: bool,
     notifications: notifications::Preferences,
@@ -48,8 +54,10 @@ impl Default for Settings {
             display: Default::default(),
             gallery: Default::default(),
             wifi: Default::default(),
+            ethernet: Default::default(),
+            bluetooth: Default::default(),
+            power: Default::default(),
             keybinds: Default::default(),
-            bluetooth_enabled: false,
             animations: true,
             notifications: Default::default(),
             desktop_dock: Default::default(),
@@ -61,6 +69,10 @@ impl Default for Settings {
 
 impl App for Settings {
     fn close_requested(&mut self, _: cpui::Window) -> bool {
+        self.wifi.leave();
+        self.bluetooth.shutdown();
+        self.ethernet.leave();
+        self.power.leave();
         self.keybinds.leave();
         self.credentials.leave();
         true
@@ -82,9 +94,20 @@ impl App for Settings {
             sidebar::show(ui, &mut self.page, &mut self.search);
 
             if old != self.page {
-                self.wifi.leave();
-                self.credentials.leave();
-                self.keybinds.leave();
+                match old {
+                    Page::Wifi => self.wifi.leave(),
+                    Page::Bluetooth => self.bluetooth.leave(),
+                    Page::Ethernet => self.ethernet.leave(),
+                    Page::Power => self.power.leave(),
+                    Page::Credentials => self.credentials.leave(),
+                    Page::KeyboardShortcuts => self.keybinds.leave(),
+                    _ => {}
+                }
+                if self.page == Page::Display {
+                    self.display.reload();
+                } else if self.page == Page::Power {
+                    self.power.reload_stasis();
+                }
             }
 
             ui.container(Style::column().fill().gap(0).bg(background))
@@ -93,8 +116,12 @@ impl App for Settings {
                         .children(|ui| {
                             ui.heading(self.page.label()).text_size(17);
                             ui.spacer();
-                            if self.page == Page::Wifi {
-                                self.wifi.header(ui);
+                            match self.page {
+                                Page::Wifi => self.wifi.header(ui),
+                                Page::Bluetooth => self.bluetooth.header(ui),
+                                Page::Ethernet => self.ethernet.header(ui),
+                                Page::Power => self.power.header(ui),
+                                _ => {}
                             }
                         });
                     ui.separator();
@@ -141,7 +168,15 @@ impl Settings {
             }
 
             Page::Bluetooth => {
-                ui.switch(&mut self.bluetooth_enabled, "Bluetooth");
+                self.bluetooth.show(ui);
+            }
+
+            Page::Ethernet => {
+                self.ethernet.show(ui);
+            }
+
+            Page::Power => {
+                self.power.show(ui);
             }
 
             Page::Notifications => {
@@ -161,9 +196,6 @@ impl Settings {
             }
 
             Page::Sound => self.sound.show(ui),
-            Page::Ethernet | Page::Power => {
-                ui.text("Settings coming soon").muted();
-            }
         }
     }
 }
@@ -183,6 +215,10 @@ fn main() -> Result<(), cpui::Error> {
         .themes(tune(Theme::light()), tune(Theme::dark()))
         .appearance(Appearance::System);
     let page = match std::env::args().nth(1).as_deref() {
+        Some("--wifi") => Page::Wifi,
+        Some("--bluetooth") => Page::Bluetooth,
+        Some("--ethernet" | "--network") => Page::Ethernet,
+        Some("--power" | "--battery") => Page::Power,
         Some("--notifications") => Page::Notifications,
         Some("--credentials") => Page::Credentials,
         Some("--wallpaper") => Page::Wallpaper,

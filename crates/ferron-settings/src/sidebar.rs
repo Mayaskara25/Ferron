@@ -92,7 +92,44 @@ fn matches_search(page: Page, label: &str, query: &str) -> bool {
 
         Page::Display => &["stasis", "monitor", "resolution", "brightness"],
 
-        Page::Ethernet => &["ethernet", "network", "wired"],
+        Page::Bluetooth => &[
+            "bluetooth",
+            "wireless",
+            "headphones",
+            "earbuds",
+            "speaker",
+            "audio",
+            "pair",
+            "pairing",
+            "devices",
+        ],
+
+        Page::Ethernet => &[
+            "ethernet",
+            "network",
+            "wired",
+            "lan",
+            "cable",
+            "ip",
+            "ipv4",
+            "dhcp",
+            "dns",
+            "static",
+        ],
+
+        Page::Power => &[
+            "power",
+            "battery",
+            "energy",
+            "sleep",
+            "suspend",
+            "lid",
+            "performance",
+            "balanced",
+            "powersaver",
+            "charging",
+            "stasis",
+        ],
 
         Page::KeyboardShortcuts => &[
             "keybinds",
@@ -222,4 +259,34 @@ pub fn show(ui: &mut Ui<'_>, page: &mut Page, search: &mut String) {
     // Sidebar border
     ui.container(Style::column().w(1).h_fill().bg(theme.border))
         .children(|_| {});
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn search_matches(page: Page, term: &str) -> bool {
+        let query = normalize(term);
+        matches_search(page, page.label(), &query)
+    }
+
+    #[test]
+    fn bluetooth_ethernet_and_power_search_aliases() {
+        assert!(search_matches(Page::Bluetooth, "bluetooth"));
+        assert!(search_matches(Page::Bluetooth, "headphones"));
+        assert!(search_matches(Page::Bluetooth, "pairing"));
+
+        assert!(search_matches(Page::Ethernet, "ethernet"));
+        assert!(search_matches(Page::Ethernet, "wired"));
+        assert!(search_matches(Page::Ethernet, "ipv4"));
+        assert!(search_matches(Page::Ethernet, "dhcp"));
+        assert!(search_matches(Page::Ethernet, "dns"));
+
+        assert!(search_matches(Page::Power, "power"));
+        assert!(search_matches(Page::Power, "battery"));
+        assert!(search_matches(Page::Power, "suspend"));
+        assert!(search_matches(Page::Power, "lid"));
+        assert!(search_matches(Page::Power, "power saver"));
+        assert!(search_matches(Page::Power, "performance"));
+    }
 }

@@ -1,7 +1,6 @@
+use crate::stasis_config;
 use cpui::{Style, Ui};
-use std::{fs, path::PathBuf, process::Command};
 
-const HEADER: &str = "# Ferron Settings · Stasis";
 const MINUTES: &[(u32, &str)] = &[
     (0, "Never"),
     (1, "1 minute"),
@@ -16,99 +15,63 @@ pub struct Display {
     lock: u32,
     screen: u32,
     media: bool,
+    custom: bool,
     message: String,
-    original: Option<String>,
 }
 
-fn path() -> PathBuf {
-    std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            PathBuf::from(std::env::var_os("HOME").expect("HOME is required")).join(".config")
-        })
-        .join("stasis/stasis.rune")
-}
-fn binary(name: &str) -> PathBuf {
-    PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
-        .join(".local/bin")
-        .join(name)
-}
 impl Default for Display {
     fn default() -> Self {
-        let original = fs::read_to_string(path()).ok();
         let mut d = Self {
             lock: 0,
             screen: 10,
             media: true,
+            custom: false,
             message: String::new(),
-            original,
         };
-        if let Some(text) = &d.original {
-            if text.starts_with(HEADER) {
-                d.media = text.contains("monitor_media true");
-                d.lock = timeout(text, "lock_screen");
-                d.screen = timeout(text, "dpms");
-            } else {
-                d.message = "Custom Stasis configuration detected. Edit it in stasis.rune.".into();
-            }
-        }
+        d.reload();
         d
     }
 }
-fn timeout(config: &str, step: &str) -> u32 {
-    config
-        .split_once(&format!("  {step}:\n    timeout "))
-        .and_then(|(_, rest)| rest.lines().next()?.parse::<u32>().ok())
-        .unwrap_or(0)
-        / 60
-}
+
 impl Display {
-    fn config(&self) -> String {
-        let mut config = format!(
-            "{HEADER}\ndefault:\n  enable_loginctl_integration false\n  enable_dbus_inhibit true\n  monitor_media {}\n  monitor_games false\n  monitor_gamepad false\n  notify_before_action true\n",
-            self.media
-        );
-        if self.lock > 0 {
-            config.push_str(&format!("  lock_screen:\n    timeout {}\n    command \"{} --lock\"\n    notification \"Locking in 10 seconds\"\n    notify_seconds_before 10\n  end\n",self.lock*60,binary("ferron-shell").display()));
+    pub fn reload(&mut self) {
+        let loaded = stasis_config::load();
+        self.custom = loaded.is_custom;
+        if loaded.is_custom {
+            self.message = "Custom Stasis configuration detected. Edit it in stasis.rune.".into();
+        } else {
+            self.lock = loaded.config.lock_minutes;
+            self.screen = loaded.config.dpms_minutes;
+            self.media = loaded.config.monitor_media;
+            self.message.clear();
         }
-        if self.screen > 0 {
-            config.push_str(&format!("  dpms:\n    timeout {}\n    command \"ferron msg action power-off-monitors\"\n    resume_command \"ferron msg action power-on-monitors\"\n  end\n",self.screen*60));
-        }
-        config.push_str("end\n");
-        config
     }
-    fn save(&mut self) -> Result<(), Box<dyn std::error::Error>> {
-        let path = path();
-        if fs::read_to_string(&path).ok() != self.original {
-            return Err("Stasis was edited elsewhere. Reopen Settings.".into());
+
+    #[cfg(test)]
+    fn config(&self) -> String {
+        stasis_config::StasisConfig {
+            lock_minutes: self.lock,
+            dpms_minutes: self.screen,
+            monitor_media: self.media,
+            ..stasis_config::StasisConfig::default()
         }
-        if self.lock > 0 && !binary("ferron-shell").is_file() {
-            return Err("Install the Ferron locker first.".into());
-        }
-        let config = self.config();
-        fs::create_dir_all(path.parent().unwrap())?;
-        let tmp = path.with_extension("rune.tmp");
-        fs::write(&tmp, &config)?;
-        fs::rename(tmp, &path)?;
-        self.original = Some(config);
-        if !Command::new(binary("stasis"))
-            .arg("reload")
-            .output()?
-            .status
-            .success()
-        {
-            return Err("Saved. Start the Stasis service to apply changes.".into());
-        }
+        .render()
+    }
+
+    fn save(&mut self) -> Result<(), String> {
+        let saved = stasis_config::save_display(self.lock, self.screen, self.media)?;
+        self.lock = saved.lock_minutes;
+        self.screen = saved.dpms_minutes;
+        self.media = saved.monitor_media;
+        self.custom = false;
         Ok(())
     }
+
     pub fn show(&mut self, ui: &mut Ui<'_>) {
         ui.heading("Screen lock and energy saving").text_size(16);
         ui.text("Stasis manages idle time on this computer.")
             .muted();
-        let custom = self
-            .original
-            .as_ref()
-            .is_some_and(|t| !t.starts_with(HEADER));
+        let custom = self.custom;
         ui.card().w_fill().disabled(custom).gap(14).children(|ui| {
             setting(ui, "Lock after inactivity", &mut self.lock);
             ui.separator();
@@ -138,8 +101,12 @@ impl Display {
                         .success();
                 }
                 Err(e) => {
+                    if e.contains("Custom Stasis") {
+                        self.custom = true;
+                        self.message = e.clone();
+                    }
                     ui.toast("Unable to apply settings")
-                        .description(e.to_string())
+                        .description(e)
                         .danger();
                 }
             }
@@ -152,6 +119,7 @@ impl Display {
         }
     }
 }
+
 fn setting(ui: &mut Ui<'_>, label: &str, value: &mut u32) {
     ui.container(Style::row().w_fill().items_center())
         .children(|ui| {
@@ -166,12 +134,12 @@ fn sequential_timers() {
         lock: 10,
         screen: 1,
         media: true,
+        custom: false,
         message: String::new(),
-        original: None,
     };
     let text = settings.config();
-    assert_eq!(timeout(&text, "lock_screen"), 10);
-    assert_eq!(timeout(&text, "dpms"), 1);
+    assert_eq!(stasis_config::timeout_minutes(&text, "lock_screen"), 10);
+    assert_eq!(stasis_config::timeout_minutes(&text, "dpms"), 1);
     assert!(text.contains("ferron-shell --lock"));
     assert!(text.contains("power-on-monitors"));
 }
