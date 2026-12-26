@@ -249,7 +249,7 @@ pub fn on_this_system(sub: Sub) -> bool {
     if crate::addons_page::id_of_page(sub).is_some() {
         return crate::addons_page::has_page(sub);
     }
-    !(cfg!(target_os = "linux") && matches!(sub, Sub::DockGeneral | Sub::DockLook | Sub::DockLeft | Sub::DockMiddle | Sub::DockRight | Sub::DockAltTab | Sub::Desktop))
+    !(cfg!(target_os = "linux") && matches!(sub, Sub::AppearanceGlass | Sub::DockGeneral | Sub::DockLook | Sub::DockLeft | Sub::DockMiddle | Sub::DockRight | Sub::DockAltTab | Sub::Desktop))
 }
 
 /// A category's sub-pages that are ready, in order.

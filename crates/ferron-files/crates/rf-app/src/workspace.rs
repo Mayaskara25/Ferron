@@ -128,6 +128,12 @@ struct TabDragPopupView {
 
 impl Render for TabDragPopupView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.preview(window, cx)
+    }
+}
+
+impl TabDragPopupView {
+    fn preview(&self, window: &mut Window, cx: &App) -> gpui::Div {
         let p = Palette::for_window(window);
         let centered = cx.global::<crate::settings::Settings>().tab_title_centered;
         let leading: AnyElement = if self.windows_home {
@@ -384,6 +390,10 @@ fn show_tab_drag_popup(
     dark: bool,
     cx: &mut App,
 ) {
+    // Wayland maps the Win32-style drag popup as a tiled toplevel.
+    if cfg!(target_os = "linux") {
+        return;
+    }
     let TabDrag { title, location: loc, icon, windows_home, pinned, pill, .. } = drag;
     let perf_mode = cx.global::<crate::settings::Settings>().dock_performance;
     if cx.try_global::<TabDragPopupHost>().is_none() {
@@ -662,7 +672,13 @@ fn tab_release_goes_elsewhere(snapped: bool, on_top: isize, own: isize, others: 
 }
 
 impl Render for TabDrag {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if cfg!(target_os = "linux") {
+            let view = TabDragPopupView {
+                title: self.title.clone(), icon: self.icon, windows_home: self.windows_home, pinned: self.pinned,
+            };
+            return div().w(self.pill.width).h(self.pill.height).child(view.preview(window, cx));
+        }
         // The pill is rendered in its own click-through popup window so it is never clipped at the top tab bar and can float outside the window.
         // Schedule a zero-delay move/reorder per rendered drag frame (full monitor refresh rate; capped to 60 fps in Performance mode) outside the App borrow.
         if cx.has_global::<TabDragPopupHost>() {
@@ -8734,7 +8750,7 @@ impl Workspace {
     /// rustyfiles window under the pointer (it becomes that window's last tab, and a window left with no tab closes), or, over anything
     /// else, into a new window where it was let go of (issue 305: "dragging a tab into another existing window does not snap"). Over the
     /// window, a release where another rustyfiles window lies on top of it, or while the tab shows snapped into one, counts as outside.
-    fn tab_released_outside(&mut self, ev: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
+    fn tab_released_outside(&mut self, ev: &MouseUpEvent, over_workspace: bool, window: &mut Window, cx: &mut Context<Self>) {
         let (popup_hwnd, snapped) = take_tab_drag_state(cx);
         let ix = TAB_DRAGGED.swap(-1, std::sync::atomic::Ordering::Relaxed);
         if ix < 0 || ev.button != MouseButton::Left || !cx.has_active_drag() {
@@ -8747,6 +8763,15 @@ impl Workspace {
             return;
         }
         let ix = ix as usize;
+        // GPUI's workspace hitbox excludes the transparent resize margins that
+        // are part of the Wayland viewport. Leave internal drops to their targets.
+        if cfg!(target_os = "linux") {
+            if !over_workspace {
+                cx.stop_active_drag(window);
+                self.detach_tab(ix, window, cx);
+            }
+            return;
+        }
         let v = window.viewport_size();
         let inside = ev.position.x >= px(0.) && ev.position.y >= px(0.) && ev.position.x <= v.width && ev.position.y <= v.height;
         // Over this window the release can still be another window's (issue 4266). The window under the pointer is found as the drag's
@@ -9055,17 +9080,16 @@ impl Workspace {
             .pr_1()
             .gap_1()
             .items_center()
-            .when(explorer_look, |d| d.rounded(theme::RADIUS))
-            .when(!explorer_look, |d| d.rounded_full())
-            .bg({
+            .rounded(theme::RADIUS)
+            .bg(if focused {
                 let base = p.address_bar_fill();
                 if cx.global::<crate::settings::Settings>().accent_address_bar { theme::wash(base, p.accent, theme::accent_wash_amount(p)) } else { base }
-            })
+            } else { gpui::transparent_black() })
             .border_1()
-            .border_color(if focused { p.accent } else { p.border })
+            .border_color(if focused { p.accent } else { gpui::transparent_black() })
             .relative()
             // the New Year's frost (seasonal.rs)
-            .when(crate::seasonal::on(cx), |d| d.child(crate::seasonal::frost(if explorer_look { f32::from(theme::RADIUS) } else { 18. }, p.dark)))
+            .when(crate::seasonal::on(cx), |d| d.child(crate::seasonal::frost(f32::from(theme::RADIUS), p.dark)))
             .capture_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
                 if this.search_mode && ev.keystroke.key == "escape" {
                     this.exit_search(window, cx);
@@ -9123,6 +9147,7 @@ impl Workspace {
             .min_w_0()
             .h(px(theme::address_row_h(explorer_look)))
             .when(explorer_look, |d| d.bg(p.address_bg))
+            .border_b_1().border_color(p.divider)
             .px(px(chrome.pad_x_px))
             .gap(px(chrome.gap_px))
             .items_center()
@@ -9140,6 +9165,7 @@ impl Workspace {
             )
             .child(self.nav_button("up", L::ArrowUp, nav_px, can_up, p, cx, |this, window, cx| this.nav_history(window, cx, |v, cx| v.up(cx))))
             .child(self.nav_button("refresh", L::RotateCw, nav_px, true, p, cx, |this, _, cx| this.with_tab(cx, |v, cx| v.refresh(cx))))
+            .child(div().w(px(1.)).h(px(18.)).bg(p.divider).flex_shrink_0())
             .child(omnibar)
             .child(crate::status_center::render_button(&self.ops, p, cx))
             // Settings as a button of its own (in place of the sidebar's row, when asked for): beside the Status Center, in the row
@@ -14763,12 +14789,12 @@ impl Render for Workspace {
             .children(recent_list.as_ref().and(self.recent_list.as_ref()).map(|l| crate::recent_tab_list::wheel(&l.scroll)))
             // a tab let go of outside the window goes into the window under the pointer, or into a new one (issue 305; the capture
             // phase's listeners run only for a pointer over the element, this one for a pointer outside it)
-            .on_mouse_up_out(MouseButton::Left, cx.listener(|this, ev: &MouseUpEvent, window, cx| this.tab_released_outside(ev, window, cx)))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(|this, ev: &MouseUpEvent, window, cx| this.tab_released_outside(ev, false, window, cx)))
             // and so does one let go of over the window where another rustyfiles window lies on top of it, or while it shows snapped into
             // one: this runs before the drop targets under the pointer, which leaves the release to them otherwise (issue 4266)
             .capture_any_mouse_up(cx.listener(|this, ev: &MouseUpEvent, window, cx| {
                 if ev.button == MouseButton::Left && TAB_DRAGGED.load(std::sync::atomic::Ordering::Relaxed) >= 0 {
-                    this.tab_released_outside(ev, window, cx);
+                    this.tab_released_outside(ev, true, window, cx);
                 }
             }))
             .size_full()

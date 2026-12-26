@@ -48,6 +48,11 @@ pub struct TitleBar {
     pub content: AnyElement,
 }
 
+const FERRON: WindowButtonLayout = WindowButtonLayout {
+    left: [Some(WindowButton::Close), Some(WindowButton::Minimize), Some(WindowButton::Maximize)],
+    right: [None; gpui::MAX_BUTTONS_PER_SIDE],
+};
+
 const STANDARD: WindowButtonLayout = WindowButtonLayout {
     left: [None; gpui::MAX_BUTTONS_PER_SIDE],
     right: [Some(WindowButton::Minimize), Some(WindowButton::Maximize), Some(WindowButton::Close)],
@@ -56,7 +61,7 @@ const STANDARD: WindowButtonLayout = WindowButtonLayout {
 fn layout(window: &Window, cx: &App) -> Option<WindowButtonLayout> {
     // A server-decorated window already has a full set of buttons.
     matches!(window.window_decorations(), gpui::Decorations::Client { .. })
-        .then(|| cx.button_layout().unwrap_or(STANDARD))
+        .then(|| if cfg!(target_os = "linux") { FERRON } else { cx.button_layout().unwrap_or(STANDARD) })
 }
 
 fn visible(group: [Option<WindowButton>; gpui::MAX_BUTTONS_PER_SIDE], controls: WindowControls)
@@ -93,7 +98,15 @@ impl Surface {
             .w(caption::BUTTON).h_full().flex_shrink_0().justify_center()
             .window_control_area(area);
         let icon = Icon::new(icon).size(side);
-        let control = if button == WindowButton::Close {
+        let control = if cfg!(target_os = "linux") {
+            let fill = match button {
+                WindowButton::Close => 0xff5f57,
+                WindowButton::Minimize => 0xffbd2e,
+                WindowButton::Maximize => 0x28c840,
+            };
+            control.w(gpui::px(20.)).cursor_pointer().active(|s| s.opacity(0.65))
+                .child(gpui::div().size(gpui::px(12.)).rounded_full().bg(rgb(fill)))
+        } else if button == WindowButton::Close {
             use std::sync::LazyLock;
             static CLOSE: LazyLock<(Hsla, Hsla)> = LazyLock::new(|| {
                 (rgb(colors::CLOSE_HOVER).into(), rgb(colors::CLOSE_PRESSED).into())
@@ -150,7 +163,7 @@ impl RenderOnce for TitleBar {
             bar = bar.border_b(BORDER).border_color(transparent_black());
         }
         bar = bar.pl(caption::START);
-        let start = Pixels::ZERO;
+        let start = if cfg!(target_os = "linux") && layout.is_some() { gpui::px(8.) } else { Pixels::ZERO };
         let drag = h_flex().id("bar").h_full().flex_1().min_w_0()
             .pl(self.surface.drag_inset(start, window.is_fullscreen(), rem))
             .window_control_area(WindowControlArea::Drag);
@@ -219,6 +232,8 @@ mod tests {
     #[test]
     fn unsupported_buttons_leave_no_holes_or_change_of_order() {
         let mut controls = WindowControls::default();
+        assert!(visible(FERRON.left, controls).eq([Close, Minimize, Maximize]));
+        assert!(visible(FERRON.right, controls).next().is_none());
         assert!(visible(STANDARD.left, controls).next().is_none());
         assert!(visible(STANDARD.right, controls).eq([Minimize, Maximize, Close]));
         controls.maximize = false;
