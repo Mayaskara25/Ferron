@@ -340,7 +340,7 @@ mod tests {
                 ctx.frame(&mut renderer, &mut app);
             }
             let pixels = &renderer.snapshot().pixels;
-            assert!(pixels[580 * 920 + 20] >> 24 < pixels[580 * 920 + 800] >> 24);
+            assert!(pixels[620 * 920 + 20] >> 24 < pixels[620 * 920 + 800] >> 24);
             if let Ok(dir) = std::env::var("SETTINGS_PREVIEW_DIR") {
                 let mut data = b"P6\n920 640\n255\n".to_vec();
                 for px in pixels {
