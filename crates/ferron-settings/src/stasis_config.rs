@@ -155,12 +155,15 @@ impl StasisConfig {
             ));
         }
 
+        // logind owns suspend on lid close. A second request can run after resume.
         let lid_cmd = match self.lid_action {
-            LidAction::Suspend => "systemctl suspend".to_string(),
-            LidAction::Lock => format!("{locker_str} --lock"),
-            LidAction::Nothing => String::new(),
+            LidAction::Suspend => None,
+            LidAction::Lock => Some(format!("{locker_str} --lock")),
+            LidAction::Nothing => Some(String::new()),
         };
-        config.push_str(&format!("  lid_close_action \"{lid_cmd}\"\n"));
+        if let Some(lid_cmd) = lid_cmd {
+            config.push_str(&format!("  lid_close_action \"{lid_cmd}\"\n"));
+        }
 
         if self.lock_minutes > 0 {
             config.push_str(&format!(
@@ -319,6 +322,14 @@ mod tests {
         assert!(text.contains("lid_close_action \"/usr/local/bin/ferron-shell --lock\""));
         assert!(text.contains("low_power_when_idle true"));
         assert!(text.contains("suspend:\n    timeout 1800\n    command \"systemctl suspend\""));
+    }
+
+    #[test]
+    fn suspend_on_lid_close_is_left_to_logind() {
+        let cfg = parse("default:\n  lid_close_action \"systemctl suspend\"\nend");
+        let text = cfg.render();
+        assert!(!text.contains("lid_close_action"));
+        assert_eq!(parse(&text).lid_action, LidAction::Suspend);
     }
 
     #[test]

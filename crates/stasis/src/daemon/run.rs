@@ -83,6 +83,13 @@ impl Daemon {
                 sink,
                 self.enable_loginctl,
                 self.enable_dbus_inhibit,
+                self.manager
+                    .cfg_file_ref()
+                    .effective_for(self.state.active_profile(), self.state.plan_source())
+                    .is_some_and(|cfg| {
+                        cfg.prepare_sleep_command
+                            .is_some_and(|cmd| !cmd.trim().is_empty())
+                    }),
                 shutdown.clone(),
             ) {
                 Ok(_handle) => eventline::info!("dbus: listener started"),

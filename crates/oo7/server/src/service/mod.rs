@@ -453,6 +453,11 @@ impl Service {
 impl Service {
     const LOGIN_ALIAS: &str = "login";
 
+    pub(crate) fn manual_login(name: &str) -> bool {
+        name.eq_ignore_ascii_case(Self::LOGIN_ALIAS)
+            && std::env::var_os("FERRON_MANUAL_KEYRING").as_deref() == Some(std::ffi::OsStr::new("1"))
+    }
+
     /// Set the prompter type override
     #[allow(unused)]
     pub(crate) async fn set_prompter_type(&self, prompter_type: PrompterType) {

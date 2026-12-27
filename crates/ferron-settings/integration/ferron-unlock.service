@@ -1,0 +1,13 @@
+[Unit]
+Description=Ask for the Login keyring password in Ferron
+PartOf=ferron-desktop.target
+After=oo7-daemon.service ferron-shell.service
+Requires=oo7-daemon.service
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/ferron-unlock
+Restart=no
+
+[Install]
+WantedBy=ferron-desktop.target

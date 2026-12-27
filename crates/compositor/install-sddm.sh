@@ -57,7 +57,7 @@ if [[ ${1:-} == --uninstall ]]; then
         "${admin[@]}" systemctl disable --now bustd.service 2>/dev/null || true
     fi
 
-    for binary in ferron-shell ferron-apps ferron-services ferron-wallpaper stasis ferron-settings ferron-auth ferron-keyring ferron-settings-cpui oo7-daemon; do
+    for binary in ferron-shell ferron-apps ferron-services ferron-wallpaper stasis ferron-settings ferron-auth ferron-keyring ferron-unlock ferron-settings-cpui oo7-daemon; do
         rm -f -- "$prefix$HOME/.local/bin/$binary"
     done
     for unit in \
@@ -75,7 +75,8 @@ if [[ ${1:-} == --uninstall ]]; then
         restore_or_remove "$prefix$units/oo7-daemon.service"
     fi
     restore_or_remove "$prefix$data/dbus-1/services/org.freedesktop.Notifications.service"
-    rm -f -- "$prefix$data/applications/ferron-settings-cpui.desktop"
+    restore_or_remove "$prefix$data/applications/ferron-settings-cpui.desktop"
+    restore_or_remove "$prefix$data/icons/hicolor/128x128/apps/ferron-settings.png"
 
     "${admin[@]}" rm -f -- \
         "$prefix/usr/local/bin/ferron" \
@@ -140,7 +141,7 @@ for binary in ferron-shell ferron-apps ferron-services ferron-wallpaper; do
     user_file 755 "target/release/$binary" "$HOME/.local/bin/$binary"
 done
 user_file 755 crates/stasis/target/release/stasis "$HOME/.local/bin/stasis"
-for binary in ferron-settings ferron-auth ferron-keyring; do
+for binary in ferron-settings ferron-auth ferron-keyring ferron-unlock; do
     user_file 755 "$settings/target/release/$binary" "$HOME/.local/bin/$binary"
 done
 # Retain existing desktop actions and shortcuts after the Settings rename.
@@ -169,9 +170,21 @@ fi
 if [[ ! -f $prefix$config/stasis/stasis.rune ]]; then
     user_file 644 "$res/stasis.rune" "$config/stasis/stasis.rune"
 fi
-if [[ ! -f $prefix$data/applications/ferron-settings-cpui.desktop ]]; then
-    user_file 644 "$res/ferron-settings-cpui.desktop" "$data/applications/ferron-settings-cpui.desktop"
+settings_desktop="$data/applications/ferron-settings-cpui.desktop"
+if [[ -f $prefix$settings_desktop ]]; then
+    backup_if_foreign "$res/ferron-settings-cpui.desktop" "$prefix$settings_desktop"
+    if grep -q '^Icon=' "$prefix$settings_desktop"; then
+        sed -i '0,/^Icon=/s|^Icon=.*|Icon=ferron-settings|' "$prefix$settings_desktop"
+    else
+        sed -i '/^\[Desktop Entry\]/a Icon=ferron-settings' "$prefix$settings_desktop"
+    fi
+else
+    user_file 644 "$res/ferron-settings-cpui.desktop" "$settings_desktop"
 fi
+settings_icon="crates/ferron-themes/assets/icons/System Preferences.png"
+settings_icon_dest="$data/icons/hicolor/128x128/apps/ferron-settings.png"
+backup_if_foreign "$settings_icon" "$prefix$settings_icon_dest"
+user_file 644 "$settings_icon" "$settings_icon_dest"
 if [[ ! -f $prefix$user_config ]]; then
     user_file 644 "$res/default-config.kdl" "$user_config"
 elif grep -qx 'spawn-at-startup "waybar"' "$prefix$user_config"; then

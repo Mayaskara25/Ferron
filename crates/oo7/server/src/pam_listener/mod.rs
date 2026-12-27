@@ -310,6 +310,9 @@ impl PamListener {
             .collect();
 
         for collection in &collections {
+            if crate::service::Service::manual_login(collection.name()) {
+                continue;
+            }
             if collection.is_locked().await {
                 tracing::debug!("Attempting to unlock collection: {}", collection.path());
 

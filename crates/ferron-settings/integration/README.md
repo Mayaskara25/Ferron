@@ -54,3 +54,17 @@ systemctl --user enable --now ferron-wallpaper.service
 ## SDDM
 
 From the repository root run `./crates/compositor/install-sddm.sh` as your regular user. This builds all desktop components, installs the SDDM entry and starts the system bustd service. It leaves the current graphical session running. Save your work and reboot once after upgrading from the old launcher, then select Ferron. Set DESTDIR to an empty directory to stage the installation without administrator access.
+
+### Separate Login password prompt
+
+With the Ferron builds of oo7, ferron-keyring and ferron-unlock installed, enable a separate prompt at the next desktop login. This leaves the current session running. Chrome and Brave desktop launches wait for the Login collection before starting. Rerun the browser command after installing new web apps.
+
+```sh
+install -Dm644 crates/ferron-settings/integration/manual-keyring.conf ~/.config/systemd/user/oo7-daemon.service.d/manual-keyring.conf
+install -Dm644 crates/ferron-settings/integration/ferron-unlock.service ~/.config/systemd/user/ferron-unlock.service
+systemctl --user daemon-reload
+systemctl --user enable ferron-unlock.service
+python3 crates/ferron-settings/integration/browser-storage.py --wait-for-login --browsers-only
+```
+
+To restore automatic unlock at the next login, remove the manual-keyring.conf drop-in, disable ferron-unlock.service and reload the user manager. Existing browser profiles and keyring contents are unchanged.

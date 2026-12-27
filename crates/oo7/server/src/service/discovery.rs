@@ -138,6 +138,8 @@ async fn load_keyring(
         Ok(locked_keyring) => {
             // Successfully loaded as v1 keyring
             let mut keyring = None;
+            // Ferron can require a separate prompt for an existing Login keyring.
+            let secrets = if super::Service::manual_login(name) { &[][..] } else { secrets };
             for secret in secrets {
                 match locked_keyring.try_unlock(secret.clone()).await {
                     Ok(unlocked) => {

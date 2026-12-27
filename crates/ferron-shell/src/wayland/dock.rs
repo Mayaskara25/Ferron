@@ -927,7 +927,6 @@ impl Dock {
         shm: &Shm,
         compositor: &CompositorState,
         fonts: &mut Fonts,
-        svgs: &mut SvgCache,
         output: i32,
         fallback_scale: f64,
         theme: ThemeKind,
@@ -1071,7 +1070,6 @@ impl Dock {
                 draw(
                     &mut cv,
                     fonts,
-                    svgs,
                     apps,
                     layout,
                     &self.lift,
@@ -1290,13 +1288,12 @@ fn should_hide(
     auto_hide && visible && !pointer_inside && deadline.is_some_and(|deadline| now >= deadline)
 }
 
-const GEAR: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><g fill="none" stroke="black"><circle cx="24" cy="24" r="14" stroke-width="5"/><circle cx="24" cy="24" r="18" stroke-width="6" stroke-dasharray="5 4.425"/><circle cx="24" cy="24" r="6" stroke-width="3"/></g></svg>"#;
+
 
 #[allow(clippy::too_many_arguments)]
 fn draw(
     cv: &mut Canvas<'_>,
     fonts: &mut Fonts,
-    svgs: &mut SvgCache,
     apps: &mut Apps,
     layout: Layout,
     lift: &[f32],
@@ -1359,6 +1356,11 @@ fn draw(
             );
         }
         let bounds = Rect::new(x, y, size, size);
+        let icon_names: &[String] = if canonical_app_id(&entry.id) == "ferron-settings-cpui" {
+            &[]
+        } else {
+            entry.icon_names.as_slice()
+        };
         if i == 0 {
             cv.fill_rounded_rect(bounds, r, Color::rgb(234, 238, 249));
             let colors = [
@@ -1376,15 +1378,9 @@ fn draw(
                     Color(0xff000000 | c),
                 );
             }
-        } else if matches!(
-            entry.id.as_str(),
-            "ferron-settings-cpui" | "ferron-settings-cpui.desktop"
-        ) {
-            cv.fill_rounded_rect(bounds, r, Color::rgb(199, 204, 216));
-            settings::draw_tinted_svg(cv, svgs, GEAR, x, y, size, Color::rgb(67, 75, 91));
         } else if let Some(pixels) =
             apps.icons
-                .get_or_load_with_names(&entry.id, &entry.icon_names, size as u32, r)
+                .get_or_load_with_names(&entry.id, icon_names, size as u32, r)
         {
             cv.blit_premul(x, y, size, size, pixels);
         } else {

@@ -7,6 +7,7 @@ use std::{
     thread,
 };
 
+use users::os::unix::UserExt;
 use zbus::{
     blocking::{Connection, Proxy},
     zvariant::OwnedObjectPath,
@@ -27,7 +28,7 @@ struct Profile {
     full_name: String,
     email: String,
     home: String,
-    administrator: bool,
+    administrator: Option<bool>,
 }
 
 #[derive(Default)]
@@ -38,7 +39,7 @@ struct Fingerprints {
 }
 
 enum Event {
-    Profile(Profile),
+    Profile(Profile, bool),
     Photo(photo::Photo),
     Fingerprints(Fingerprints),
     Message(String),
@@ -47,6 +48,7 @@ enum Event {
 
 pub struct Users {
     profile: Profile,
+    account_service_available: bool,
     photo: Option<photo::Photo>,
     fingerprints: Fingerprints,
 
@@ -70,6 +72,7 @@ impl Default for Users {
 
         Self {
             profile: Profile::default(),
+            account_service_available: true,
             photo: None,
             fingerprints: Fingerprints::default(),
 
@@ -114,7 +117,21 @@ fn fetch_profile() -> anyhow::Result<Profile> {
         full_name: proxy.get_property("RealName")?,
         email: proxy.get_property("Email")?,
         home: proxy.get_property("HomeDirectory")?,
-        administrator: account_type == 1,
+        administrator: Some(account_type == 1),
+    })
+}
+
+fn fetch_local_profile() -> anyhow::Result<Profile> {
+    let uid = users::get_current_uid();
+    let user = users::get_user_by_uid(uid)
+        .ok_or_else(|| anyhow::anyhow!("Could not find the current local user account"))?;
+
+    Ok(Profile {
+        username: user.name().to_string_lossy().into_owned(),
+        full_name: String::new(),
+        email: String::new(),
+        home: user.home_dir().to_string_lossy().into_owned(),
+        administrator: None,
     })
 }
 
@@ -312,11 +329,21 @@ impl Users {
 
         thread::spawn(move || {
             let result = (|| -> anyhow::Result<()> {
-                let profile = fetch_profile()?;
+                let (profile, account_service_available) = match fetch_profile() {
+                    Ok(profile) => (profile, true),
+                    Err(account_error) => match fetch_local_profile() {
+                        Ok(profile) => (profile, false),
+                        Err(local_error) => {
+                            anyhow::bail!(
+                                "AccountsService unavailable ({account_error}); local account lookup failed: {local_error}"
+                            );
+                        }
+                    },
+                };
                 let username = profile.username.clone();
                 let _ = tx.send(Event::Photo(photo::current(&username)));
 
-                let _ = tx.send(Event::Profile(profile));
+                let _ = tx.send(Event::Profile(profile, account_service_available));
 
                 match fetch_fingerprints(&username) {
                     Ok(fingerprints) => {
@@ -342,10 +369,11 @@ impl Users {
         while let Ok(event) = self.rx.try_recv() {
             match event {
                 Event::Photo(photo) => self.photo = Some(photo),
-                Event::Profile(profile) => {
+                Event::Profile(profile, account_service_available) => {
                     self.full_name = profile.full_name.clone();
                     self.email = profile.email.clone();
                     self.profile = profile;
+                    self.account_service_available = account_service_available;
                 }
 
                 Event::Fingerprints(fingerprints) => {
@@ -387,7 +415,7 @@ impl Users {
 
                 let profile = fetch_profile()?;
 
-                let _ = tx.send(Event::Profile(profile));
+                let _ = tx.send(Event::Profile(profile, true));
 
                 let _ = tx.send(Event::Message("Profile updated successfully".into()));
 
@@ -518,6 +546,13 @@ impl Users {
         }
 
         self.profile_card(ui);
+        if !self.account_service_available {
+            ui.text(
+                "AccountsService is unavailable. Showing local account details; profile editing requires this system service.",
+            )
+            .muted()
+            .text_sm();
+        }
         if !self.message.is_empty() && self.message != "Confirm removal of all fingerprints" {
             ui.text(&self.message).muted().text_sm();
         }
@@ -545,15 +580,21 @@ impl Users {
                             &self.profile.full_name
                         };
                         ui.heading(name).text_size(21).w_fill().truncate();
-                        ui.text(if self.profile.administrator {
-                            "Administrator"
-                        } else {
-                            "Standard account"
+                        ui.text(match self.profile.administrator {
+                            Some(true) => "Administrator",
+                            Some(false) => "Standard account",
+                            None => "Account type unavailable",
                         })
                         .muted()
                         .text_sm();
                     });
-                    if !self.editing && ui.button("Edit").outline().disabled(disabled).clicked() {
+                    if !self.editing
+                        && ui
+                            .button("Edit")
+                            .outline()
+                            .disabled(disabled || !self.account_service_available)
+                            .clicked()
+                    {
                         self.editing = true;
                     }
                 });
@@ -795,5 +836,18 @@ impl Users {
                 }
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fetch_local_profile;
+
+    #[test]
+    fn local_profile_fallback_uses_current_account_data() {
+        let profile = fetch_local_profile().expect("current local account should be available");
+
+        assert!(!profile.username.is_empty());
+        assert_eq!(profile.administrator, None);
     }
 }

@@ -1285,7 +1285,6 @@ pub fn run(
                 &app.shm,
                 &app.compositor,
                 &mut app.fonts,
-                &mut app.svgs,
                 bar.w,
                 bar.scale,
                 app.theme,

@@ -51,6 +51,7 @@ pub fn spawn_dbus_listeners(
     sink: Arc<dyn EventSink>,
     enable_loginctl: bool,
     enable_dbus_inhibit: bool,
+    delay_sleep: bool,
     shutdown: watch::Receiver<bool>,
 ) -> std::io::Result<std::thread::JoinHandle<()>> {
     Ok(std::thread::spawn(move || {
@@ -60,7 +61,15 @@ pub fn spawn_dbus_listeners(
             .expect("tokio current_thread runtime");
 
         rt.block_on(async move {
-            if let Err(e) = run_dbus(sink, enable_loginctl, enable_dbus_inhibit, shutdown).await {
+            if let Err(e) = run_dbus(
+                sink,
+                enable_loginctl,
+                enable_dbus_inhibit,
+                delay_sleep,
+                shutdown,
+            )
+            .await
+            {
                 eventline::error!("D-Bus listener failed: {e:?}");
             }
         });
@@ -1204,10 +1213,54 @@ async fn spawn_lid_monitor(connection: Connection, sink: Arc<dyn EventSink>) -> 
     Ok(())
 }
 
+// logind must receive the inhibitor before PrepareForSleep is emitted.
+async fn sleep_guard(connection: &Connection, enabled: bool) -> Option<zbus::OwnedFd> {
+    if !enabled {
+        return None;
+    }
+    let proxy = Proxy::new(
+        connection,
+        "org.freedesktop.login1",
+        "/org/freedesktop/login1",
+        "org.freedesktop.login1.Manager",
+    )
+    .await
+    .ok()?;
+    proxy
+        .call(
+            "Inhibit",
+            &("sleep", "Stasis", "Wait for the session lock", "delay"),
+        )
+        .await
+        .map_err(|e| eventline::warn!("Cannot delay sleep: {e}"))
+        .ok()
+}
+
+async fn wait_for_lock(connection: &Connection) -> zbus::Result<()> {
+    let path = get_current_session_path(connection).await?;
+    let session = Proxy::new(
+        connection,
+        "org.freedesktop.login1",
+        path,
+        "org.freedesktop.login1.Session",
+    )
+    .await?;
+    let mut changes = session.receive_property_changed::<bool>("LockedHint").await;
+    if !session.get_property::<bool>("LockedHint").await? {
+        while let Some(change) = changes.next().await {
+            if change.get().await? {
+                break;
+            }
+        }
+    }
+    Ok(())
+}
+
 async fn run_dbus(
     sink: Arc<dyn EventSink>,
     enable_loginctl: bool,
     enable_dbus_inhibit: bool,
+    delay_sleep: bool,
     mut shutdown: watch::Receiver<bool>,
 ) -> zbus::Result<()> {
     eventline::info!("dbus: monitor logic rev=hold-metadata-v2");
@@ -1260,12 +1313,14 @@ async fn run_dbus(
                         let sink = sink.clone();
                         let connection = sys.clone();
                         tokio::spawn(async move {
+                            let mut guard = sleep_guard(&connection, delay_sleep).await;
                             while let Some(sig) = stream.next().await {
                                 let going_down: bool = match sig.body().deserialize() {
                                     Ok(v) => v,
                                     Err(_) => continue,
                                 };
                                 if !going_down {
+                                    guard = sleep_guard(&connection, delay_sleep).await;
                                     // Reconcile the hardware state before wake handling:
                                     // the lid may have changed while we were asleep.
                                     publish_lid_state(&connection, &sink, false).await;
@@ -1276,6 +1331,14 @@ async fn run_dbus(
                                 } else {
                                     Event::ResumedFromSleep { now_ms: t }
                                 });
+                                if going_down && guard.is_some() {
+                                    let _ = tokio::time::timeout(
+                                        std::time::Duration::from_secs(2),
+                                        wait_for_lock(&connection),
+                                    )
+                                    .await;
+                                    drop(guard.take());
+                                }
                             }
                         });
                     }

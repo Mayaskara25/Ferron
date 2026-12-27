@@ -22,8 +22,15 @@ def update(path, original, replacement):
             copy2(path, backup / path.name)
     path.write_text(replacement)
 
+guard = home / ".local/bin/ferron-unlock"
+guarded = "--wait-for-login" in sys.argv
+if guarded and not os.access(guard, os.X_OK):
+    raise SystemExit("Install ferron-unlock before enabling guarded browser launches")
+
 def launch(match):
     cmd, args = match.groups()
+    if guarded:
+        cmd = 'Exec="' + str(guard) + '" ' + cmd.removeprefix("Exec=")
     if store.search(args):
         return cmd + store.sub(flag, args)
     return cmd + " " + flag + args
@@ -31,17 +38,21 @@ def launch(match):
 if "--code-only" not in sys.argv:
     names = {"brave-browser.desktop", "com.brave.Browser.desktop", "google-chrome.desktop"}
     names.update(p.name for p in apps.glob("brave-*-*.desktop"))
+    names.update(p.name for p in apps.glob("chrome-*-*.desktop"))
     for name in names:
         path = apps / name
         source = path if path.is_file() else Path("/usr/share/applications") / name
         if source.is_file():
             text = source.read_text()
-            update(path, text, re.sub(r"^(Exec=/(?:usr/bin/|opt/brave.com/brave/)(?:brave-browser(?:-stable)?|google-chrome-stable))(?= |$)(.*)$", launch, text, flags=re.M))
+            update(path, text, re.sub(r"^(Exec=/(?:usr/bin/|opt/brave\.com/brave/|opt/google/chrome/)(?:brave-browser(?:-stable)?|google-chrome(?:-stable)?))(?= |$)(.*)$", launch, text, flags=re.M))
     for name in ("brave-flags.conf", "chrome-flags.conf"):
         path = config / name
         if path.is_file():
             original = path.read_text()
             update(path, original, store.sub(flag, original))
+
+if "--browsers-only" in sys.argv:
+    sys.exit(0)
 
 # VS Code reads this JSONC setting even when started via its real binary or CLI.
 # Preserve comments, other switches and existing profile directories.

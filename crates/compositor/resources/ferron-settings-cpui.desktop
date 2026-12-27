@@ -2,5 +2,5 @@
 Type=Application
 Name=Ferron Settings
 Exec=ferron-settings
-Icon=preferences-system
+Icon=ferron-settings
 Categories=Settings;
