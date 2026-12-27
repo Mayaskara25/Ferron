@@ -14,6 +14,15 @@
   <a href="https://jeganxthan.github.io/Ferron/">Documentation</a>
 </p>
 
+## Support Ferron
+
+If you like Ferron, consider supporting its ongoing
+development and maintenance.
+
+[![GitHub Sponsors](https://img.shields.io/badge/GitHub-Sponsor-ea4aaa?style=for-the-badge&logo=githubsponsors)](https://github.com/sponsors/jeganxthan)
+
+[![Buy Me a Coffee](https://img.shields.io/badge/Buy_Me_a_Coffee-Support-FFDD00?style=for-the-badge&logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/jegan4044x)
+
 ## Overview
 
 Ferron brings a Smithay-based Wayland compositor and its desktop components
@@ -292,12 +301,3 @@ and component documentation for details.
 See the [documentation](https://jeganxthan.github.io/Ferron/) and
 [`CONTRIBUTING.md`](CONTRIBUTING.md). The root workspace is Apache-2.0;
 the standalone compositor has its own GPL-3.0-or-later license.
-
-## Support Ferron
-
-If you like Ferron, consider supporting its ongoing
-development and maintenance.
-
-[![GitHub Sponsors](https://img.shields.io/badge/GitHub-Sponsor-ea4aaa?style=for-the-badge&logo=githubsponsors)](https://github.com/sponsors/jeganxthan)
-
-[![Buy Me a Coffee](https://img.shields.io/badge/Buy_Me_a_Coffee-Support-FFDD00?style=for-the-badge&logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/jegan4044x)
