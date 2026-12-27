@@ -4,9 +4,10 @@ use std::time::{Duration, Instant};
 use super::icons::AppIconCache;
 use super::search::{LauncherItem, SearchUpdate, SearchWorker};
 use super::{
-    launcher::{Hit, layout},
+    launcher::{ClipboardThumbCache, ClipboardView, Hit, hit_at, layout},
     search::LauncherEntryKind as Kind,
 };
+use crate::clipboard::{ClipboardClient, ClipboardKind, ClipboardSummary, store::unix_time};
 use ferron_themes::ThemeKind;
 use ferron_ui::{
     font::Fonts,
@@ -190,9 +191,15 @@ struct LauncherApp {
     search: SearchWorker,
     mode: Option<Kind>,
     hover: Option<Kind>,
+    hovered_hit: Option<Hit>,
     hits: Vec<(Rect, Hit)>,
     apps: Vec<LauncherItem>,
     recents: Option<Vec<LauncherItem>>,
+    clipboard: ClipboardClient,
+    clipboard_entries: Vec<ClipboardSummary>,
+    clipboard_filtered: Vec<usize>,
+    clipboard_thumbs: ClipboardThumbCache,
+    clipboard_error: Option<String>,
     start: usize,
     items: Vec<LauncherItem>,
     selected_index: usize,
@@ -223,10 +230,114 @@ impl LauncherApp {
             false
         }
     }
+    fn active_item_len(&self) -> usize {
+        if self.mode == Some(Kind::Clipboard) {
+            self.clipboard_filtered.len()
+        } else {
+            self.items.len()
+        }
+    }
+
+    fn reload_clipboard(&mut self) {
+        match self.clipboard.list() {
+            Ok(entries) => {
+                self.clipboard_entries = entries;
+                self.clipboard_error = None;
+            }
+            Err(error) => {
+                self.clipboard_error = Some(error);
+            }
+        }
+        let entries = &self.clipboard_entries;
+        self.clipboard_thumbs
+            .retain(|id| entries.iter().any(|entry| entry.id == id));
+        self.refilter_clipboard();
+        self.dirty = true;
+    }
+
+    fn refilter_clipboard(&mut self) {
+        self.clipboard_filtered = filter_clipboard_indices(&self.clipboard_entries, &self.query);
+        let len = self.clipboard_filtered.len();
+        if len == 0 {
+            self.selected_index = 0;
+            self.start = 0;
+        } else {
+            self.selected_index = self.selected_index.min(len - 1);
+            let (_, rows) = layout(Some(Kind::Clipboard));
+            self.start = self.start.min(len.saturating_sub(rows));
+        }
+    }
+
+    fn clipboard_id_at(&self, filtered_index: usize) -> Option<u64> {
+        self.clipboard_filtered
+            .get(filtered_index)
+            .and_then(|&idx| self.clipboard_entries.get(idx))
+            .map(|entry| entry.id)
+    }
+
+    fn copy_clipboard_entry(&mut self, filtered_index: usize) {
+        let Some(id) = self.clipboard_id_at(filtered_index) else {
+            return;
+        };
+        match self.clipboard.copy(id) {
+            Ok(()) => self.closed = true,
+            Err(error) => {
+                self.clipboard_error = Some(error);
+                self.dirty = true;
+            }
+        }
+    }
+
+    fn toggle_pin_clipboard_entry(&mut self, filtered_index: usize) {
+        let Some(id) = self.clipboard_id_at(filtered_index) else {
+            return;
+        };
+        match self.clipboard.toggle_pin(id) {
+            Ok(()) => self.reload_clipboard(),
+            Err(error) => {
+                self.clipboard_error = Some(error);
+                self.dirty = true;
+            }
+        }
+    }
+
+    fn delete_clipboard_entry(&mut self, filtered_index: usize) {
+        let Some(id) = self.clipboard_id_at(filtered_index) else {
+            return;
+        };
+        match self.clipboard.delete(id) {
+            Ok(()) => self.reload_clipboard(),
+            Err(error) => {
+                self.clipboard_error = Some(error);
+                self.dirty = true;
+            }
+        }
+    }
+
+    fn clear_unpinned_clipboard(&mut self) {
+        if !self.clipboard_entries.iter().any(|entry| !entry.pinned) {
+            return;
+        }
+        match self.clipboard.clear_unpinned() {
+            Ok(()) => self.reload_clipboard(),
+            Err(error) => {
+                self.clipboard_error = Some(error);
+                self.dirty = true;
+            }
+        }
+    }
+
     fn browse(&mut self, mode: Option<Kind>) {
         self.mode = mode;
         self.selected_index = 0;
         self.start = 0;
+        if mode == Some(Kind::Clipboard) {
+            self.items.clear();
+            self.search_pending = false;
+            self.reload_clipboard();
+            return;
+        }
+        self.clipboard_error = None;
         self.items = match mode {
             Some(Kind::Application) => self.apps.clone(),
             Some(kind) => self
@@ -248,20 +359,106 @@ impl LauncherApp {
     fn hit(&self, (x, y): (f64, f64)) -> Option<Hit> {
         let scale = self.scale.max(1.);
         let (x, y) = ((x * scale) as i32, (y * scale) as i32);
-        self.hits
-            .iter()
-            .find(|(r, _)| x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h)
-            .map(|(_, hit)| *hit)
+        hit_at(&self.hits, x, y)
     }
     fn update_hover(&mut self) {
-        let hover = match self.pointer_position.and_then(|p| self.hit(p)) {
+        let hovered_hit = self.pointer_position.and_then(|p| self.hit(p));
+        let hover = match hovered_hit {
             Some(Hit::Action(kind)) if self.mode.is_none() => Some(kind),
             _ => None,
         };
-        self.dirty |= self.hover != hover;
+        self.dirty |= self.hover != hover || self.hovered_hit != hovered_hit;
         self.hover = hover;
+        self.hovered_hit = hovered_hit;
+    }
+    fn handle_clipboard_key_event(&mut self, event: KeyEvent) {
+        let previous_query = self.query.clone();
+        let changed = match event.keysym {
+            Keysym::Escape => {
+                self.closed = true;
+                false
+            }
+            Keysym::Return | Keysym::KP_Enter => {
+                self.copy_clipboard_entry(self.selected_index);
+                false
+            }
+            Keysym::p | Keysym::P if self.modifiers.ctrl => {
+                self.toggle_pin_clipboard_entry(self.selected_index);
+                false
+            }
+            Keysym::Delete if self.modifiers.ctrl && self.modifiers.shift => {
+                self.clear_unpinned_clipboard();
+                false
+            }
+            Keysym::Delete if self.modifiers.shift || self.query.is_empty() => {
+                self.delete_clipboard_entry(self.selected_index);
+                false
+            }
+            Keysym::BackSpace if self.query.is_empty() => {
+                self.browse(None);
+                self.animate_actions_to(1.0);
+                true
+            }
+            Keysym::BackSpace if self.modifiers.ctrl => {
+                delete_previous_word(&mut self.query, &mut self.cursor)
+            }
+            Keysym::BackSpace => delete_previous_character(&mut self.query, &mut self.cursor),
+            Keysym::Delete if self.modifiers.ctrl => {
+                delete_next_word(&mut self.query, &mut self.cursor)
+            }
+            Keysym::Delete => delete_next_character(&mut self.query, &mut self.cursor),
+            Keysym::Up | Keysym::Down if !self.clipboard_filtered.is_empty() => {
+                let len = self.clipboard_filtered.len();
+                self.selected_index = if event.keysym == Keysym::Up {
+                    if self.selected_index == 0 {
+                        len - 1
+                    } else {
+                        self.selected_index - 1
+                    }
+                } else {
+                    (self.selected_index + 1) % len
+                };
+                true
+            }
+            Keysym::Left if self.modifiers.ctrl => {
+                self.cursor = previous_word_boundary(&self.query, self.cursor);
+                true
+            }
+            Keysym::Left => {
+                self.cursor = previous_char_boundary(&self.query, self.cursor);
+                true
+            }
+            Keysym::Right if self.modifiers.ctrl => {
+                self.cursor = next_word_boundary(&self.query, self.cursor);
+                true
+            }
+            Keysym::Right => {
+                self.cursor = next_char_boundary(&self.query, self.cursor);
+                true
+            }
+            _ if !self.modifiers.ctrl || self.modifiers.alt => {
+                if let Some(text) = event.utf8.filter(|text| !text.is_empty()) {
+                    self.query.insert_str(self.cursor, &text);
+                    self.cursor += text.len();
+                    true
+                } else {
+                    false
+                }
+            }
+            _ => false,
+        };
+        if self.query != previous_query && self.mode == Some(Kind::Clipboard) {
+            self.selected_index = 0;
+            self.start = 0;
+            self.refilter_clipboard();
+        }
+        self.dirty |= changed || self.query != previous_query;
     }
     fn handle_key_event(&mut self, event: KeyEvent) {
+        if self.mode == Some(Kind::Clipboard) {
+            self.handle_clipboard_key_event(event);
+            return;
+        }
         let previous_query = self.query.clone();
         let changed = match event.keysym {
             Keysym::BackSpace if self.mode.is_some() => {
@@ -505,6 +702,26 @@ impl LauncherApp {
             let (cols, rows) = layout(self.mode);
             let row = self.selected_index / cols;
             self.start = (self.start / cols).clamp((row + 1).saturating_sub(rows), row) * cols;
+            let search_status = if self.mode == Some(Kind::Clipboard) {
+                self.clipboard_error.as_deref()
+            } else {
+                self.search_error
+                    .as_deref()
+                    .or_else(|| (!self.index_ready).then_some("Loading applications..."))
+                    .or_else(|| {
+                        (self.search_pending && self.items.is_empty()).then_some("Searching...")
+                    })
+                    .or_else(|| self.launch_pending.then_some("Opening..."))
+            };
+            let has_unpinned = self.clipboard_entries.iter().any(|entry| !entry.pinned);
+            let clipboard_view = (self.mode == Some(Kind::Clipboard)).then(|| ClipboardView {
+                entries: &self.clipboard_entries,
+                filtered: &self.clipboard_filtered,
+                has_unpinned,
+                thumbnails: &mut self.clipboard_thumbs,
+                hovered_hit: self.hovered_hit,
+                now_secs: unix_time(),
+            });
             super::launcher::draw(
                 &mut canvas,
                 &mut self.fonts,
@@ -517,14 +734,10 @@ impl LauncherApp {
                 self.actions_progress,
                 &self.items,
                 self.selected_index,
-                self.search_error
-                    .as_deref()
-                    .or_else(|| (!self.index_ready).then_some("Loading applications..."))
-                    .or_else(|| {
-                        (self.search_pending && self.items.is_empty()).then_some("Searching...")
-                    })
-                    .or_else(|| self.launch_pending.then_some("Opening...")),
-                self.search_pending && self.search_error.is_none(),
+                search_status,
+                self.mode != Some(Kind::Clipboard)
+                    && self.search_pending
+                    && self.search_error.is_none(),
                 self.calculation.as_ref(),
                 Some(&mut self.panel),
                 self.mode,
@@ -532,6 +745,7 @@ impl LauncherApp {
                 self.start,
                 &mut self.hits,
                 scale as f32,
+                clipboard_view,
             );
             self.dirty |= self.panel.running();
             std::mem::take(&mut canvas.blur_rects)
@@ -823,11 +1037,29 @@ impl PointerHandler for LauncherApp {
                     self.pointer_position = Some(event.position);
                 }
                 PointerEventKind::Press { button: 0x110, .. } => match self.hit(event.position) {
+                    Some(Hit::ClipboardPin(i)) if self.mode == Some(Kind::Clipboard) => {
+                        self.toggle_pin_clipboard_entry(i);
+                    }
+                    Some(Hit::ClipboardDelete(i)) if self.mode == Some(Kind::Clipboard) => {
+                        self.delete_clipboard_entry(i);
+                    }
+                    Some(Hit::ClipboardClear) if self.mode == Some(Kind::Clipboard) => {
+                        self.clear_unpinned_clipboard();
+                    }
+                    Some(Hit::Item(i))
+                        if self.mode == Some(Kind::Clipboard)
+                            && i < self.clipboard_filtered.len() =>
+                    {
+                        self.selected_index = i;
+                        self.copy_clipboard_entry(i);
+                    }
                     Some(Hit::Action(kind)) if self.query.is_empty() && self.mode.is_none() => {
                         self.browse(Some(kind));
                         self.animate_actions_to(0.0);
                     }
-                    Some(Hit::Item(i)) if i < self.items.len() => {
+                    Some(Hit::Item(i))
+                        if self.mode != Some(Kind::Clipboard) && i < self.items.len() =>
+                    {
                         self.selected_index = i;
                         self.launch_selected();
                         self.dirty = true;
@@ -835,10 +1067,11 @@ impl PointerHandler for LauncherApp {
                     _ => {}
                 },
                 PointerEventKind::Axis { vertical, .. }
-                    if vertical.absolute != 0. && !self.items.is_empty() =>
+                    if vertical.absolute != 0. && self.active_item_len() > 0 =>
                 {
                     let (cols, rows) = layout(self.mode);
-                    let max = self.items.len().div_ceil(cols).saturating_sub(rows) * cols;
+                    let len = self.active_item_len();
+                    let max = len.div_ceil(cols).saturating_sub(rows) * cols;
                     self.start = if vertical.absolute > 0. {
                         (self.start + cols).min(max)
                     } else {
@@ -846,7 +1079,7 @@ impl PointerHandler for LauncherApp {
                     };
                     self.selected_index = self
                         .selected_index
-                        .clamp(self.start, self.start + cols * rows - 1);
+                        .clamp(self.start, (self.start + cols * rows - 1).min(len - 1));
                     self.dirty = true;
                 }
                 _ => {}
@@ -854,8 +1087,8 @@ impl PointerHandler for LauncherApp {
             let hit = self.pointer_position.and_then(|p| self.hit(p));
             self.update_hover();
             if matches!(event.kind, PointerEventKind::Motion { .. }) {
-                if let Some(Hit::Item(i)) = hit {
-                    if i < self.items.len() && i != self.selected_index {
+                if let Some(Hit::Item(i) | Hit::ClipboardPin(i) | Hit::ClipboardDelete(i)) = hit {
+                    if i < self.active_item_len() && i != self.selected_index {
                         self.selected_index = i;
                         self.dirty = true;
                     }
@@ -870,6 +1103,14 @@ impl PointerHandler for LauncherApp {
 }
 
 pub fn run() {
+    run_with_mode(None);
+}
+
+pub fn run_clipboard() {
+    run_with_mode(Some(Kind::Clipboard));
+}
+
+fn run_with_mode(initial_mode: Option<Kind>) {
     let conn = Connection::connect_to_env().expect("failed to connect to Wayland display");
     let (globals, event_queue) =
         registry_queue_init::<LauncherApp>(&conn).expect("failed to initialize Wayland registry");
@@ -946,9 +1187,15 @@ pub fn run() {
         search: SearchWorker::start(),
         mode: None,
         hover: None,
+        hovered_hit: None,
         hits: vec![],
         apps: vec![],
         recents: None,
+        clipboard: ClipboardClient::default_client(),
+        clipboard_entries: Vec::new(),
+        clipboard_filtered: Vec::new(),
+        clipboard_thumbs: ClipboardThumbCache::default(),
+        clipboard_error: None,
         start: 0,
         items: Vec::new(),
         selected_index: 0,
@@ -960,6 +1207,9 @@ pub fn run() {
         dirty: true,
         closed: false,
     };
+    if let Some(mode) = initial_mode {
+        app.browse(Some(mode));
+    }
 
     let mut event_loop: EventLoop<LauncherApp> =
         EventLoop::try_new().expect("failed to create launcher event loop");
@@ -1084,6 +1334,33 @@ delegate_pointer!(LauncherApp);
 delegate_shm!(LauncherApp);
 delegate_registry!(LauncherApp);
 
+fn filter_clipboard_indices(entries: &[ClipboardSummary], query: &str) -> Vec<usize> {
+    let tokens: Vec<String> = query
+        .split_whitespace()
+        .map(|token| token.to_lowercase())
+        .collect();
+    if tokens.is_empty() {
+        return (0..entries.len()).collect();
+    }
+    entries
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, entry)| {
+            let mut haystack = format!("{} {}", entry.preview, entry.mime).to_lowercase();
+            if entry.kind == ClipboardKind::Image {
+                haystack.push_str(" image");
+                if let (Some(w), Some(h)) = (entry.width, entry.height) {
+                    haystack.push_str(&format!(" {w}x{h} {w}×{h}"));
+                }
+            }
+            tokens
+                .iter()
+                .all(|token| haystack.contains(token.as_str()))
+                .then_some(idx)
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1104,5 +1381,64 @@ mod tests {
         assert!(delete_previous_word(&mut query, &mut cursor));
         assert_eq!(query, "first ");
         assert_eq!(cursor, 6);
+    }
+
+    #[test]
+    fn clipboard_filter_matches_preview_mime_and_dimensions_preserving_order() {
+        let entries = vec![
+            ClipboardSummary {
+                id: 1,
+                kind: ClipboardKind::Text,
+                mime: "text/plain;charset=utf-8".to_owned(),
+                preview: "Pinned Ferron note".to_owned(),
+                image_path: None,
+                width: None,
+                height: None,
+                byte_size: 18,
+                pinned: true,
+                created_at: 100,
+            },
+            ClipboardSummary {
+                id: 2,
+                kind: ClipboardKind::Image,
+                mime: "image/png".to_owned(),
+                preview: "Image (1920×1080)".to_owned(),
+                image_path: None,
+                width: Some(1920),
+                height: Some(1080),
+                byte_size: 4096,
+                pinned: false,
+                created_at: 90,
+            },
+            ClipboardSummary {
+                id: 3,
+                kind: ClipboardKind::Text,
+                mime: "text/plain;charset=utf-8".to_owned(),
+                preview: "Another ferron snippet".to_owned(),
+                image_path: None,
+                width: None,
+                height: None,
+                byte_size: 22,
+                pinned: false,
+                created_at: 80,
+            },
+        ];
+
+        assert_eq!(filter_clipboard_indices(&entries, ""), vec![0, 1, 2]);
+        assert_eq!(filter_clipboard_indices(&entries, "ferron"), vec![0, 2]);
+        assert_eq!(filter_clipboard_indices(&entries, "image png"), vec![1]);
+        assert_eq!(filter_clipboard_indices(&entries, "1920x1080"), vec![1]);
+        assert_eq!(filter_clipboard_indices(&entries, "missing"), Vec::<usize>::new());
+    }
+
+    #[test]
+    fn hit_at_prefers_last_overlapping_entry() {
+        let hits = vec![
+            (Rect::new(10, 10, 200, 40), Hit::Item(0)),
+            (Rect::new(180, 18, 24, 24), Hit::ClipboardDelete(0)),
+        ];
+        assert_eq!(hit_at(&hits, 50, 25), Some(Hit::Item(0)));
+        assert_eq!(hit_at(&hits, 190, 25), Some(Hit::ClipboardDelete(0)));
+        assert_eq!(hit_at(&hits, 5, 5), None);
     }
 }

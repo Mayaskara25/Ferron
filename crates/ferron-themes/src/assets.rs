@@ -33,6 +33,8 @@ pub const MEDIA_FAST_BACKWARD: &str = "assets/icons/media/fast-backward.svg";
 pub const MEDIA_FILE: &str = "assets/icons/media/file.svg";
 pub const MEDIA_FOLDER: &str = "assets/icons/media/folder.svg";
 pub const MEDIA_COPY: &str = "assets/icons/media/copy.svg";
+pub const MEDIA_PIN: &str = "assets/icons/media/pin.svg";
+pub const MEDIA_TRASH: &str = "assets/icons/media/trash.svg";
 pub const MEDIA_APPS: &str = "assets/icons/media/apps.svg";
 pub const MEDIA_FINGERPRINT: &str = "assets/icons/media/fingerprint.svg";
 
@@ -73,6 +75,8 @@ pub fn svg_data(path: &str) -> &'static [u8] {
         MEDIA_FILE => include_bytes!("../assets/icons/media/file.svg"),
         MEDIA_FOLDER => include_bytes!("../assets/icons/media/folder.svg"),
         MEDIA_COPY => include_bytes!("../assets/icons/media/copy.svg"),
+        MEDIA_PIN => include_bytes!("../assets/icons/media/pin.svg"),
+        MEDIA_TRASH => include_bytes!("../assets/icons/media/trash.svg"),
         MEDIA_APPS => include_bytes!("../assets/icons/media/apps.svg"),
         MEDIA_FINGERPRINT => include_bytes!("../assets/icons/media/fingerprint.svg"),
         _ => panic!("unknown bundled SVG asset: {path}"),
@@ -132,6 +136,8 @@ mod gpui_source {
                 | MEDIA_FILE
                 | MEDIA_FOLDER
                 | MEDIA_COPY
+                | MEDIA_PIN
+                | MEDIA_TRASH
                 | MEDIA_APPS
                 | MEDIA_FINGERPRINT => Some(svg_data(path)),
                 _ => None,
@@ -199,6 +205,8 @@ mod gpui_source {
                 MEDIA_FILE,
                 MEDIA_FOLDER,
                 MEDIA_COPY,
+                MEDIA_PIN,
+                MEDIA_TRASH,
                 MEDIA_APPS,
                 MEDIA_FINGERPRINT,
             ];

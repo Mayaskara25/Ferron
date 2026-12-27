@@ -28,6 +28,7 @@ pub enum LauncherEntryKind {
     Application,
     Folder,
     File,
+    Clipboard,
 }
 
 impl LauncherEntryKind {
@@ -35,7 +36,7 @@ impl LauncherEntryKind {
         match self {
             Self::Application => 2,
             Self::Folder => 1,
-            Self::File => 0,
+            Self::File | Self::Clipboard => 0,
         }
     }
 }
@@ -186,7 +187,7 @@ impl IndexedEntry {
                 .collect::<Vec<_>>()
                 .join(" ")
             }
-            LauncherEntryKind::Folder | LauncherEntryKind::File => {
+            LauncherEntryKind::Folder | LauncherEntryKind::File | LauncherEntryKind::Clipboard => {
                 format!("{} {}", item.title, item.subtitle)
             }
         };
@@ -267,6 +268,11 @@ fn run_worker(
                         LauncherEntryKind::Folder | LauncherEntryKind::File => {
                             let result = open_path_target(item.path.as_deref(), &item.id);
                             let _ = updates_tx.send(SearchUpdate::LaunchResult(result));
+                        }
+                        LauncherEntryKind::Clipboard => {
+                            let _ = updates_tx.send(SearchUpdate::LaunchResult(Err(
+                                "Clipboard entries are handled directly by the launcher".to_owned(),
+                            )));
                         }
                     },
                     Ok(SearchCommand::Stop) | Err(mpsc::RecvTimeoutError::Disconnected) => return,
@@ -387,6 +393,9 @@ fn run_worker(
                     }
                     LauncherEntryKind::Folder | LauncherEntryKind::File => {
                         open_path_target(item.path.as_deref(), &item.id)
+                    }
+                    LauncherEntryKind::Clipboard => {
+                        Err("Clipboard entries are handled directly by the launcher".to_owned())
                     }
                 };
                 if result.is_ok() {

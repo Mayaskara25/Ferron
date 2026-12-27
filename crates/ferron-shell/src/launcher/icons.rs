@@ -83,7 +83,7 @@ impl AppIconCache {
     }
 }
 
-fn rasterize_cover_icon(path: &Path, size: u32, radius: f32) -> Option<Vec<u32>> {
+pub(super) fn rasterize_cover_icon(path: &Path, size: u32, radius: f32) -> Option<Vec<u32>> {
     let ext = path
         .extension()
         .and_then(|e| e.to_str())

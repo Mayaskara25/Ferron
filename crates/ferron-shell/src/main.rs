@@ -16,12 +16,18 @@ fn main() {
         }
         return;
     }
-    if std::env::args_os().any(|arg| arg == "--launcher") {
-        ferron_shell::launcher::run();
+    let args: Vec<_> = std::env::args_os().collect();
+    if args.iter().any(|arg| arg == "--launcher") {
+        if args.iter().any(|arg| arg == "--clipboard") {
+            ferron_shell::launcher::run_clipboard();
+        } else {
+            ferron_shell::launcher::run();
+        }
         return;
     }
 
     ferron_notifications::start();
+    ferron_shell::clipboard::start();
     let (battery_tx, battery_rx) = calloop::channel::channel();
     let (wifi_tx, wifi_rx) = calloop::channel::channel();
     let (ethernet_tx, ethernet_rx) = calloop::channel::channel();
