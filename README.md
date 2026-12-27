@@ -33,6 +33,11 @@ separate account while trying the session.
 <p align="center"><sub>Ferron Settings is built with CPUI. The Wallpaper page manages the current background and saved wallpapers.</sub></p>
 
 <p align="center">
+  <img src="docs/ferron-docs/public/screenshots/rustyfiles.png" alt="Ferron Files open beside Ferron Desktop & Dock settings on the Ferron desktop" width="920">
+</p>
+<p align="center"><sub>Ferron Files alongside Desktop & Dock settings, showing the file manager as part of the Ferron desktop.</sub></p>
+
+<p align="center">
   <img src="docs/ferron-docs/public/screenshots/dock.png" alt="Ferron application dock with pinned apps and running-app indicators" width="920">
 </p>
 <p align="center"><sub>The dock keeps pinned applications available and marks apps with open windows.</sub></p>

@@ -34,6 +34,12 @@ const features = [
     description:
       "A compact shell bar, desktop notifications, and a graphical fingerprint prompt work with the compositor.",
   },
+  {
+    number: "05",
+    title: "Ferron Files",
+    description:
+      "A Linux file manager that follows Ferron Settings appearance and integrates with the desktop dock.",
+  },
 ];
 
 export default function Introduction() {
@@ -80,6 +86,11 @@ export default function Introduction() {
             src="settings.png"
             alt="Ferron Settings wallpaper page over the active desktop"
             caption="Ferron Settings is built with CPUI. The Wallpaper page manages the current background and saved wallpapers."
+          />
+          <ScreenshotFigure
+            src="rustyfiles.png"
+            alt="Ferron Files open beside Ferron Desktop & Dock settings on the Ferron desktop"
+            caption="Ferron Files running alongside Desktop & Dock settings."
           />
           <div className="grid gap-4 md:grid-cols-2">
             <ScreenshotFigure
