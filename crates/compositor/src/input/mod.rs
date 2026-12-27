@@ -5199,7 +5199,9 @@ fn should_intercept_key<'a>(
         modified,
         raw,
         mods,
-        disable_power_key_handling,
+        // Some laptops deliver the wake button press after resume. Never turn
+        // that press into another suspend while the session is locked.
+        disable_power_key_handling || is_locked,
     );
     // If we don't have a bind, forward the key.
     let Some(bind) = bind else {
@@ -6204,6 +6206,30 @@ mod tests {
                 stringify!($pattern)
             );
         };
+    }
+
+    #[test]
+    fn wake_power_key_does_not_suspend_locked_session() {
+        for locked in [true, false] {
+            let mut state = create_test_state();
+            let result = should_intercept_key(
+                &mut state.suppressed_keys,
+                &mut state.pending_release_binds,
+                &state.cooldown_timers,
+                std::iter::empty(),
+                ModKey::Super,
+                Keycode::new(124),
+                Some(Keysym::new(keysyms::KEY_XF86PowerOff)),
+                &[],
+                true,
+                Modifiers::empty(),
+                false,
+                false,
+                locked,
+                false,
+            );
+            assert_eq!(matches!(result, ShouldInterceptResult::Forward), locked);
+        }
     }
 
     #[test]

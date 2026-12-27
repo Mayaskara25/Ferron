@@ -30,18 +30,47 @@ fn right_item_bounds(
 ) -> (Rect, Rect, Rect) {
     let padding = (12.0 * scale).round() as i32;
     let spacing = (16.0 * scale).round() as i32;
+    let battery_spacing = (8.0 * scale).round() as i32;
+
     let icon_size = (18.0 * scale).round() as i32;
-    let settings_size = (18.0 * scale).round() as i32;
+    let settings_size = (14.0 * scale).round() as i32;
+
     let settings_right = bar_width - padding - clock_width - spacing;
-    let battery_right = settings_right - settings_size - spacing;
+
+    let battery_right = settings_right - settings_size
+        - if battery_width > 0 {
+            battery_spacing
+        } else {
+            spacing
+        };
+
     let wifi_right = if battery_width > 0 {
         battery_right - battery_width - spacing
     } else {
         battery_right
     };
-    let settings = Rect::new(settings_right - settings_size, 0, settings_size, bar_height);
-    let battery = Rect::new(battery_right - battery_width, 0, battery_width, bar_height);
-    let wifi = Rect::new(wifi_right - icon_size, 0, icon_size, bar_height);
+
+    let settings = Rect::new(
+        settings_right - settings_size,
+        0,
+        settings_size,
+        bar_height,
+    );
+
+    let battery = Rect::new(
+        battery_right - battery_width,
+        0,
+        battery_width,
+        bar_height,
+    );
+
+    let wifi = Rect::new(
+        wifi_right - icon_size,
+        0,
+        icon_size,
+        bar_height,
+    );
+
     (wifi, battery, settings)
 }
 

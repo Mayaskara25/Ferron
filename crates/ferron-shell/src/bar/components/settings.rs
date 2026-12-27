@@ -31,13 +31,12 @@ const MEDIA_CONTROL_CENTER_Y: i32 = 35;
 const MEDIA_CONTROL_HIT_WIDTH: i32 = 36;
 
 pub fn draw(cv: &mut Canvas<'_>, svgs: &mut SvgCache, right_x: i32, bar_h: i32, scale: f32) {
-    let icon_sz = (18.0 * scale).round().max(1.0) as i32;
+    let icon_sz = (14.0 * scale).round().max(1.0) as i32;
 
     let x = right_x - icon_sz;
     let y = (bar_h - icon_sz) / 2;
 
-    let icon = assets::SETTINGS;
-
+    let icon = assets::MENU_LABEL;
     if let Some(pixels) =
         svgs.get_or_render(icon, assets::svg_data(icon), icon_sz as u32, icon_sz as u32)
     {
@@ -763,6 +762,28 @@ pub fn draw_media_artwork(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn top_bar_settings_button_draws_the_menu_label_svg() {
+        let mut pixels = vec![0; 24 * 24];
+        let mut canvas = Canvas::new(&mut pixels, 24, 24);
+        let mut svgs = SvgCache::default();
+
+        draw(&mut canvas, &mut svgs, 24, 24, 1.0);
+
+        assert!(pixels.iter().any(|pixel| *pixel != 0));
+    }
+
+    #[test]
+    fn bundled_menu_label_svg_renders_visibly() {
+        let icon = assets::MENU_LABEL;
+        let mut svgs = SvgCache::default();
+        let pixels = svgs
+            .get_or_render(icon, assets::svg_data(icon), 24, 24)
+            .expect("bundled settings SVG should render");
+
+        assert!(pixels.iter().any(|pixel| pixel >> 24 != 0));
+    }
 
     #[test]
     fn preview_control_center() {
