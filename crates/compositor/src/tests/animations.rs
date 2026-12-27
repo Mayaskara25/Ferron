@@ -81,6 +81,7 @@ fn set_up() -> Fixture {
     let mut f = Fixture::with_config(config);
     f.niri_state().backend.headless().add_renderer().unwrap();
     f.add_output(1, (1920, 1080));
+    f.ferron().layout.toggle_all_windows_floating();
 
     f
 }
