@@ -712,3 +712,19 @@ window-rule {
         xray false
     }
 }
+
+window-rule {
+    match app-id="^ferron-keyring$"
+    background-effect {
+        blur true
+        xray false
+    }
+    open-floating true
+    open-focused true
+    draw-border-with-background false
+    geometry-corner-radius 22
+    clip-to-geometry true
+    block-out-from "screen-capture"
+}
+
+spawn-at-startup "ferron-wallpaper" "--splash"

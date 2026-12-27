@@ -194,6 +194,9 @@ fn find_desktop_icons(app_lower: &str, app_slug: &str) -> Vec<String> {
         }
     }
 
+    if app_lower == "ferron" || app_lower.is_empty() {
+        return exact;
+    }
     exact.extend(name_prefix);
     exact.extend(slug_prefix);
     exact
@@ -303,23 +306,7 @@ fn load_icon_from_path(path: &Path) -> Option<Icon> {
 
     if ext == "svg" || ext == "svgz" {
         let bytes = fs::read(path).ok()?;
-        let opt = resvg::usvg::Options::default();
-        let tree = resvg::usvg::Tree::from_data(&bytes, &opt).ok()?;
-        let mut pixmap = resvg::tiny_skia::Pixmap::new(48, 48)?;
-        let size = tree.size();
-        let sx = 48.0 / size.width();
-        let sy = 48.0 / size.height();
-        let scale = sx.min(sy);
-        let tx = (48.0 - size.width() * scale) * 0.5;
-        let ty = (48.0 - size.height() * scale) * 0.5;
-        let transform =
-            resvg::tiny_skia::Transform::from_scale(scale, scale).post_translate(tx, ty);
-        resvg::render(&tree, transform, &mut pixmap.as_mut());
-        return Some(Icon {
-            width: 48,
-            height: 48,
-            rgba: pixmap.take(),
-        });
+        return svg_icon(&bytes);
     }
 
     let img = image::open(path).ok()?;
@@ -361,4 +348,72 @@ fn fallback_bell_icon() -> Icon {
         height: 64,
         rgba,
     }
+}
+
+fn svg_icon(bytes: &[u8]) -> Option<Icon> {
+    let opt = resvg::usvg::Options::default();
+    let tree = resvg::usvg::Tree::from_data(bytes, &opt).ok()?;
+    let mut pixmap = resvg::tiny_skia::Pixmap::new(48, 48)?;
+    let size = tree.size();
+    let sx = 48.0 / size.width();
+    let sy = 48.0 / size.height();
+    let scale = sx.min(sy);
+    let tx = (48.0 - size.width() * scale) * 0.5;
+    let ty = (48.0 - size.height() * scale) * 0.5;
+    let transform = resvg::tiny_skia::Transform::from_scale(scale, scale).post_translate(tx, ty);
+    resvg::render(&tree, transform, &mut pixmap.as_mut());
+    Some(Icon {
+        width: 48,
+        height: 48,
+        rgba: pixmap.take(),
+    })
+}
+
+pub(super) fn device_icon(name: &str, sender: &str, title: &str) -> Option<Icon> {
+    let id = name.to_ascii_lowercase();
+    let title = match sender.to_ascii_lowercase().as_str() {
+        "ferron" | "networkmanager" | "network" | "nm-applet" | "network manager" => {
+            title.to_lowercase()
+        }
+        _ => String::new(),
+    };
+    macro_rules! asset {
+        ($path:literal) => {
+            include_bytes!(concat!("../../../../ferron-themes/assets/icons/", $path)).as_slice()
+        };
+    }
+    let bytes = if id.starts_with("network-wireless")
+        || id.starts_with("wifi")
+        || id == "network-wifi"
+        || title.contains("wi-fi")
+        || title.contains("wifi")
+        || title.contains("wi‑fi")
+    {
+        asset!("sidebar/wifi.svg")
+    } else if id.starts_with("network-wired")
+        || id.starts_with("ethernet")
+        || title.contains("ethernet")
+    {
+        asset!("sidebar/ethernet.svg")
+    } else if id.starts_with("bluetooth") || title.contains("bluetooth") {
+        asset!("bluetooth/bluetooth.svg")
+    } else if id.starts_with("battery") || title.contains("battery") {
+        asset!("battery/battery-half.svg")
+    } else {
+        return None;
+    };
+    let mut icon = svg_icon(bytes)?;
+    for pixel in icon.rgba.chunks_exact_mut(4) {
+        let alpha = pixel[3];
+        pixel.copy_from_slice(&[alpha; 4]);
+    }
+    Some(icon)
+}
+
+#[test]
+fn network_icons_are_distinct_and_scoped() {
+    let wifi = device_icon("network-wireless-connected", "Ferron", "").unwrap();
+    let wired = device_icon("", "Ferron", "Ethernet connected").unwrap();
+    assert_ne!(wifi.rgba, wired.rgba);
+    assert!(device_icon("", "Mail", "Wi-Fi password").is_none());
 }

@@ -144,6 +144,12 @@ impl Access {
             } else {
                 "Verifying password…"
             });
+            if self.finger && self.verifying.is_some() && ui.button("Use password").clicked() {
+                // Ignore late PAM results once the user switches methods.
+                self.verifying = None;
+                self.finger = false;
+                ui.request_repaint();
+            }
             return ui.button("Cancel").clicked();
         }
         ui.text("Verify your identity to show this item for 15 seconds.")
@@ -376,7 +382,11 @@ impl Credentials {
                                         .disabled(busy || self.selected.is_some())
                                         .clicked()
                                 {
-                                    self.selected = Some(Access::new(e));
+                                    let mut access = Access::new(e);
+                                    if auth::Profiles::local().supports_fingerprint() {
+                                        access.verify(true);
+                                    }
+                                    self.selected = Some(access);
                                     ui.request_repaint();
                                 }
                             });

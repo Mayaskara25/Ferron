@@ -45,6 +45,7 @@ struct WallpaperSurface {
 }
 
 struct WallpaperApp {
+    splash: Option<std::time::Instant>,
     conn: Connection,
     qh: QueueHandle<Self>,
     registry: RegistryState,
@@ -96,8 +97,16 @@ impl WallpaperApp {
             let layer = self.layer_shell.create_layer_surface(
                 &self.qh,
                 wl_surface,
-                Layer::Background,
-                Some("ferron-wallpaper"),
+                if self.splash.is_some() {
+                    Layer::Overlay
+                } else {
+                    Layer::Background
+                },
+                Some(if self.splash.is_some() {
+                    "ferron-splash"
+                } else {
+                    "ferron-wallpaper"
+                }),
                 Some(&output),
             );
             layer.set_anchor(Anchor::TOP | Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT);
@@ -154,6 +163,7 @@ impl WallpaperApp {
             let decoded = self
                 .wallpaper_path
                 .as_deref()
+                .filter(|_| self.splash.is_none())
                 .and_then(load_wallpaper_image);
             for id in dirty_ids {
                 self.draw_surface(id, decoded.as_ref());
@@ -191,7 +201,17 @@ impl WallpaperApp {
         let buf = unsafe {
             std::slice::from_raw_parts_mut(bytes.as_mut_ptr() as *mut u32, bytes.len() / 4)
         };
-        render_into_argb(buf, pw, ph, image, self.theme);
+        if let Some(start) = self.splash {
+            draw_splash(
+                buf,
+                pw as usize,
+                ph as usize,
+                surface.scale as f32,
+                start.elapsed().as_secs_f32(),
+            );
+        } else {
+            render_into_argb(buf, pw, ph, image, self.theme);
+        }
 
         let wl_surface = surface.layer.wl_surface();
         if let Some(vp) = &surface.viewport {
@@ -245,6 +265,8 @@ pub fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let theme = ThemeKind::load_saved().unwrap_or_default();
 
     let mut app = WallpaperApp {
+        splash: (std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--splash")))
+            .then(std::time::Instant::now),
         conn: conn.clone(),
         qh,
         registry,
@@ -296,6 +318,19 @@ pub fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             },
         )
         .map_err(|err| err.error)?;
+
+    if let Some(start) = app.splash {
+        use std::time::Duration;
+        while start.elapsed() < Duration::from_millis(1800) {
+            let frame = std::time::Instant::now();
+            app.mark_all_dirty();
+            app.flush_all();
+            while let Some(wait) = Duration::from_millis(40).checked_sub(frame.elapsed()) {
+                event_loop.dispatch(Some(wait), &mut app)?;
+            }
+        }
+        return Ok(());
+    }
 
     loop {
         app.flush_all();
@@ -471,11 +506,7 @@ fn compute_physical_buffer(w: i32, h: i32, scale: f64) -> Option<(i32, i32, i32,
     let scale = scale.max(1.0);
     let pw_f = ((w as f64) * scale).round().max(1.0);
     let ph_f = ((h as f64) * scale).round().max(1.0);
-    if !pw_f.is_finite()
-        || !ph_f.is_finite()
-        || pw_f > i32::MAX as f64
-        || ph_f > i32::MAX as f64
-    {
+    if !pw_f.is_finite() || !ph_f.is_finite() || pw_f > i32::MAX as f64 || ph_f > i32::MAX as f64 {
         return None;
     }
     let pw = pw_f as i32;
@@ -740,4 +771,56 @@ mod tests {
         assert_eq!(limits.max_image_height, Some(MAX_WALLPAPER_DIMENSION));
         assert!(load_wallpaper_image(Path::new("/nonexistent/ferron-wallpaper.png")).is_none());
     }
+}
+
+fn draw_splash(buf: &mut [u32], w: usize, h: usize, scale: f32, time: f32) {
+    use resvg::{tiny_skia::*, usvg};
+    buf.fill(0xff000000);
+    let side = ((160.0 * scale) as usize).min(w).min(h);
+    if side < 16 {
+        return;
+    }
+    let mut tile = Pixmap::new(side as u32, side as u32).unwrap();
+    let unit = side as f32 / 160.0;
+    let logo = usvg::Tree::from_data(
+        include_bytes!("../../../../ferron-themes/assets/icons/ferron.svg"),
+        &Default::default(),
+    )
+    .unwrap();
+    resvg::render(
+        &logo,
+        Transform::from_scale(3.0 * unit, 3.0 * unit).post_translate(44.0 * unit, 28.0 * unit),
+        &mut tile.as_mut(),
+    );
+    let mut paint = Paint::default();
+    for i in 0..12 {
+        let angle = time * 5.0 + i as f32 * std::f32::consts::TAU / 12.0;
+        paint.set_color_rgba8(255, 255, 255, 36 + i * 19);
+        let dot = PathBuilder::from_circle(
+            (80.0 + 10.0 * angle.cos()) * unit,
+            (132.0 + 10.0 * angle.sin()) * unit,
+            1.8 * unit,
+        )
+        .unwrap();
+        tile.fill_path(&dot, &paint, FillRule::Winding, Transform::identity(), None);
+    }
+    let fade = ((1.8 - time) * 4.0).clamp(0.0, 1.0);
+    for (y, row) in tile.pixels().chunks_exact(side).enumerate() {
+        let start = ((h - side) / 2 + y) * w + (w - side) / 2;
+        for (pixel, src) in buf[start..start + side].iter_mut().zip(row) {
+            let gray = (src.red() as f32 * fade) as u32;
+            *pixel |= gray * 0x010101;
+        }
+    }
+}
+
+#[test]
+fn splash_is_centered_on_black_and_animates() {
+    let mut frame = vec![0; 320 * 200];
+    draw_splash(&mut frame, 320, 200, 1.0, 0.0);
+    assert_eq!(frame[0], 0xff000000);
+    assert!(frame[40 * 320..120 * 320].contains(&0xffffffff));
+    let first = frame.clone();
+    draw_splash(&mut frame, 320, 200, 1.0, 0.3);
+    assert_ne!(frame, first);
 }

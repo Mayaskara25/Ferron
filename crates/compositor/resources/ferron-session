@@ -6,6 +6,11 @@ export XDG_SESSION_DESKTOP=ferron
 # in its logind session so a dead session cannot leave a detached compositor
 # blocking the next sign-in. Do not run another interactive login shell here.
 if command -v systemctl >/dev/null 2>&1; then
+    # Keep startup diagnostics off the login console.
+    log_dir="${XDG_STATE_HOME:-$HOME/.local/state}/ferron"
+    if mkdir -p "$log_dir" && (umask 077; : > "$log_dir/session.log"); then
+        exec >>"$log_dir/session.log" 2>&1
+    fi
     export PATH="$HOME/.local/bin:/usr/local/bin:$PATH"
     export XDG_SESSION_TYPE=wayland
     unset WAYLAND_DISPLAY WAYLAND_SOCKET DISPLAY NIRI_SOCKET

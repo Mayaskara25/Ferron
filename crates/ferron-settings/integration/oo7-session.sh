@@ -9,7 +9,7 @@ services=$data/dbus-1/services
 test -x "$HOME/.local/bin/oo7-daemon"
 test -x /usr/libexec/gcr-prompter
 mkdir -p "$units" "$services"
-# Use the system GCR dialog for manual unlock. Keep the session desktop intact.
+# Keep GCR available for prompts outside the Ferron unlock helper.
 sed 's|@dbus_known_name@|org.freedesktop.secrets|;s|@libexecdir@/@binary@|%h/.local/bin/oo7-daemon|;s/^WantedBy=default.target$/WantedBy=graphical-session.target/;/^\[Unit\]/a PartOf=graphical-session.target\nBefore=xdg-desktop-autostart.target
 /^\[Service\]/a Environment=RUST_LOG=warn' \
  "$root/crates/oo7/server/data/oo7-daemon.service.in" > "$units/oo7-daemon.service"

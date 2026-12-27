@@ -86,6 +86,7 @@ pub struct Prompt {
     label: String,
     /// The collection for Unlock prompts (needed for secret validation)
     collection: Option<crate::collection::Collection>,
+    ferron: Arc<OnceCell<tokio::sync::Notify>>,
     /// GNOME Specific
     #[cfg(any(feature = "gnome_native_crypto", feature = "gnome_openssl_crypto"))]
     gnome_callback: Arc<OnceCell<GNOMEPrompterCallback>>,
@@ -129,6 +130,9 @@ impl Prompt {
     }
 
     pub async fn dismiss(&self) -> Result<(), ServiceError> {
+        if let Some(cancel) = self.ferron.get() {
+            cancel.notify_one();
+        }
         #[cfg(any(feature = "plasma_native_crypto", feature = "plasma_openssl_crypto"))]
         if let Some(callback) = self.plasma_callback.get() {
             let emitter = SignalEmitter::from_parts(
@@ -193,6 +197,7 @@ impl Prompt {
             gnome_callback: Default::default(),
             #[cfg(any(feature = "plasma_native_crypto", feature = "plasma_openssl_crypto"))]
             plasma_callback: Default::default(),
+            ferron: Default::default(),
             action: Arc::new(Mutex::new(None)),
         }
     }
@@ -414,6 +419,21 @@ impl Prompt {
         &self,
         window_id: Option<ashpd::WindowIdentifierType>,
     ) -> Result<(), ServiceError> {
+        if self.role == PromptRole::Unlock
+            && let Ok(exe) = std::env::current_exe()
+            && exe.with_file_name("ferron-keyring").is_file()
+        {
+            if self.ferron.set(Default::default()).is_ok() {
+                let prompt = self.clone();
+                tokio::spawn(async move {
+                    prompt
+                        .run_ferron(exe.with_file_name("ferron-keyring"))
+                        .await;
+                });
+            }
+            return Ok(());
+        }
+
         if self.gnome_callback.get().is_some() {
             return Ok(());
         };
@@ -435,6 +455,33 @@ impl Prompt {
         tokio::spawn(async move { prompter.begin_prompting(&path).await });
 
         Ok(())
+    }
+
+    #[cfg(any(feature = "gnome_native_crypto", feature = "gnome_openssl_crypto"))]
+    async fn run_ferron(&self, helper: std::path::PathBuf) {
+        let cancel = self.ferron.get().unwrap();
+        for attempt in 0..MAX_UNLOCK_ATTEMPTS {
+            let response = tokio::select! {
+                biased;
+                _ = cancel.notified() => return,
+                result = ferron_password(&helper, self.label(), attempt > 0) => result,
+            };
+            let Ok(Some(secret)) = response else { break };
+            match self.on_unlock_collection(Some(secret)).await {
+                Ok(false) => continue,
+                Ok(true) => {
+                    self.service.remove_prompt(self.path()).await;
+                    let _ = self
+                        .service
+                        .object_server()
+                        .remove::<Self, _>(self.path())
+                        .await;
+                    return;
+                }
+                Err(_) => break,
+            }
+        }
+        let _ = self.dismiss().await;
     }
 
     async fn prompt_cli(&self) -> Result<(), ServiceError> {
@@ -522,3 +569,29 @@ impl Prompt {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(any(feature = "gnome_native_crypto", feature = "gnome_openssl_crypto"))]
+async fn ferron_password(
+    helper: &std::path::Path,
+    label: &str,
+    retry: bool,
+) -> std::io::Result<Option<Secret>> {
+    use std::{os::fd::OwnedFd, process::Stdio};
+    let (socket, child_socket) = std::os::unix::net::UnixStream::pair()?;
+    socket.set_nonblocking(true)?;
+    let mut stream = tokio::net::UnixStream::from_std(socket)?;
+    let mut command = tokio::process::Command::new(helper);
+    command.arg(label);
+    if retry {
+        command.arg("--retry");
+    }
+    let mut child = command
+        .stdin(Stdio::from(OwnedFd::from(child_socket)))
+        .kill_on_drop(true)
+        .spawn()?;
+    drop(command);
+    let mut bytes = zeroize::Zeroizing::new(Vec::with_capacity(4096));
+    stream.read_to_end(&mut bytes).await?;
+    let status = child.wait().await?;
+    Ok((status.success() && !bytes.is_empty()).then(|| Secret::from(bytes.as_slice())))
+}

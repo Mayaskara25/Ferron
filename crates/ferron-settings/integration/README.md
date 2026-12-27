@@ -16,10 +16,12 @@ The watcher requires read access to the bustd journal and a desktop notification
 
 ## oo7 Secret Service
 
-The session uses oo7 as the Secret Service provider. Fedora's pam_oo7 package supplies the SDDM module and login helper. GCR supplies the trusted unlock dialog. The PolicyKit agent handles authorization separately.
+The session uses oo7 as the Secret Service provider. Fedora's pam_oo7 package supplies the SDDM module and login helper. Ferron handles graphical keyring unlock when ferron-keyring is installed beside oo7-daemon. GCR handles other GNOME prompts and serves as a fallback if the helper is absent. The PolicyKit agent handles authorization separately.
 
 ```sh
 sudo dnf install pam_oo7 gcr3 mate-polkit
+rtk cargo build --manifest-path crates/ferron-settings/Cargo.toml --release --locked --bin ferron-keyring
+install -Dm755 crates/ferron-settings/target/release/ferron-keyring ~/.local/bin/ferron-keyring
 CARGO_TARGET_DIR="$PWD/target/oo7" rtk cargo build --manifest-path crates/oo7/Cargo.toml --release --locked -p oo7-daemon --bin oo7-daemon
 install -Dm755 target/oo7/release/oo7-daemon ~/.local/bin/oo7-daemon
 sh crates/ferron-settings/integration/oo7-session.sh

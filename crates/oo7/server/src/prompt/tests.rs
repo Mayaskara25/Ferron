@@ -532,3 +532,26 @@ async fn non_prompter_name_release_keeps_prompts() -> Result<(), Box<dyn std::er
 
     Ok(())
 }
+
+#[cfg(any(feature = "gnome_native_crypto", feature = "gnome_openssl_crypto"))]
+#[tokio::test]
+async fn ferron_socket_reply() -> std::io::Result<()> {
+    use std::{fs, os::unix::fs::PermissionsExt};
+
+    let dir = tempfile::tempdir()?;
+    let helper = dir.path().join("prompt");
+    fs::write(
+        &helper,
+        r#"#!/bin/sh
+[ "$1" = "Login" ] || exit 0
+printf 'sample password' >&0
+[ "$2" = "--retry" ]
+"#,
+    )?;
+    fs::set_permissions(&helper, fs::Permissions::from_mode(0o700))?;
+    assert!(super::ferron_password(&helper, "Cancel", false).await?.is_none());
+    assert!(super::ferron_password(&helper, "Login", false).await?.is_none());
+    let secret = super::ferron_password(&helper, "Login", true).await?.unwrap();
+    assert_eq!(secret.as_ref(), b"sample password");
+    Ok(())
+}

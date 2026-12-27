@@ -57,7 +57,7 @@ if [[ ${1:-} == --uninstall ]]; then
         "${admin[@]}" systemctl disable --now bustd.service 2>/dev/null || true
     fi
 
-    for binary in ferron-shell ferron-apps ferron-services ferron-wallpaper stasis ferron-settings ferron-auth ferron-settings-cpui oo7-daemon; do
+    for binary in ferron-shell ferron-apps ferron-services ferron-wallpaper stasis ferron-settings ferron-auth ferron-keyring ferron-settings-cpui oo7-daemon; do
         rm -f -- "$prefix$HOME/.local/bin/$binary"
     done
     for unit in \
@@ -140,7 +140,7 @@ for binary in ferron-shell ferron-apps ferron-services ferron-wallpaper; do
     user_file 755 "target/release/$binary" "$HOME/.local/bin/$binary"
 done
 user_file 755 crates/stasis/target/release/stasis "$HOME/.local/bin/stasis"
-for binary in ferron-settings ferron-auth; do
+for binary in ferron-settings ferron-auth ferron-keyring; do
     user_file 755 "$settings/target/release/$binary" "$HOME/.local/bin/$binary"
 done
 # Retain existing desktop actions and shortcuts after the Settings rename.

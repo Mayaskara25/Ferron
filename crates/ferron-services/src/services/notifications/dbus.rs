@@ -219,17 +219,22 @@ impl Notifications {
                 },
             ),
         };
-        let resolved_icon =
-            icon::resolve_app_icon(key, if key.is_empty() { &app_name } else { key })
-                .or_else(|| {
-                    if key == "vscode" {
-                        icon::resolve_app_icon("code", "Visual Studio Code")
-                    } else {
-                        None
-                    }
-                })
-                .or_else(|| icon_from(&hints))
-                .or_else(|| Some(icon::resolve(&app_icon, &app_name)));
+        let resolved_icon = icon::device_icon(&app_icon, &app_name, &summary)
+            .or_else(|| icon_from(&hints))
+            .or_else(|| {
+                (!app_icon.is_empty())
+                    .then(|| icon::resolve_app_icon(&app_icon, ""))
+                    .flatten()
+            })
+            .or_else(|| icon::resolve_app_icon(key, if key.is_empty() { &app_name } else { key }))
+            .or_else(|| {
+                if key == "vscode" {
+                    icon::resolve_app_icon("code", "Visual Studio Code")
+                } else {
+                    None
+                }
+            })
+            .or_else(|| Some(icon::resolve(&app_icon, &app_name)));
         let label = label.to_owned();
         let default_action = actions.chunks_exact(2).any(|pair| pair[0] == "default");
 
