@@ -12,3 +12,4 @@ Before=xdg-desktop-autostart.target
 Slice=session.slice
 Type=notify
 ExecStart=/usr/local/bin/ferron --session
+TimeoutStopSec=5s

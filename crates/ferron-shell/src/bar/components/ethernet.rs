@@ -25,10 +25,12 @@ pub async fn ethernet_service(tx: Sender<bool>) {
                 in_use
             }
             Ok(Err(error)) => {
+                bus = None;
                 log_error(&mut last_error, error.to_string());
                 false
             }
             Err(_) => {
+                bus = None;
                 log_error(&mut last_error, "request timed out".into());
                 false
             }

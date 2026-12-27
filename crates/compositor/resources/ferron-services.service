@@ -2,6 +2,8 @@
 Description=Ferron desktop services
 PartOf=ferron-desktop.target
 After=graphical-session.target
+StartLimitIntervalSec=60
+StartLimitBurst=5
 
 [Service]
 Type=dbus
@@ -9,3 +11,5 @@ BusName=org.ferron.Service
 ExecStart=%h/.local/bin/ferron-services
 Restart=on-failure
 RestartSec=4
+TimeoutStartSec=15s
+TimeoutStopSec=5s

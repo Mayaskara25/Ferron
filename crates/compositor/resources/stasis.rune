@@ -1,8 +1,9 @@
 # Ferron Settings · Stasis
 default:
-  enable_loginctl_integration false
+  enable_loginctl_integration true
   enable_dbus_inhibit true
   monitor_media true
+  prepare_sleep_command "ferron-shell --lock >/dev/null 2>&1 &"
   lock_screen:
     timeout 300
     command "ferron-shell --lock"

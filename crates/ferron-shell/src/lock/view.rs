@@ -19,7 +19,7 @@ impl View {
         WallpaperConfig::load_saved()
             .ok()
             .and_then(|w| w.current)
-            .and_then(|p| image::open(p).ok())
+            .and_then(|p| avatar::decode(&p).ok())
             .map(|img| img.thumbnail(640, 480).blur(4.5))
     }
     pub fn new(user: String) -> Self {

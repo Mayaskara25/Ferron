@@ -3,5 +3,5 @@ Description=Shutdown running ferron session
 DefaultDependencies=no
 StopWhenUnneeded=true
 
-Conflicts=graphical-session.target graphical-session-pre.target
-After=graphical-session.target graphical-session-pre.target
+Conflicts=ferron-desktop.target graphical-session.target graphical-session-pre.target
+After=ferron-desktop.target graphical-session.target graphical-session-pre.target
