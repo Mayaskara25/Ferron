@@ -91,10 +91,10 @@ impl ResolvedLayerRules {
             resolved.popups.merge_with(&rule.popups);
         }
 
-        // Keep the Ferron Shell bar and menu popup blurred in older configs without their layer rule.
+        // Keep the Ferron Shell bar, dock, and menu popup blurred in older configs without their layer rule.
         if matches!(
             surface.namespace(),
-            "ferron-shell" | "ferron-shell-menu" | "ferron-launcher"
+            "ferron-shell" | "ferron-shell-menu" | "ferron-launcher" | "ferron-dock"
         ) {
             if resolved.background_effect.blur.is_none() {
                 resolved.background_effect.blur = Some(true);
