@@ -693,6 +693,23 @@ mod tests {
     }
 
     #[test]
+    fn parse_ferron_clipboard_hotkey() {
+        let config = do_parse(
+            r#"
+            binds {
+                Super+C { spawn "ferron-shell" "--launcher" "--clipboard"; }
+            }
+            "#,
+        );
+
+        assert!(matches!(
+            &config.binds.0[0].action,
+            BoundAction::Press(Action::Spawn(args))
+                if args == &["ferron-shell", "--launcher", "--clipboard"]
+        ));
+    }
+
+    #[test]
     fn default_repeat_params() {
         let config = Config::parse_mem("").unwrap();
         assert_eq!(config.input.keyboard.repeat_delay, 600);

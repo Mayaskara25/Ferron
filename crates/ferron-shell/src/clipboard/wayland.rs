@@ -251,13 +251,16 @@ impl ClipboardDaemon {
 }
 
 pub fn start() {
-    let _ = thread::Builder::new()
+    let result = thread::Builder::new()
         .name("ferron-clipboard".into())
         .spawn(|| {
             if let Err(err) = run_daemon() {
                 eprintln!("ferron-clipboard: stopped: {err}");
             }
         });
+    if let Err(err) = result {
+        eprintln!("ferron-clipboard: failed to start daemon thread: {err}");
+    }
 }
 
 fn run_daemon() -> Result<(), String> {
