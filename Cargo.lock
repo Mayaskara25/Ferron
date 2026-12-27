@@ -1667,10 +1667,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "ferron-files"
-version = "0.1.0"
-
-[[package]]
 name = "ferron-notifications"
 version = "0.1.0"
 dependencies = [

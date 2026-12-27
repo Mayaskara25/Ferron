@@ -27,7 +27,6 @@ fn main() {
     }
 
     ferron_notifications::start();
-    ferron_shell::clipboard::start();
     let (battery_tx, battery_rx) = calloop::channel::channel();
     let (wifi_tx, wifi_rx) = calloop::channel::channel();
     let (ethernet_tx, ethernet_rx) = calloop::channel::channel();
