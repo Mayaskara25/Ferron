@@ -944,6 +944,8 @@ pub fn run(
     ethernet_rx: channel::Channel<bool>,
     wifi_toggle_tx: tokio::sync::mpsc::UnboundedSender<WifiToggleRequest>,
     wifi_toggle_result_rx: channel::Channel<WifiToggleResult>,
+    bluetooth_tx: tokio::sync::mpsc::UnboundedSender<quick::BluetoothCommand>,
+    bluetooth_result_rx: channel::Channel<quick::BluetoothEvent>,
     control_tx: tokio::sync::mpsc::UnboundedSender<ControlRequest>,
     control_result_rx: channel::Channel<ControlResult>,
     media_rx: channel::Channel<MediaUpdate>,
@@ -1003,7 +1005,7 @@ pub fn run(
         wifi_toggle_tx,
         wifi_toggle_generation: 0,
         wifi_enabled_override: None,
-        quick: quick::Controls::new(quick_tx),
+        quick: quick::Controls::new(quick_tx).with_bluetooth(bluetooth_tx),
         menu: GlobalMenuSnapshot::default(),
         dock_apps: dock::Apps::load(&dock_settings),
         dock_settings,
@@ -1124,6 +1126,16 @@ pub fn run(
             }
         })
         .expect("failed to insert Wi-Fi toggle result channel into calloop");
+
+    loop_handle
+        .insert_source(bluetooth_result_rx, |event, _, app| {
+            if let ChannelEvent::Msg(event) = event {
+                if app.quick.apply_bluetooth_event(event) {
+                    app.mark_all_dirty();
+                }
+            }
+        })
+        .expect("failed to insert Bluetooth result channel into calloop");
 
     loop_handle
         .insert_source(control_result_rx, |event, _, app| {
@@ -1767,9 +1779,9 @@ impl PointerHandler for ShellApp {
                                     self.mark_all_dirty();
                                 }
                             } else if settings::bluetooth_toggle_at(x, y) {
-                                self.quick.action(quick::Action::Bluetooth(Some(
-                                    !self.quick.state.bluetooth.unwrap_or(false),
-                                )));
+                                if self.quick.toggle_bluetooth() {
+                                    self.mark_all_dirty();
+                                }
                             } else if settings::do_not_disturb_toggle_at(x, y) {
                                 self.quick
                                     .action(quick::Action::Quiet(!self.quick.state.quiet));

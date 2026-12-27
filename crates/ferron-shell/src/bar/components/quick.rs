@@ -8,10 +8,14 @@ use std::{
     thread,
     time::Duration,
 };
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
+
+use crate::clients::bluetooth::BluetoothClient;
+pub use crate::clients::bluetooth::BluetoothState;
 
 #[derive(Default, Clone, Copy)]
 pub struct State {
-    pub bluetooth: Option<bool>,
+    pub bluetooth: BluetoothState,
     pub quiet: bool,
     pub floating: Option<bool>,
     pub recording: bool,
@@ -19,17 +23,28 @@ pub struct State {
     pub record_options: bool,
 }
 pub enum Update {
-    Bluetooth(Option<bool>),
     Layout(u64, bool),
     Finished,
     Quiet(bool),
     Theme(ThemeKind),
 }
 pub enum Action {
-    Bluetooth(Option<bool>),
     Theme(ThemeKind),
     Layout(u64, bool),
     Quiet(bool),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BluetoothCommand {
+    Refresh { generation: u64 },
+    SetPowered { generation: u64, enabled: bool },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BluetoothEvent {
+    pub generation: u64,
+    pub state: BluetoothState,
+    pub error: Option<String>,
 }
 
 #[derive(Debug)]
@@ -67,16 +82,6 @@ fn notify(title: &str, message: &str) {
         &["-a", "Ferron", "-i", "preferences-system", title, message],
     );
 }
-fn bluetooth() -> Option<bool> {
-    run("bluetoothctl", &["show"])
-        .ok()?
-        .lines()
-        .find_map(|line| {
-            line.trim()
-                .strip_prefix("Powered: ")
-                .map(|state| state == "yes")
-        })
-}
 fn window_mode(json: &str, id: u64) -> Option<bool> {
     let windows: serde_json::Value = serde_json::from_str(json).ok()?;
     windows
@@ -88,12 +93,6 @@ fn window_mode(json: &str, id: u64) -> Option<bool> {
 
 fn apply(action: Action, tx: &Sender<Update>) -> io::Result<()> {
     match action {
-        Action::Bluetooth(value) => {
-            if let Some(on) = value {
-                run("bluetoothctl", &["power", if on { "on" } else { "off" }])?;
-            }
-            let _ = tx.send(Update::Bluetooth(bluetooth()));
-        }
         Action::Quiet(on) => {
             let file = quiet_file();
             if on {
@@ -168,10 +167,108 @@ fn apply(action: Action, tx: &Sender<Update>) -> io::Result<()> {
     Ok(())
 }
 
+pub async fn bluetooth_service(
+    mut commands: UnboundedReceiver<BluetoothCommand>,
+    events: Sender<BluetoothEvent>,
+) {
+    let mut client: Option<BluetoothClient> = None;
+    let mut last_error: Option<String> = None;
+
+    while let Some(command) = commands.recv().await {
+        let event = match command {
+            BluetoothCommand::Refresh { generation } => {
+                match read_bluetooth_status(&mut client).await {
+                    Ok(state) => {
+                        last_error = None;
+                        BluetoothEvent {
+                            generation,
+                            state,
+                            error: None,
+                        }
+                    }
+                    Err(error) => {
+                        client = None;
+                        log_bluetooth_error(&mut last_error, &error);
+                        BluetoothEvent {
+                            generation,
+                            state: BluetoothState::Unavailable,
+                            error: Some(error),
+                        }
+                    }
+                }
+            }
+            BluetoothCommand::SetPowered {
+                generation,
+                enabled,
+            } => match set_bluetooth_powered(&mut client, enabled).await {
+                Ok(state) => {
+                    last_error = None;
+                    BluetoothEvent {
+                        generation,
+                        state,
+                        error: None,
+                    }
+                }
+                Err(error) => {
+                    log_bluetooth_error(&mut last_error, &error);
+                    let state = match read_bluetooth_status(&mut client).await {
+                        Ok(actual) => actual,
+                        Err(read_error) => {
+                            client = None;
+                            log_bluetooth_error(&mut last_error, &read_error);
+                            BluetoothState::Unavailable
+                        }
+                    };
+                    BluetoothEvent {
+                        generation,
+                        state,
+                        error: Some(error),
+                    }
+                }
+            },
+        };
+
+        if events.send(event).is_err() {
+            return;
+        }
+    }
+}
+
+async fn bluetooth_client(
+    client: &mut Option<BluetoothClient>,
+) -> Result<&mut BluetoothClient, String> {
+    Ok(match client {
+        Some(client) => client,
+        None => client.insert(BluetoothClient::connect().await?),
+    })
+}
+
+async fn read_bluetooth_status(
+    client: &mut Option<BluetoothClient>,
+) -> Result<BluetoothState, String> {
+    bluetooth_client(client).await?.get_status().await
+}
+
+async fn set_bluetooth_powered(
+    client: &mut Option<BluetoothClient>,
+    enabled: bool,
+) -> Result<BluetoothState, String> {
+    bluetooth_client(client).await?.set_powered(enabled).await
+}
+
+fn log_bluetooth_error(last_error: &mut Option<String>, message: &str) {
+    if last_error.as_deref() != Some(message) {
+        eprintln!("Ferron Bluetooth: {message}");
+        *last_error = Some(message.to_owned());
+    }
+}
+
 pub struct Controls {
     pub state: State,
     pending_layout: Option<u64>,
     tx: Sender<Update>,
+    bluetooth_tx: Option<UnboundedSender<BluetoothCommand>>,
+    bluetooth_generation: u64,
     stop: Option<mpsc::Sender<()>>,
 }
 impl Controls {
@@ -180,12 +277,78 @@ impl Controls {
             state: State::default(),
             pending_layout: None,
             tx,
+            bluetooth_tx: None,
+            bluetooth_generation: 0,
             stop: None,
         }
     }
+    pub fn with_bluetooth(mut self, bluetooth_tx: UnboundedSender<BluetoothCommand>) -> Self {
+        self.bluetooth_tx = Some(bluetooth_tx);
+        self
+    }
     pub fn refresh(&mut self) {
         self.state.quiet = quiet_file().exists();
-        self.action(Action::Bluetooth(None));
+        self.request_bluetooth_refresh();
+    }
+    pub fn request_bluetooth_refresh(&mut self) -> bool {
+        let Some(tx) = &self.bluetooth_tx else {
+            return false;
+        };
+        self.bluetooth_generation = self.bluetooth_generation.wrapping_add(1);
+        if tx
+            .send(BluetoothCommand::Refresh {
+                generation: self.bluetooth_generation,
+            })
+            .is_err()
+        {
+            eprintln!("Ferron Bluetooth: service channel is unavailable");
+            let changed = self.state.bluetooth != BluetoothState::Unavailable;
+            self.state.bluetooth = BluetoothState::Unavailable;
+            return changed;
+        }
+        false
+    }
+    pub fn toggle_bluetooth(&mut self) -> bool {
+        let Some(enabled) = self.state.bluetooth.toggle_target() else {
+            if matches!(
+                self.state.bluetooth,
+                BluetoothState::Unavailable | BluetoothState::Unknown
+            ) {
+                return self.request_bluetooth_refresh();
+            }
+            return false;
+        };
+
+        let Some(tx) = &self.bluetooth_tx else {
+            let changed = self.state.bluetooth != BluetoothState::Unavailable;
+            self.state.bluetooth = BluetoothState::Unavailable;
+            return changed;
+        };
+
+        self.bluetooth_generation = self.bluetooth_generation.wrapping_add(1);
+        if tx
+            .send(BluetoothCommand::SetPowered {
+                generation: self.bluetooth_generation,
+                enabled,
+            })
+            .is_err()
+        {
+            eprintln!("Ferron Bluetooth: service channel is unavailable");
+            let changed = self.state.bluetooth != BluetoothState::Unavailable;
+            self.state.bluetooth = BluetoothState::Unavailable;
+            return changed;
+        }
+
+        self.state.bluetooth = BluetoothState::from_status(true, enabled);
+        true
+    }
+    pub fn apply_bluetooth_event(&mut self, event: BluetoothEvent) -> bool {
+        if event.generation != self.bluetooth_generation {
+            return false;
+        }
+        let changed = self.state.bluetooth != event.state;
+        self.state.bluetooth = event.state;
+        changed
     }
     pub fn toggle_layout(&mut self, id: u64) {
         if let Some(previous) = self.state.floating {
@@ -199,7 +362,6 @@ impl Controls {
     }
     pub fn update(&mut self, msg: Update, theme: &mut ThemeKind, focused: Option<u64>) {
         match msg {
-            Update::Bluetooth(value) => self.state.bluetooth = value,
             Update::Quiet(on) => self.state.quiet = on,
             Update::Theme(value) => *theme = value,
             Update::Layout(id, floating) => {
@@ -389,7 +551,10 @@ fn parse_geometry(value: &str) -> io::Result<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Controls, State, ThemeKind, Update, parse_geometry, window_mode};
+    use super::{
+        BluetoothCommand, BluetoothEvent, BluetoothState, Controls, State, ThemeKind, Update,
+        parse_geometry, window_mode,
+    };
 
     #[test]
     fn reads_target_even_when_popup_has_focus() {
@@ -444,5 +609,105 @@ mod tests {
         };
         controls.toggle_record_options();
         assert!(!controls.state.record_options);
+    }
+
+    #[test]
+    fn bluetooth_toggle_sends_power_command_only_for_present_adapters() {
+        let (tx, _) = calloop::channel::channel();
+        let (bt_tx, mut bt_rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut controls = Controls::new(tx).with_bluetooth(bt_tx);
+
+        controls.state.bluetooth = BluetoothState::On;
+        assert!(controls.toggle_bluetooth());
+        assert_eq!(controls.state.bluetooth, BluetoothState::Off);
+        assert_eq!(
+            bt_rx.try_recv(),
+            Ok(BluetoothCommand::SetPowered {
+                generation: 1,
+                enabled: false
+            })
+        );
+
+        assert!(controls.toggle_bluetooth());
+        assert_eq!(controls.state.bluetooth, BluetoothState::On);
+        assert_eq!(
+            bt_rx.try_recv(),
+            Ok(BluetoothCommand::SetPowered {
+                generation: 2,
+                enabled: true
+            })
+        );
+
+        controls.state.bluetooth = BluetoothState::NoAdapter;
+        assert!(!controls.toggle_bluetooth());
+        assert_eq!(controls.state.bluetooth, BluetoothState::NoAdapter);
+        assert!(bt_rx.try_recv().is_err());
+
+        controls.state.bluetooth = BluetoothState::Unavailable;
+        assert!(!controls.toggle_bluetooth());
+        assert_eq!(
+            bt_rx.try_recv(),
+            Ok(BluetoothCommand::Refresh { generation: 3 })
+        );
+
+        controls.state.bluetooth = BluetoothState::Unknown;
+        assert!(!controls.toggle_bluetooth());
+        assert_eq!(
+            bt_rx.try_recv(),
+            Ok(BluetoothCommand::Refresh { generation: 4 })
+        );
+    }
+
+    #[test]
+    fn bluetooth_events_ignore_stale_generations_and_roll_back_failures() {
+        let (tx, _) = calloop::channel::channel();
+        let (bt_tx, mut bt_rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut controls = Controls::new(tx).with_bluetooth(bt_tx);
+
+        controls.state.bluetooth = BluetoothState::Off;
+        assert!(controls.toggle_bluetooth());
+        assert_eq!(controls.state.bluetooth, BluetoothState::On);
+        let Ok(BluetoothCommand::SetPowered { generation, .. }) = bt_rx.try_recv() else {
+            panic!("expected SetPowered command");
+        };
+
+        assert!(!controls.apply_bluetooth_event(BluetoothEvent {
+            generation: generation - 1,
+            state: BluetoothState::Unavailable,
+            error: Some("stale".into()),
+        }));
+        assert_eq!(controls.state.bluetooth, BluetoothState::On);
+
+        assert!(controls.apply_bluetooth_event(BluetoothEvent {
+            generation,
+            state: BluetoothState::Off,
+            error: Some("rejected".into()),
+        }));
+        assert_eq!(controls.state.bluetooth, BluetoothState::Off);
+    }
+
+    #[test]
+    fn bluetooth_toggle_marks_unavailable_when_command_channel_closed() {
+        let (tx, _) = calloop::channel::channel();
+        let (bt_tx, bt_rx) = tokio::sync::mpsc::unbounded_channel();
+        drop(bt_rx);
+        let mut controls = Controls::new(tx).with_bluetooth(bt_tx);
+        controls.state.bluetooth = BluetoothState::Off;
+
+        assert!(controls.toggle_bluetooth());
+        assert_eq!(controls.state.bluetooth, BluetoothState::Unavailable);
+    }
+
+    #[test]
+    fn refresh_requests_bluetooth_status_with_new_generation() {
+        let (tx, _) = calloop::channel::channel();
+        let (bt_tx, mut bt_rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut controls = Controls::new(tx).with_bluetooth(bt_tx);
+
+        controls.refresh();
+        assert_eq!(
+            bt_rx.try_recv(),
+            Ok(BluetoothCommand::Refresh { generation: 1 })
+        );
     }
 }
