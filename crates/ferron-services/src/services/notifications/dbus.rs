@@ -127,12 +127,59 @@ impl Notifications {
         hints: Hints,
         expire_timeout: i32,
     ) -> u32 {
+        self.notify_with_quiet(
+            app_name,
+            replaces_id,
+            app_icon,
+            summary,
+            body,
+            actions,
+            hints,
+            expire_timeout,
+            sound::preference("quiet"),
+        )
+    }
+
+    async fn close_notification(
+        &self,
+        id: u32,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+    ) {
+        if self.close_stored(id) {
+            let _ = emitter.notification_closed(id, REASON_CLOSE_CALL).await;
+        }
+    }
+
+    #[zbus(signal)]
+    async fn action_invoked(emitter: &SignalEmitter<'_>, id: u32, key: &str) -> zbus::Result<()>;
+
+    #[zbus(signal)]
+    async fn notification_closed(
+        emitter: &SignalEmitter<'_>,
+        id: u32,
+        reason: u32,
+    ) -> zbus::Result<()>;
+}
+
+impl Notifications {
+    #[allow(clippy::too_many_arguments)]
+    fn notify_with_quiet(
+        &self,
+        app_name: String,
+        replaces_id: u32,
+        app_icon: String,
+        summary: String,
+        body: String,
+        actions: Vec<String>,
+        hints: Hints,
+        expire_timeout: i32,
+        quiet: bool,
+    ) -> u32 {
         let timeout = match expire_timeout {
             0 => None,
             ms if ms > 0 => Some(Duration::from_millis(ms as u64)),
             _ => Some(DEFAULT_TIMEOUT),
         };
-        let quiet = sound::preference("quiet");
         let suppressed = hints
             .get("suppress-sound")
             .and_then(|v| bool::try_from(v).ok())
@@ -184,24 +231,30 @@ impl Notifications {
                 .or_else(|| icon_from(&hints))
                 .or_else(|| Some(icon::resolve(&app_icon, &app_name)));
         let label = label.to_owned();
+        let default_action = actions.chunks_exact(2).any(|pair| pair[0] == "default");
 
         let id = {
             let mut store = self.store.lock().unwrap();
             let id = store.next_id_for(replaces_id);
-            if quiet {
-                store.remove(id);
-                (self.on_notify)();
-                return id;
-            }
-            store.replace(Notification {
+            let notification = Notification {
                 id,
                 app_name,
                 summary,
                 body,
                 timeout,
                 icon: resolved_icon,
-                default_action: actions.chunks_exact(2).any(|pair| pair[0] == "default"),
-            });
+                default_action,
+            };
+            if quiet {
+                let removed_popup = store.dismiss_popup(id);
+                store.remember_notification(&notification, &label, transient);
+                drop(store);
+                if removed_popup {
+                    (self.on_notify)();
+                }
+                return id;
+            }
+            store.replace(notification);
             store.remember(&label, transient);
             id
         };
@@ -213,27 +266,13 @@ impl Notifications {
         id
     }
 
-    async fn close_notification(
-        &self,
-        id: u32,
-        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
-    ) {
+    fn close_stored(&self, id: u32) -> bool {
         let was_shown = self.store.lock().unwrap().remove(id);
-        (self.on_notify)();
         if was_shown {
-            let _ = emitter.notification_closed(id, REASON_CLOSE_CALL).await;
+            (self.on_notify)();
         }
+        was_shown
     }
-
-    #[zbus(signal)]
-    async fn action_invoked(emitter: &SignalEmitter<'_>, id: u32, key: &str) -> zbus::Result<()>;
-
-    #[zbus(signal)]
-    async fn notification_closed(
-        emitter: &SignalEmitter<'_>,
-        id: u32,
-        reason: u32,
-    ) -> zbus::Result<()>;
 }
 
 /// Starts the D-Bus service thread. The returned sender asks it to emit
@@ -574,5 +613,206 @@ mod tests {
         ));
 
         assert_eq!(store.lock().unwrap().items[0].timeout, None);
+    }
+
+    fn counting_callback() -> (
+        Arc<std::sync::atomic::AtomicUsize>,
+        Arc<dyn Fn() + Send + Sync>,
+    ) {
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counter = calls.clone();
+        let cb: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
+            counter.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        });
+        (calls, cb)
+    }
+
+    #[test]
+    fn quiet_notifications_are_stored_in_history_without_popups_or_wakeups() {
+        let store = shared();
+        store.lock().unwrap().keep_history = true;
+        let (calls, on_notify) = counting_callback();
+        let notifications = Notifications {
+            store: store.clone(),
+            on_notify,
+        };
+
+        let id = notifications.notify_with_quiet(
+            "Chat".into(),
+            0,
+            String::new(),
+            "New message".into(),
+            "Hello there".into(),
+            Vec::new(),
+            Hints::new(),
+            -1,
+            true,
+        );
+
+        let guard = store.lock().unwrap();
+        assert!(guard.items.is_empty());
+        assert_eq!(guard.history.len(), 1);
+        assert_eq!(guard.history[0].id, id);
+        assert_eq!(guard.history[0].sender, "Chat");
+        assert_eq!(guard.history[0].summary, "New message");
+        assert_eq!(guard.history[0].body, "Hello there");
+        assert_eq!(calls.load(std::sync::atomic::Ordering::Relaxed), 0);
+    }
+
+    #[test]
+    fn replacing_a_dnd_notification_updates_history_in_place() {
+        let store = shared();
+        store.lock().unwrap().keep_history = true;
+        let (calls, on_notify) = counting_callback();
+        let notifications = Notifications {
+            store: store.clone(),
+            on_notify,
+        };
+
+        let first = notifications.notify_with_quiet(
+            "Mail".into(),
+            0,
+            String::new(),
+            "First".into(),
+            "Old body".into(),
+            Vec::new(),
+            Hints::new(),
+            -1,
+            true,
+        );
+        let second = notifications.notify_with_quiet(
+            "Other".into(),
+            0,
+            String::new(),
+            "Second".into(),
+            "Other body".into(),
+            Vec::new(),
+            Hints::new(),
+            -1,
+            true,
+        );
+        let replaced = notifications.notify_with_quiet(
+            "Mail".into(),
+            first,
+            String::new(),
+            "Updated".into(),
+            "New body".into(),
+            Vec::new(),
+            Hints::new(),
+            -1,
+            true,
+        );
+
+        assert_eq!(replaced, first);
+        let guard = store.lock().unwrap();
+        assert!(guard.items.is_empty());
+        assert_eq!(guard.history.len(), 2);
+        assert_eq!(guard.history[0].id, first);
+        assert_eq!(guard.history[0].summary, "Updated");
+        assert_eq!(guard.history[0].body, "New body");
+        assert_eq!(guard.history[1].id, second);
+        assert_eq!(calls.load(std::sync::atomic::Ordering::Relaxed), 0);
+    }
+
+    #[test]
+    fn replacing_an_active_popup_during_dnd_dismisses_popup_and_updates_history() {
+        let store = shared();
+        store.lock().unwrap().keep_history = true;
+        let (calls, on_notify) = counting_callback();
+        let notifications = Notifications {
+            store: store.clone(),
+            on_notify,
+        };
+
+        let id = notifications.notify_with_quiet(
+            "Mail".into(),
+            0,
+            String::new(),
+            "Initial".into(),
+            "Before DND".into(),
+            Vec::new(),
+            Hints::new(),
+            -1,
+            false,
+        );
+        assert_eq!(calls.load(std::sync::atomic::Ordering::Relaxed), 1);
+
+        let replaced = notifications.notify_with_quiet(
+            "Mail".into(),
+            id,
+            String::new(),
+            "Replaced".into(),
+            "During DND".into(),
+            Vec::new(),
+            Hints::new(),
+            -1,
+            true,
+        );
+
+        assert_eq!(replaced, id);
+        let guard = store.lock().unwrap();
+        assert!(guard.items.is_empty());
+        assert_eq!(guard.history.len(), 1);
+        assert_eq!(guard.history[0].id, id);
+        assert_eq!(guard.history[0].summary, "Replaced");
+        assert_eq!(guard.history[0].body, "During DND");
+        assert_eq!(calls.load(std::sync::atomic::Ordering::Relaxed), 2);
+    }
+
+    #[test]
+    fn transient_notification_during_dnd_is_not_stored() {
+        let store = shared();
+        store.lock().unwrap().keep_history = true;
+        let (calls, on_notify) = counting_callback();
+        let notifications = Notifications {
+            store: store.clone(),
+            on_notify,
+        };
+
+        notifications.notify_with_quiet(
+            "App".into(),
+            0,
+            String::new(),
+            "Ephemeral".into(),
+            "Skip me".into(),
+            Vec::new(),
+            hints("transient", Variant::Bool(true)),
+            -1,
+            true,
+        );
+
+        let guard = store.lock().unwrap();
+        assert!(guard.items.is_empty());
+        assert!(guard.history.is_empty());
+        assert_eq!(calls.load(std::sync::atomic::Ordering::Relaxed), 0);
+    }
+
+    #[test]
+    fn close_notification_removes_dnd_stored_history_entry() {
+        let store = shared();
+        store.lock().unwrap().keep_history = true;
+        let (calls, on_notify) = counting_callback();
+        let notifications = Notifications {
+            store: store.clone(),
+            on_notify,
+        };
+
+        let id = notifications.notify_with_quiet(
+            "Chat".into(),
+            0,
+            String::new(),
+            "Stored".into(),
+            "Body".into(),
+            Vec::new(),
+            Hints::new(),
+            -1,
+            true,
+        );
+        assert!(!notifications.close_stored(id));
+
+        let guard = store.lock().unwrap();
+        assert!(guard.items.is_empty());
+        assert!(guard.history.is_empty());
+        assert_eq!(calls.load(std::sync::atomic::Ordering::Relaxed), 0);
     }
 }
