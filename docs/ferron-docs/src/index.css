@@ -33,6 +33,16 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
+.hero-wallpaper {
+  min-height: max(75svh, 42rem);
+}
+
+.hero-wallpaper-shade {
+  background:
+    linear-gradient(to top, #0b0d0c 0%, rgba(11, 13, 12, 0.94) 9%, rgba(11, 13, 12, 0.72) 27%, rgba(11, 13, 12, 0.12) 72%, rgba(11, 13, 12, 0.08) 100%),
+    linear-gradient(to right, rgba(7, 9, 8, 0.48) 0%, rgba(7, 9, 8, 0.18) 58%, transparent 100%);
+}
+
 h1,
 h2,
 h3,
@@ -102,5 +112,9 @@ section[id] {
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;
+  }
+
+  .hero-wallpaper img {
+    transition-duration: 0ms;
   }
 }
