@@ -30,6 +30,25 @@ pub struct WifiToggleResult {
     pub result: Result<(), String>,
 }
 
+#[derive(Debug)]
+pub enum WifiActionRequest {
+    Connect {
+        ssid: String,
+        password: Option<String>,
+    },
+    Disconnect {
+        ssid: String,
+        uuid: String,
+    },
+}
+
+#[derive(Debug)]
+pub struct WifiActionResult {
+    pub ssid: String,
+    pub connected: bool,
+    pub result: Result<(), String>,
+}
+
 // --------------------------------------------------
 // Wi-Fi background service
 // Runs inside the shared Tokio runtime.
@@ -151,6 +170,47 @@ pub async fn wifi_toggle_service(
             .send(WifiToggleResult {
                 generation: request.generation,
                 enabled: request.enabled,
+                result,
+            })
+            .is_err()
+        {
+            return;
+        }
+    }
+}
+
+pub async fn wifi_action_service(
+    mut requests: UnboundedReceiver<WifiActionRequest>,
+    results: Sender<WifiActionResult>,
+) {
+    while let Some(request) = requests.recv().await {
+        let (ssid, connected, result) = match request {
+            WifiActionRequest::Connect { ssid, password } => {
+                let res = match WifiClient::connect().await {
+                    Ok(client) => client
+                        .connect_network(&ssid, password.as_deref(), None)
+                        .await
+                        .map_err(|error| error.to_string()),
+                    Err(error) => Err(error.to_string()),
+                };
+                (ssid, true, res)
+            }
+            WifiActionRequest::Disconnect { ssid, uuid } => {
+                let res = match WifiClient::connect().await {
+                    Ok(client) => client
+                        .disconnect_wifi(&uuid)
+                        .await
+                        .map_err(|error| error.to_string()),
+                    Err(error) => Err(error.to_string()),
+                };
+                (ssid, false, res)
+            }
+        };
+
+        if results
+            .send(WifiActionResult {
+                ssid,
+                connected,
                 result,
             })
             .is_err()

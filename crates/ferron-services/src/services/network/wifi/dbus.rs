@@ -146,6 +146,14 @@ impl WifiService {
         Ok(())
     }
 
+    async fn disconnect_wifi(&self, uuid: String) -> zbus::fdo::Result<()> {
+        self.manager
+            .disconnect_wifi(&uuid)
+            .await
+            .map_err(|error| zbus::fdo::Error::Failed(error.to_string()))?;
+        Ok(())
+    }
+
     async fn forget_wifi(&self, uuid: String) -> zbus::fdo::Result<()> {
         self.manager
             .forget_wifi(&uuid)

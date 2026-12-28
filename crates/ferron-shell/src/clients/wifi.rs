@@ -249,6 +249,17 @@ impl WifiClient {
         .await
     }
 
+    pub async fn disconnect_wifi(&self, uuid: &str) -> ServiceResult<()> {
+        let proxy = self.proxy().await?;
+
+        with_timeout(REQUEST_TIMEOUT, async {
+            let _: () = proxy.call("DisconnectWifi", &(uuid,)).await?;
+
+            Ok(())
+        })
+        .await
+    }
+
     pub async fn forget_wifi(&self, uuid: &str) -> ServiceResult<()> {
         let proxy = self.proxy().await?;
 
