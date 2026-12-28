@@ -636,3 +636,199 @@ fn focus_on_type_in_overview() {
     key released: 16
     ");
 }
+
+#[test]
+fn dock_autohide_resizes_tiled_and_floating_windows_to_bottom() {
+    use niri_ipc::PositionChange;
+
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+
+    // Top bar reserving 28px at the top edge.
+    let topbar = f.client(id).create_layer(None, Layer::Top, "ferron-shell");
+    let topbar_surface = topbar.surface.clone();
+    topbar.set_configure_props(LayerConfigureProps {
+        anchor: Some(Anchor::Left | Anchor::Right | Anchor::Top),
+        size: Some((0, 28)),
+        exclusive_zone: Some(28),
+        ..Default::default()
+    });
+    topbar.commit();
+    f.roundtrip(id);
+    let topbar = f.client(id).layer(&topbar_surface);
+    topbar.attach_new_buffer();
+    topbar.set_size(1920, 28);
+    topbar.ack_last_and_commit();
+    f.double_roundtrip(id);
+
+    // Dock in always-visible mode reserving 72px at the bottom edge.
+    let dock = f.client(id).create_layer(None, Layer::Top, "ferron-dock");
+    let dock_surface = dock.surface.clone();
+    dock.set_configure_props(LayerConfigureProps {
+        anchor: Some(Anchor::Bottom),
+        size: Some((372, 124)),
+        exclusive_zone: Some(72),
+        ..Default::default()
+    });
+    dock.commit();
+    f.roundtrip(id);
+    let dock = f.client(id).layer(&dock_surface);
+    dock.attach_new_buffer();
+    dock.set_size(372, 124);
+    dock.ack_last_and_commit();
+    f.double_roundtrip(id);
+
+    // 1. Open a floating window filling the full working height above the dock (980px).
+    let float_full = f.client(id).create_window();
+    let float_full_surface = float_full.surface.clone();
+    float_full.commit();
+    f.roundtrip(id);
+    let float_full = f.client(id).window(&float_full_surface);
+    float_full.attach_new_buffer();
+    float_full.set_size(900, 980);
+    float_full.ack_last_and_commit();
+    f.double_roundtrip(id);
+    // Ensure it sits flush with the top of the working area (y=28) so its bottom is at 1008.
+    f.ferron().layout.move_floating_window(
+        None,
+        PositionChange::SetFixed(100.),
+        PositionChange::SetFixed(0.),
+        false,
+    );
+    f.double_roundtrip(id);
+
+    // 2. Open a small centered floating dialog (not touching the dock).
+    let float_small = f.client(id).create_window();
+    let float_small_surface = float_small.surface.clone();
+    float_small.commit();
+    f.roundtrip(id);
+    let float_small = f.client(id).window(&float_small_surface);
+    float_small.attach_new_buffer();
+    float_small.set_size(400, 300);
+    float_small.ack_last_and_commit();
+    f.double_roundtrip(id);
+
+    // 3. Open a tiled window on the same workspace.
+    let tiled = f.client(id).create_window();
+    let tiled_surface = tiled.surface.clone();
+    tiled.commit();
+    f.roundtrip(id);
+    let tiled = f.client(id).window(&tiled_surface);
+    tiled.attach_new_buffer();
+    tiled.set_size(800, 900);
+    tiled.ack_last_and_commit();
+    f.double_roundtrip(id);
+    f.ferron().layout.toggle_window_floating(None);
+    f.double_roundtrip(id);
+
+    let tiled_before_h = f
+        .client(id)
+        .window(&tiled_surface)
+        .recent_configures()
+        .last()
+        .unwrap()
+        .size
+        .1;
+    let tiled = f.client(id).window(&tiled_surface);
+    tiled.attach_new_buffer();
+    tiled.set_size(900, tiled_before_h.max(1) as u16);
+    tiled.ack_last_and_commit();
+    f.double_roundtrip(id);
+
+    // Clear configure queues before toggling dock auto-hide.
+    let _ = f
+        .client(id)
+        .window(&float_full_surface)
+        .format_recent_configures();
+    let _ = f
+        .client(id)
+        .window(&float_small_surface)
+        .format_recent_configures();
+    let _ = f
+        .client(id)
+        .window(&tiled_surface)
+        .format_recent_configures();
+
+    // Switch dock from always-visible to auto-hide (exclusive_zone: 72 -> -1).
+    let dock = f.client(id).layer(&dock_surface);
+    dock.set_configure_props(LayerConfigureProps {
+        anchor: Some(Anchor::Bottom | Anchor::Left | Anchor::Right),
+        size: Some((0, 2)),
+        exclusive_zone: Some(-1),
+        ..Default::default()
+    });
+    dock.attach_new_buffer();
+    dock.set_size(1920, 2);
+    dock.commit();
+    f.double_roundtrip(id);
+
+    // Tiled window should grow by 72px to reach the bottom of the screen.
+    let tiled_after_h = f
+        .client(id)
+        .window(&tiled_surface)
+        .recent_configures()
+        .last()
+        .expect("tiled window should receive configure when dock switches to auto-hide")
+        .size
+        .1;
+    assert_eq!(tiled_after_h, tiled_before_h + 72);
+
+    // Full-height floating window sitting above the dock should also grow by 72px.
+    let float_full_after_h = f
+        .client(id)
+        .window(&float_full_surface)
+        .recent_configures()
+        .last()
+        .expect("bottom-aligned floating window should resize when dock switches to auto-hide")
+        .size
+        .1;
+    assert_eq!(float_full_after_h, 980 + 72);
+
+    // Small dialog not touching the dock should keep its height.
+    let small_configures: Vec<_> = f
+        .client(id)
+        .window(&float_small_surface)
+        .recent_configures()
+        .cloned()
+        .collect();
+    assert!(
+        small_configures
+            .iter()
+            .all(|c| c.size.1 == 0 || c.size.1 == 300),
+        "small floating dialog not touching the dock should keep its height: {small_configures:?}"
+    );
+
+    let float_full = f.client(id).window(&float_full_surface);
+    float_full.attach_new_buffer();
+    float_full.set_size(900, float_full_after_h as u16);
+    float_full.ack_last_and_commit();
+    f.double_roundtrip(id);
+
+    // Switching back from auto-hide to always-visible shrinks the window back above the dock.
+    let _ = f
+        .client(id)
+        .window(&float_full_surface)
+        .format_recent_configures();
+    let dock = f.client(id).layer(&dock_surface);
+    dock.set_configure_props(LayerConfigureProps {
+        anchor: Some(Anchor::Bottom),
+        size: Some((372, 124)),
+        exclusive_zone: Some(72),
+        ..Default::default()
+    });
+    dock.attach_new_buffer();
+    dock.set_size(372, 124);
+    dock.commit();
+    f.double_roundtrip(id);
+
+    let float_full_restored_h = f
+        .client(id)
+        .window(&float_full_surface)
+        .recent_configures()
+        .last()
+        .expect("floating window should shrink back when always-visible dock returns")
+        .size
+        .1;
+    assert_eq!(float_full_restored_h, 980);
+}
