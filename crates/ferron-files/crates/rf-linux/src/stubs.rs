@@ -285,7 +285,7 @@ pub mod default_fm {
     }
 
     // The default file manager on Linux is the program of `inode/directory` in mimeapps.list, set with `xdg-mime` (issue 2).
-    pub const DESKTOP_ID: &str = "com.rustyfiles.linux.desktop";
+    pub const DESKTOP_ID: &str = "rustyfiles.desktop";
 
     fn query() -> Option<String> {
         let out = std::process::Command::new("xdg-mime").args(["query", "default", "inode/directory"]).output().ok()?;
@@ -303,7 +303,7 @@ pub mod default_fm {
     /// The desktop entry, written for this user when no package installed one (a build run from its folder).
     pub fn entry_text(exe: &str) -> String {
         format!(
-            "[Desktop Entry]\nType=Application\nName=RustyFiles\nGenericName=File Manager\nExec=\"{exe}\" %U\nIcon=rustyfiles\nTerminal=false\nCategories=System;FileTools;FileManager;Utility;Core;\nMimeType=inode/directory;\nStartupWMClass=com.rustyfiles.linux\n"
+            "[Desktop Entry]\nType=Application\nName=Ferron Files\nGenericName=File Manager\nExec=\"{exe}\" %U\nIcon=rustyfiles\nTerminal=false\nCategories=System;FileTools;FileManager;Utility;Core;\nMimeType=inode/directory;\nStartupWMClass=com.rustyfiles.linux\n"
         )
     }
 
@@ -321,7 +321,7 @@ pub mod default_fm {
             .map_err(|e| anyhow::anyhow!("xdg-mime (xdg-utils) could not be started: {e}"))?
             .success();
         anyhow::ensure!(ok, "xdg-mime could not set the default file manager");
-        let _ = crate::dbus::filemanager1::install_service(launch);
+        crate::dbus::filemanager1::install_service(launch)?;
         crate::dbus::filemanager1::sync_registration(true);
         Ok(())
     }

@@ -567,7 +567,8 @@ pub mod filemanager1 {
 
     pub const BUS_NAME: &str = "org.freedesktop.FileManager1";
     pub const OBJECT_PATH: &str = "/org/freedesktop/FileManager1";
-    pub const SERVICE_FILE: &str = "org.rustyfiles.FileManager1.service";
+    pub const SERVICE_FILE: &str = "org.freedesktop.FileManager1.service";
+    const LEGACY_SERVICE_FILE: &str = "org.rustyfiles.FileManager1.service";
 
     const NAME_FLAG_ALLOW_REPLACEMENT: u32 = 0x1;
     const NAME_FLAG_REPLACE_EXISTING: u32 = 0x2;
@@ -648,12 +649,23 @@ pub mod filemanager1 {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
         }
-        std::fs::write(path, service_text(exe))
+        std::fs::write(path, service_text(exe))?;
+        if let Some(dir) = dirs::data_dir() {
+            match std::fs::remove_file(dir.join("dbus-1").join("services").join(LEGACY_SERVICE_FILE)) {
+                Ok(()) => {}
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(())
     }
 
     pub fn remove_service() {
         if let Some(path) = service_path() {
             let _ = std::fs::remove_file(path);
+        }
+        if let Some(dir) = dirs::data_dir() {
+            let _ = std::fs::remove_file(dir.join("dbus-1").join("services").join(LEGACY_SERVICE_FILE));
         }
     }
 
@@ -766,6 +778,17 @@ pub mod filemanager1 {
         let handler: Handler = Arc::new(handler);
         let forced = std::env::var_os("RUSTYFILES_DBUS_FILEMANAGER1").is_some();
         let is_default = !forced && is_current_default();
+        if is_default {
+            match std::env::current_exe() {
+                Ok(exe) => {
+                    let launch = crate::package::launch_path(&exe);
+                    if let Err(e) = install_service(&launch.display().to_string()) {
+                        log::warn!("FileManager1 activation service could not be installed: {e}");
+                    }
+                }
+                Err(e) => log::warn!("FileManager1 activation service executable is unavailable: {e}"),
+            }
+        }
         let serve_now = reconcile_service(forced, is_default, service_path().as_deref());
         let mut st = control().lock().unwrap_or_else(|e| e.into_inner());
         st.handler = Some(handler);
@@ -1126,9 +1149,10 @@ mod tests {
             filemanager1::service_text("/home/u/My Apps/rustyfiles.AppImage"),
             "[D-BUS Service]\nName=org.freedesktop.FileManager1\nExec=\"/home/u/My Apps/rustyfiles.AppImage\" --no-window\n"
         );
-        let mimeapps = "[Added Associations]\ninode/directory=other.desktop;\n[Default Applications]\ninode/directory=com.rustyfiles.linux.desktop;org.kde.dolphin.desktop;\n";
-        assert_eq!(filemanager1::parse_default_dir_handler(mimeapps).as_deref(), Some("com.rustyfiles.linux.desktop"));
-        assert_eq!(filemanager1::parse_default_dir_handler("[Added Associations]\ninode/directory=com.rustyfiles.linux.desktop;\n"), None);
+        assert_eq!(filemanager1::SERVICE_FILE, "org.freedesktop.FileManager1.service");
+        let mimeapps = "[Added Associations]\ninode/directory=other.desktop;\n[Default Applications]\ninode/directory=rustyfiles.desktop;org.kde.dolphin.desktop;\n";
+        assert_eq!(filemanager1::parse_default_dir_handler(mimeapps).as_deref(), Some("rustyfiles.desktop"));
+        assert_eq!(filemanager1::parse_default_dir_handler("[Added Associations]\ninode/directory=rustyfiles.desktop;\n"), None);
     }
 
     #[test]
@@ -1138,12 +1162,12 @@ mod tests {
         let cfg = dir.join("config");
         let data = dir.join("data");
         std::fs::create_dir_all(&cfg).unwrap();
-        let service = data.join("dbus-1/services/org.rustyfiles.FileManager1.service");
+        let service = data.join("dbus-1/services/org.freedesktop.FileManager1.service");
         std::fs::create_dir_all(service.parent().unwrap()).unwrap();
         std::fs::write(&service, filemanager1::service_text("/usr/bin/rustyfiles")).unwrap();
 
         // While RustyFiles is the default, serving stays active and the service file remains.
-        std::fs::write(cfg.join("mimeapps.list"), "[Default Applications]\ninode/directory=com.rustyfiles.linux.desktop;\n").unwrap();
+        std::fs::write(cfg.join("mimeapps.list"), "[Default Applications]\ninode/directory=rustyfiles.desktop;\n").unwrap();
         let is_default = filemanager1::default_dir_handler_in(Some(&cfg), Some(&data), "KDE", "", "").as_deref()
             == Some(crate::default_fm::DESKTOP_ID);
         assert!(filemanager1::reconcile_service(false, is_default, Some(&service)));

@@ -120,14 +120,19 @@ mod tests {
 
     #[test]
     fn default_fm_off_removes_only_our_name() {
-        let ours = "[Default Applications]\ninode/directory=com.rustyfiles.linux.desktop\ntext/plain=nvim.desktop\n";
+        let ours = "[Default Applications]\ninode/directory=rustyfiles.desktop\ntext/plain=nvim.desktop\n";
         assert_eq!(default_fm::without_us(ours), "[Default Applications]\ntext/plain=nvim.desktop\n");
-        let shared = "[Default Applications]\ninode/directory=com.rustyfiles.linux.desktop;thunar.desktop;\n";
+        let shared = "[Default Applications]\ninode/directory=rustyfiles.desktop;thunar.desktop;\n";
         assert_eq!(default_fm::without_us(shared), "[Default Applications]\ninode/directory=thunar.desktop;\n");
         let other = "[Default Applications]\ninode/directory=thunar.desktop\n";
         assert_eq!(default_fm::without_us(other), other);
         let entry = default_fm::entry_text("/usr/bin/rustyfiles");
-        assert!(entry.contains("MimeType=inode/directory;") && entry.contains("Exec=\"/usr/bin/rustyfiles\" %U"));
+        let packaged_entry = include_str!("../../../packaging/linux/rustyfiles.desktop");
+        assert!(entry.contains("Name=Ferron Files")
+            && entry.contains("MimeType=inode/directory;")
+            && entry.contains("Exec=\"/usr/bin/rustyfiles\" %U"));
+        assert!(packaged_entry.contains("MimeType=inode/directory;"));
+        assert_eq!(default_fm::DESKTOP_ID, "rustyfiles.desktop");
     }
 
     #[test]
