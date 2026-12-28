@@ -1,0 +1,4 @@
+[D-BUS Service]
+Name=org.freedesktop.impl.portal.desktop.ferron
+Exec=/usr/bin/false
+SystemdService=ferron-portal.service

@@ -20,6 +20,8 @@ fn main() {
     if args.iter().any(|arg| arg == "--launcher") {
         if args.iter().any(|arg| arg == "--clipboard") {
             ferron_shell::launcher::run_clipboard();
+        } else if args.iter().any(|arg| arg == "--applications") {
+            ferron_shell::launcher::run_applications();
         } else {
             ferron_shell::launcher::run();
         }

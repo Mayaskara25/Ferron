@@ -386,7 +386,7 @@ impl Apps {
             return window_action(id, self.can_minimize && !cycle && self.focused == Some(id));
         }
         if entry.launcher {
-            spawn_command("ferron-shell", &["--launcher"]);
+            spawn_command("ferron-shell", &["--launcher", "--applications"]);
         } else if let Some(desktop_id) = &entry.desktop_id {
             spawn_application(desktop_id.clone());
         } else {

@@ -1,0 +1,9 @@
+[Unit]
+Description=Ferron Files folder and file selection requests
+PartOf=graphical-session.target
+
+[Service]
+Type=dbus
+BusName=org.freedesktop.FileManager1
+Environment=RUSTYFILES_MULTI_INSTANCE=1 RUSTYFILES_DBUS_FILEMANAGER1=1
+ExecStart=%h/.local/bin/rustyfiles --no-window

@@ -1106,6 +1106,10 @@ pub fn run() {
     run_with_mode(None);
 }
 
+pub fn run_applications() {
+    run_with_mode(Some(Kind::Application));
+}
+
 pub fn run_clipboard() {
     run_with_mode(Some(Kind::Clipboard));
 }

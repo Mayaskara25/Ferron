@@ -21,6 +21,7 @@ data=${XDG_DATA_HOME:-$HOME/.local/share}
 user_config=$config/ferron/config.kdl
 units=$config/systemd/user
 backup_suffix=.ferron-backup
+files_dst=$data/dbus-1/services/org.freedesktop.FileManager1.service
 
 backup_if_foreign() {
     local src=$1 target=$2 marker=${3:-}
@@ -73,6 +74,12 @@ if [[ ${1:-} == --uninstall ]]; then
     if [[ -e $prefix$units/oo7-daemon.service$backup_suffix ]] \
         || grep -qsF '%h/.local/bin/oo7-daemon' "$prefix$units/oo7-daemon.service" 2>/dev/null; then
         restore_or_remove "$prefix$units/oo7-daemon.service"
+    fi
+    if grep -qsFx 'SystemdService=ferron-files.service' "$prefix$files_dst"; then
+        restore_or_remove "$prefix$files_dst"
+    fi
+    if grep -qsFx 'BusName=org.freedesktop.FileManager1' "$prefix$units/ferron-files.service"; then
+        restore_or_remove "$prefix$units/ferron-files.service"
     fi
     restore_or_remove "$prefix$data/dbus-1/services/org.freedesktop.Notifications.service"
     restore_or_remove "$prefix$data/applications/ferron-settings-cpui.desktop"
@@ -163,6 +170,13 @@ notif_src=crates/ferron-shell/notifications/data/org.freedesktop.Notifications.s
 notif_dst=$data/dbus-1/services/org.freedesktop.Notifications.service
 backup_if_foreign "$notif_src" "$prefix$notif_dst" 'ferron-shell'
 user_file 644 "$notif_src" "$notif_dst"
+# Browser "Show in folder" calls use D-Bus independently of the MIME handler.
+if [[ -x $prefix$HOME/.local/bin/rustyfiles ]] && grep -qsE '^inode/directory=rustyfiles[.]desktop(;|$)' "$prefix$config/mimeapps.list"; then
+    backup_if_foreign "$res/ferron-files.service" "$prefix$units/ferron-files.service"
+    backup_if_foreign "$res/org.freedesktop.FileManager1.service" "$prefix$files_dst"
+    user_file 644 "$res/ferron-files.service" "$units/ferron-files.service"
+    user_file 644 "$res/org.freedesktop.FileManager1.service" "$files_dst"
+fi
 sed \
     -e 's|/usr/bin/stasis|%h/.local/bin/stasis|g' \
     -e 's|^PartOf=graphical-session\.target$|PartOf=graphical-session.target ferron-desktop.target|' \

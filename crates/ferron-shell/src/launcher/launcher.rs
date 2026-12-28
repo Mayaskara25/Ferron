@@ -104,7 +104,7 @@ pub struct ClipboardView<'a> {
 
 pub fn layout(mode: Option<Kind>) -> (usize, usize) {
     match mode {
-        Some(Kind::Application) => (5, 3),
+        Some(Kind::Application) => (5, 5),
         Some(Kind::Clipboard) => (1, MAX_VISIBLE_RESULTS - 1),
         _ => (1, MAX_VISIBLE_RESULTS),
     }
@@ -225,8 +225,9 @@ pub fn draw(
     };
     let target_h = panel_h;
     let panel_h = animation.map_or(target_h, |a| a.advance(target_h, Instant::now()));
+    let max_rows = if grid { rows * 2 } else { MAX_VISIBLE_RESULTS };
     let max_panel_h =
-        ((RESULTS_PADDING * 2 + RESULTS_ROW_HEIGHT * MAX_VISIBLE_RESULTS as i32) as f32 * scale)
+        ((RESULTS_PADDING * 2 + RESULTS_ROW_HEIGHT * max_rows as i32) as f32 * scale)
             .round() as i32;
     // Keep the search header vertically anchored so typing never shifts the input bar.
     let y = ((cv.h - (bar_h + max_panel_h)) / 2).max((24.0 * scale).round() as i32);
@@ -1109,8 +1110,8 @@ mod tests {
             0,
             true,
             0.,
-            &vec![item; 16],
-            15,
+            &vec![item; 30],
+            29,
             None,
             false,
             None,
@@ -1122,9 +1123,9 @@ mod tests {
             1.,
             None,
         );
-        assert_eq!(hits.len(), 11);
+        assert_eq!(hits.len(), 25);
         assert_eq!(hits[0].0.w * 5, INITIAL_BAR_WIDTH - 2 * RESULTS_PADDING);
-        assert!(matches!(hits.last().unwrap().1, Hit::Item(15)));
+        assert!(matches!(hits.last().unwrap().1, Hit::Item(29)));
         assert_eq!(hits[0].0.y, hits[4].0.y);
         assert!(hits[5].0.y > hits[4].0.y);
     }

@@ -1,0 +1,9 @@
+[Unit]
+Description=Ferron Files folder chooser
+PartOf=graphical-session.target
+After=graphical-session-pre.target
+
+[Service]
+Type=dbus
+BusName=org.freedesktop.impl.portal.desktop.ferron
+ExecStart=%h/.local/libexec/ferron-portal/ferron-portal.py

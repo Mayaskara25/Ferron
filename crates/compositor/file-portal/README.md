@@ -1,0 +1,31 @@
+# Ferron folder chooser
+
+Applications such as VS Code use the desktop portal to select a folder.
+FileManager1 handles the separate Show in Folder action.
+
+Run these commands in a Ferron session from the repository root. This uses the
+Ferron Files build dependencies, Python 3 with PyGObject, the desktop portal
+interface XML files and the GTK portal.
+
+```sh
+crates/compositor/file-portal/build.sh
+crates/compositor/file-portal/install.sh
+```
+
+The build stages the committed Ferron Files source under target and enables the
+picker workspace in a dedicated binary. The usual file manager is unchanged.
+The user service launches a fresh picker for each directory request. Only a
+confirmed selection returns local folder URIs. Closing the window cancels
+the request. File open, save, and requests with extra choice controls pass
+through to GTK. Apps using their own dialogs bypass the desktop portal.
+
+The installer preserves the other portal preferences, links the installed
+system providers into the broker's descriptor directory, and adds a floating
+window rule. Rerun the installer after adding a system portal provider.
+Restarting the broker can interrupt open dialogs and screencasts.
+
+To revert, restore the previous ferron-portals.conf from its .before-ferron
+backup or remove the generated configuration if it was new. Remove the
+ferron-chooser.conf drop-in for xdg-desktop-portal.service, reload the user
+manager and restart xdg-desktop-portal.service. The helper is D-Bus activated
+and does not need to be enabled at login.
