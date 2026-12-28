@@ -1,10 +1,14 @@
 Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
-Upstream-Name: rustyfiles
-Upstream-Contact: gelenmedya <https://github.com/gelenmedya/rustyfiles>
-Source: https://github.com/gelenmedya/rustyfiles
+Upstream-Name: ferron-files
+Upstream-Contact: Jeganathan <https://github.com/jeganxthan/Ferron-Files>
+Source: https://github.com/jeganxthan/Ferron-Files
+Comment: Ferron Files is derived from RustyFiles, originally developed
+ by Özer Güzel (gelenmedya).
+ Original source: https://github.com/gelenmedya/rustyfiles
 
 Files: *
 Copyright: 2026 Özer Güzel (gelenmedya)
+           2026 Jeganathan (jeganxthan), Ferron Files modifications
 License: MIT
 
 License: MIT
