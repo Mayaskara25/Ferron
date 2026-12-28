@@ -76,6 +76,11 @@ export default function Configuration() {
           actions. Use <code className="font-mono text-ink">spawn</code> to launch an application, or
           one of the built-in compositor actions to move focus and windows.
         </p>
+        <p>
+          Ferron opens Alacritty as its terminal. On first install, it adds a matte-black Alacritty
+          profile and labels its application-menu entry <strong>Terminal</strong> with the Ferron
+          terminal icon. Existing Alacritty configuration files are left untouched.
+        </p>
         <CodeBlock label="config.kdl">{`binds {
     Mod+T { spawn "alacritty"; }
     Mod+D { spawn "fuzzel"; }

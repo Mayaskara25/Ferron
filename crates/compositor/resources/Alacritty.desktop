@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Terminal
+GenericName=Ferron Terminal
+Comment=Open the Ferron terminal
+TryExec=alacritty
+Exec=alacritty
+Icon=ferron-terminal
+Terminal=false
+Categories=System;TerminalEmulator;
+StartupNotify=true
+StartupWMClass=Alacritty

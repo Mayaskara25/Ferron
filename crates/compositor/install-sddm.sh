@@ -77,6 +77,11 @@ if [[ ${1:-} == --uninstall ]]; then
     restore_or_remove "$prefix$data/dbus-1/services/org.freedesktop.Notifications.service"
     restore_or_remove "$prefix$data/applications/ferron-settings-cpui.desktop"
     restore_or_remove "$prefix$data/icons/hicolor/128x128/apps/ferron-settings.png"
+    restore_or_remove "$prefix$data/applications/Alacritty.desktop"
+    restore_or_remove "$prefix$data/icons/hicolor/128x128/apps/ferron-terminal.png"
+    if command -v update-desktop-database >/dev/null && [[ -d $prefix$data/applications ]]; then
+        update-desktop-database "$prefix$data/applications"
+    fi
 
     "${admin[@]}" rm -f -- \
         "$prefix/usr/local/bin/ferron" \
@@ -124,7 +129,9 @@ settings=crates/ferron-settings
 "$bin" validate -c "$res/default-config.kdl"
 if [[ -f $user_config ]]; then "$bin" validate -c "$user_config"; fi
 sh -n "$res/ferron-session"
-if command -v desktop-file-validate >/dev/null; then desktop-file-validate "$res/ferron.desktop"; fi
+if command -v desktop-file-validate >/dev/null; then
+    desktop-file-validate "$res/ferron.desktop" "$res/Alacritty.desktop"
+fi
 if [[ ${1:-} == --build-only ]]; then exit 0; fi
 
 admin=()
@@ -185,6 +192,16 @@ settings_icon="crates/ferron-themes/assets/icons/System Preferences.png"
 settings_icon_dest="$data/icons/hicolor/128x128/apps/ferron-settings.png"
 backup_if_foreign "$settings_icon" "$prefix$settings_icon_dest"
 user_file 644 "$settings_icon" "$settings_icon_dest"
+terminal_desktop="$data/applications/Alacritty.desktop"
+backup_if_foreign "$res/Alacritty.desktop" "$prefix$terminal_desktop"
+user_file 644 "$res/Alacritty.desktop" "$terminal_desktop"
+terminal_icon="crates/ferron-themes/assets/icons/Terminal.png"
+terminal_icon_dest="$data/icons/hicolor/128x128/apps/ferron-terminal.png"
+backup_if_foreign "$terminal_icon" "$prefix$terminal_icon_dest"
+user_file 644 "$terminal_icon" "$terminal_icon_dest"
+if command -v update-desktop-database >/dev/null; then
+    update-desktop-database "$prefix$data/applications"
+fi
 if [[ ! -f $prefix$user_config ]]; then
     user_file 644 "$res/default-config.kdl" "$user_config"
 elif grep -qx 'spawn-at-startup "waybar"' "$prefix$user_config"; then
@@ -192,6 +209,10 @@ elif grep -qx 'spawn-at-startup "waybar"' "$prefix$user_config"; then
         cp -a -- "$prefix$user_config" "$prefix$user_config.before-shell"
     fi
     sed -i --follow-symlinks 's/^spawn-at-startup "waybar"$/\/\/ The Ferron session starts the shell bar./' "$prefix$user_config"
+fi
+alacritty_config="$config/alacritty/alacritty.toml"
+if [[ ! -f $prefix$alacritty_config ]]; then
+    user_file 644 "$res/alacritty.toml" "$alacritty_config"
 fi
 
 put 755 "$bin" /usr/local/bin/ferron
