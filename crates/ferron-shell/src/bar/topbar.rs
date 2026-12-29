@@ -146,6 +146,29 @@ pub fn menu_anchor_logical_x(
     .map(|(_, rect)| ((rect.x as f32 / scale.max(1.0)).round() as i32 - 8).max(4))
 }
 
+pub fn wifi_anchor_logical_x(
+    bar_width: i32,
+    bar_height: i32,
+    fonts: &mut Fonts,
+    battery_info: Option<&BatteryInfo>,
+    popup_width: i32,
+    scale: f32,
+) -> i32 {
+    let physical_width = (bar_width as f32 * scale).round() as i32;
+    let physical_height = (bar_height as f32 * scale).round() as i32;
+    let clock_width = clock::measure(fonts, scale);
+    let battery_width = battery::content_width(fonts, battery_info, scale);
+    let (wifi_bounds, _, _) = right_item_bounds(
+        physical_width,
+        physical_height,
+        clock_width,
+        battery_width,
+        scale,
+    );
+    let center = (wifi_bounds.x + wifi_bounds.w / 2) as f32 / scale.max(1.0);
+    (center.round() as i32 - popup_width / 2).clamp(4, (bar_width - popup_width).max(4))
+}
+
 pub fn battery_anchor_logical_x(
     bar_width: i32,
     bar_height: i32,
@@ -442,6 +465,40 @@ mod tests {
 
             // Unknown is not the same as missing.
             assert!(battery::content_width(&mut fonts, None, scale) > 0);
+        }
+    }
+
+    #[test]
+    fn wifi_popup_centers_under_wifi_icon() {
+        let bar_width = 1920;
+        let bar_height = BAR_HEIGHT as i32;
+        let popup_width = 300;
+
+        for scale in [1.0, 1.25, 1.5] {
+            let mut fonts = Fonts::new();
+            let physical_width = (bar_width as f32 * scale).round() as i32;
+            let physical_height = (bar_height as f32 * scale).round() as i32;
+            let clock_width = clock::measure(&mut fonts, scale);
+            let battery_width = battery::content_width(&mut fonts, None, scale);
+            let (wifi_bounds, _, _) = right_item_bounds(
+                physical_width,
+                physical_height,
+                clock_width,
+                battery_width,
+                scale,
+            );
+            let expected_center =
+                ((wifi_bounds.x + wifi_bounds.w / 2) as f32 / scale).round() as i32;
+            let popup_x = wifi_anchor_logical_x(
+                bar_width,
+                bar_height,
+                &mut fonts,
+                None,
+                popup_width,
+                scale,
+            );
+
+            assert_eq!(popup_x + popup_width / 2, expected_center);
         }
     }
 

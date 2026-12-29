@@ -40,17 +40,19 @@ fn main() {
     let (theme_tx, theme_rx) = calloop::channel::channel();
 
     let (wifi_toggle_result_tx, wifi_toggle_result_rx) = calloop::channel::channel();
+    let (wifi_action_result_tx, wifi_action_result_rx) = calloop::channel::channel();
     let (bluetooth_result_tx, bluetooth_result_rx) = calloop::channel::channel();
 
     let (control_result_tx, control_result_rx) = calloop::channel::channel();
     let (media_tx, media_rx) = calloop::channel::channel();
 
-    let (wifi_toggle_tx, bluetooth_tx, control_tx, media_control_tx) =
+    let (wifi_toggle_tx, wifi_action_tx, bluetooth_tx, control_tx, media_control_tx) =
         spawn_listener::spawn_system_services(
             battery_tx,
             wifi_tx,
             ethernet_tx,
             wifi_toggle_result_tx,
+            wifi_action_result_tx,
             bluetooth_result_tx,
             control_result_tx,
             media_tx,
@@ -72,6 +74,8 @@ fn main() {
         ethernet_rx,
         wifi_toggle_tx,
         wifi_toggle_result_rx,
+        wifi_action_tx,
+        wifi_action_result_rx,
         bluetooth_tx,
         bluetooth_result_rx,
         control_tx,

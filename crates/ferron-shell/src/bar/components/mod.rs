@@ -7,4 +7,5 @@ pub mod settings;
 pub mod settings_control;
 pub mod utils;
 pub mod wifi;
+pub mod wifi_menu;
 pub mod quick;

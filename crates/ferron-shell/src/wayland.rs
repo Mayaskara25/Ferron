@@ -55,8 +55,10 @@ use crate::bar::components::media::{MediaArtwork, MediaRequest, MediaUpdate};
 use crate::bar::components::settings_control::{
     ControlChange, ControlRequest, ControlResult, ControlValue,
 };
-use crate::bar::components::wifi::{WifiInfo, WifiToggleRequest, WifiToggleResult};
-use crate::bar::components::{quick, settings};
+use crate::bar::components::wifi::{
+    WifiActionRequest, WifiActionResult, WifiInfo, WifiToggleRequest, WifiToggleResult,
+};
+use crate::bar::components::{quick, settings, wifi_menu};
 use crate::bar::global_menu::{self, GlobalMenuSnapshot, MenuItem};
 use crate::bar::menu_popup::{self, PopupHit};
 use crate::bar::topbar::{self, BAR_HEIGHT, HoverTarget};
@@ -118,6 +120,7 @@ enum PopupKind {
     Center,
     GlobalMenu,
     Tray,
+    Wifi,
     Battery,
     Settings,
 }
@@ -151,8 +154,10 @@ pub struct ShellApp {
     pub wifi: Option<WifiInfo>,
     ethernet: bool,
     wifi_toggle_tx: tokio::sync::mpsc::UnboundedSender<WifiToggleRequest>,
+    wifi_action_tx: tokio::sync::mpsc::UnboundedSender<WifiActionRequest>,
     wifi_toggle_generation: u64,
     wifi_enabled_override: Option<bool>,
+    wifi_menu: wifi_menu::WifiMenuState,
     quick: quick::Controls,
     pub menu: GlobalMenuSnapshot,
     dock_apps: dock::Apps,
@@ -408,6 +413,126 @@ impl ShellApp {
         }
     }
 
+    fn open_wifi_popup(&mut self, bar_id: u32) {
+        self.wifi_menu.reset();
+        let (width, height) = wifi_menu::popup_size(
+            self.wifi.as_ref(),
+            self.wifi_enabled_override,
+            &self.wifi_menu,
+        );
+        let Some(bar) = self.bars.get(&bar_id) else {
+            return;
+        };
+        let anchor_x = topbar::wifi_anchor_logical_x(
+            bar.w,
+            bar.h,
+            &mut self.fonts,
+            self.battery.as_ref(),
+            width,
+            bar.scale as f32,
+        );
+        self.show_popup(
+            bar_id,
+            0,
+            PopupKind::Wifi,
+            (width, height),
+            anchor_x,
+            1.0,
+        );
+    }
+
+    fn resize_wifi_popup(&mut self) {
+        let Some(popup) = self.popup.as_ref() else {
+            return;
+        };
+        if popup.kind != PopupKind::Wifi {
+            return;
+        }
+        let bar_id = popup.bar_id;
+        let (width, height) = wifi_menu::popup_size(
+            self.wifi.as_ref(),
+            self.wifi_enabled_override,
+            &self.wifi_menu,
+        );
+        let Some(bar) = self.bars.get(&bar_id) else {
+            return;
+        };
+        let anchor_x = topbar::wifi_anchor_logical_x(
+            bar.w,
+            bar.h,
+            &mut self.fonts,
+            self.battery.as_ref(),
+            width,
+            bar.scale as f32,
+        );
+        if let Some(popup) = self.popup.as_mut() {
+            if popup.w == width && popup.h == height && popup.anchor_x == anchor_x {
+                popup.dirty = true;
+                return;
+            }
+            popup.anchor_x = anchor_x;
+            popup.w = width;
+            popup.h = height;
+            popup.dirty = true;
+            popup.drawn_hash = 0;
+            popup.layer.set_size(width as u32, height as u32);
+            popup
+                .layer
+                .set_margin(menu_popup::top_margin_for_bar(), 0, 0, anchor_x);
+            popup.layer.commit();
+        }
+    }
+
+    fn toggle_wifi_power(&mut self) {
+        let currently_enabled = self
+            .wifi_enabled_override
+            .or_else(|| self.wifi.as_ref().map(|info| info.enabled))
+            .unwrap_or(false);
+        let enabled = !currently_enabled;
+        self.wifi_toggle_generation = self.wifi_toggle_generation.wrapping_add(1);
+        self.wifi_enabled_override = Some(enabled);
+
+        let request = WifiToggleRequest {
+            generation: self.wifi_toggle_generation,
+            enabled,
+        };
+        if self.wifi_toggle_tx.send(request).is_err() {
+            self.wifi_enabled_override = None;
+            eprintln!("Ferron Wi-Fi: toggle service is unavailable");
+        }
+        self.resize_wifi_popup();
+        self.mark_all_dirty();
+    }
+
+    fn submit_wifi_password(&mut self) {
+        let Some(prompt) = self.wifi_menu.prompt.as_mut() else {
+            return;
+        };
+        if prompt.password.is_empty() {
+            prompt.error = Some("Enter a password to connect.".into());
+            self.mark_all_dirty();
+            return;
+        }
+        let ssid = prompt.ssid.clone();
+        let password = prompt.password.to_string();
+        self.wifi_menu.prompt = None;
+        self.wifi_menu.busy = Some(format!("Connecting to {ssid}…"));
+        self.wifi_menu.status_message = None;
+        if self
+            .wifi_action_tx
+            .send(WifiActionRequest::Connect {
+                ssid,
+                password: Some(password),
+            })
+            .is_err()
+        {
+            self.wifi_menu.busy = None;
+            self.wifi_menu.status_message = Some("Wi-Fi service unavailable".into());
+        }
+        self.resize_wifi_popup();
+        self.mark_all_dirty();
+    }
+
     fn open_battery_popup(&mut self, bar_id: u32) {
         let (width, height) = battery::status_popup_size();
         let Some(bar) = self.bars.get(&bar_id) else {
@@ -635,6 +760,9 @@ impl ShellApp {
             if p.kind == PopupKind::Settings {
                 self.quick.state.record_options = false;
             }
+            if p.kind == PopupKind::Wifi {
+                self.wifi_menu.reset();
+            }
             if let Some(fx) = p.fx {
                 fx.destroy();
             }
@@ -807,6 +935,18 @@ impl ShellApp {
             cv.clear(Color::TRANSPARENT);
             match popup.kind {
                 PopupKind::Center => self.center.draw(&mut cv, &mut self.fonts, self.theme),
+                PopupKind::Wifi => {
+                    wifi_menu::draw_popup(
+                        &mut cv,
+                        &mut self.fonts,
+                        &mut self.svgs,
+                        self.theme,
+                        self.wifi.as_ref(),
+                        self.wifi_enabled_override,
+                        &mut self.wifi_menu,
+                        scale as f32,
+                    );
+                }
                 PopupKind::Battery => battery::draw_status(
                     &mut cv,
                     &mut self.fonts,
@@ -963,6 +1103,8 @@ pub fn run(
     ethernet_rx: channel::Channel<bool>,
     wifi_toggle_tx: tokio::sync::mpsc::UnboundedSender<WifiToggleRequest>,
     wifi_toggle_result_rx: channel::Channel<WifiToggleResult>,
+    wifi_action_tx: tokio::sync::mpsc::UnboundedSender<WifiActionRequest>,
+    wifi_action_result_rx: channel::Channel<WifiActionResult>,
     bluetooth_tx: tokio::sync::mpsc::UnboundedSender<quick::BluetoothCommand>,
     bluetooth_result_rx: channel::Channel<quick::BluetoothEvent>,
     control_tx: tokio::sync::mpsc::UnboundedSender<ControlRequest>,
@@ -1022,8 +1164,10 @@ pub fn run(
         wifi: None,
         ethernet: false,
         wifi_toggle_tx,
+        wifi_action_tx,
         wifi_toggle_generation: 0,
         wifi_enabled_override: None,
+        wifi_menu: wifi_menu::WifiMenuState::default(),
         quick: quick::Controls::new(quick_tx).with_bluetooth(bluetooth_tx),
         menu: GlobalMenuSnapshot::default(),
         dock_apps: dock::Apps::load(&dock_settings),
@@ -1107,6 +1251,7 @@ pub fn run(
                 {
                     app.wifi_enabled_override = None;
                 }
+                app.resize_wifi_popup();
                 app.mark_all_dirty();
             }
         })
@@ -1141,10 +1286,43 @@ pub fn run(
                         app.wifi_enabled_override = None;
                     }
                 }
+                app.resize_wifi_popup();
                 app.mark_all_dirty();
             }
         })
         .expect("failed to insert Wi-Fi toggle result channel into calloop");
+
+    loop_handle
+        .insert_source(wifi_action_result_rx, |event, _, app| {
+            if let ChannelEvent::Msg(result) = event {
+                app.wifi_menu.busy = None;
+                match result.result {
+                    Ok(()) => {
+                        app.wifi_menu.status_message = None;
+                        if !result.connected
+                            && let Some(info) = app.wifi.as_mut()
+                            && info
+                                .connected
+                                .as_ref()
+                                .is_some_and(|c| c.ssid == result.ssid)
+                        {
+                            info.connected = None;
+                        }
+                    }
+                    Err(error) => {
+                        eprintln!("Ferron Wi-Fi: action failed for {}: {error}", result.ssid);
+                        app.wifi_menu.status_message = Some(if result.connected {
+                            format!("Could not connect to {}", result.ssid)
+                        } else {
+                            format!("Could not disconnect {}", result.ssid)
+                        });
+                    }
+                }
+                app.resize_wifi_popup();
+                app.mark_all_dirty();
+            }
+        })
+        .expect("failed to insert Wi-Fi action result channel into calloop");
 
     loop_handle
         .insert_source(bluetooth_result_rx, |event, _, app| {
@@ -1518,6 +1696,36 @@ impl KeyboardHandler for ShellApp {
         _: u32,
         event: KeyEvent,
     ) {
+        let in_wifi_prompt = self
+            .popup
+            .as_ref()
+            .is_some_and(|p| p.kind == PopupKind::Wifi)
+            && self.wifi_menu.prompt.is_some();
+        if in_wifi_prompt {
+            match event.keysym {
+                Keysym::Escape => {
+                    self.wifi_menu.prompt = None;
+                    self.resize_wifi_popup();
+                    self.mark_all_dirty();
+                }
+                Keysym::Return | Keysym::KP_Enter => {
+                    self.submit_wifi_password();
+                }
+                Keysym::BackSpace => {
+                    if self.wifi_menu.pop_password_char() {
+                        self.mark_all_dirty();
+                    }
+                }
+                _ => {
+                    if let Some(text) = event.utf8.as_deref()
+                        && self.wifi_menu.push_password_char(text)
+                    {
+                        self.mark_all_dirty();
+                    }
+                }
+            }
+            return;
+        }
         if event.keysym == Keysym::Escape {
             self.close_popup();
         }
@@ -1705,6 +1913,15 @@ impl PointerHandler for ShellApp {
                                 }
                             }
                             HoverTarget::Clock => self.toggle_center(bar_id),
+                            HoverTarget::Wifi => {
+                                if self.popup.as_ref().is_some_and(|p| {
+                                    p.bar_id == bar_id && p.kind == PopupKind::Wifi
+                                }) {
+                                    self.close_popup();
+                                } else {
+                                    self.open_wifi_popup(bar_id);
+                                }
+                            }
                             HoverTarget::Battery => {
                                 if self.popup.as_ref().is_some_and(|p| {
                                     p.bar_id == bar_id && p.kind == PopupKind::Battery
@@ -1743,6 +1960,100 @@ impl PointerHandler for ShellApp {
                     if matches!(event.kind, PointerEventKind::Axis { .. } | PointerEventKind::Press { .. }) {
                         self.center.pointer(event);
                         self.popup.as_mut().unwrap().dirty = true;
+                    }
+                    continue;
+                }
+                Some(PopupKind::Wifi) => {
+                    if matches!(
+                        event.kind,
+                        PointerEventKind::Press {
+                            button: BTN_LEFT,
+                            ..
+                        }
+                    ) && let Some(hit) =
+                        self.wifi_menu.hit_at(event.position.0, event.position.1)
+                    {
+                        match hit {
+                            wifi_menu::Hit::ToggleWifi => self.toggle_wifi_power(),
+                            wifi_menu::Hit::ToggleOther => {
+                                self.wifi_menu.other_expanded = !self.wifi_menu.other_expanded;
+                                self.resize_wifi_popup();
+                                self.mark_all_dirty();
+                            }
+                            wifi_menu::Hit::Disconnect { ssid, uuid } => {
+                                if let Some(uuid) = uuid {
+                                    self.wifi_menu.busy = Some(format!("Disconnecting {ssid}…"));
+                                    self.wifi_menu.status_message = None;
+                                    if self
+                                        .wifi_action_tx
+                                        .send(WifiActionRequest::Disconnect { ssid, uuid })
+                                        .is_err()
+                                    {
+                                        self.wifi_menu.busy = None;
+                                        self.wifi_menu.status_message =
+                                            Some("Wi-Fi service unavailable".into());
+                                    }
+                                } else {
+                                    self.wifi_menu.status_message =
+                                        Some("Open Wi-Fi Settings to disconnect".into());
+                                }
+                                self.resize_wifi_popup();
+                                self.mark_all_dirty();
+                            }
+                            wifi_menu::Hit::Network {
+                                ssid,
+                                is_saved,
+                                requires_password,
+                                ..
+                            } => {
+                                if requires_password && !is_saved {
+                                    self.wifi_menu.status_message = None;
+                                    self.wifi_menu.prompt =
+                                        Some(wifi_menu::PasswordPrompt::new(ssid));
+                                    self.resize_wifi_popup();
+                                    self.mark_all_dirty();
+                                } else {
+                                    self.wifi_menu.busy = Some(format!("Connecting to {ssid}…"));
+                                    self.wifi_menu.status_message = None;
+                                    if self
+                                        .wifi_action_tx
+                                        .send(WifiActionRequest::Connect {
+                                            ssid,
+                                            password: None,
+                                        })
+                                        .is_err()
+                                    {
+                                        self.wifi_menu.busy = None;
+                                        self.wifi_menu.status_message =
+                                            Some("Wi-Fi service unavailable".into());
+                                    }
+                                    self.resize_wifi_popup();
+                                    self.mark_all_dirty();
+                                }
+                            }
+                            wifi_menu::Hit::SubmitPassword => self.submit_wifi_password(),
+                            wifi_menu::Hit::CancelPassword => {
+                                self.wifi_menu.prompt = None;
+                                self.resize_wifi_popup();
+                                self.mark_all_dirty();
+                            }
+                            wifi_menu::Hit::OpenSettings => {
+                                self.close_popup();
+                                std::thread::spawn(|| {
+                                    let primary = std::process::Command::new("ferron-settings-cpui")
+                                        .arg("--wifi")
+                                        .spawn();
+                                    if primary.is_err()
+                                        && let Err(error) =
+                                            std::process::Command::new("ferron-settings")
+                                                .arg("--wifi")
+                                                .spawn()
+                                    {
+                                        eprintln!("Ferron Wi-Fi: failed to open settings: {error}");
+                                    }
+                                });
+                            }
+                        }
                     }
                     continue;
                 }
@@ -1810,24 +2121,7 @@ impl PointerHandler for ShellApp {
                                 self.quick
                                     .action(quick::Action::Quiet(!self.quick.state.quiet));
                             } else if settings::wifi_toggle_at(x, y) {
-                                let currently_enabled = self
-                                    .wifi_enabled_override
-                                    .or_else(|| self.wifi.as_ref().map(|info| info.enabled))
-                                    .unwrap_or(false);
-                                let enabled = !currently_enabled;
-                                self.wifi_toggle_generation =
-                                    self.wifi_toggle_generation.wrapping_add(1);
-                                self.wifi_enabled_override = Some(enabled);
-
-                                let request = WifiToggleRequest {
-                                    generation: self.wifi_toggle_generation,
-                                    enabled,
-                                };
-                                if self.wifi_toggle_tx.send(request).is_err() {
-                                    self.wifi_enabled_override = None;
-                                    eprintln!("Ferron Wi-Fi: toggle service is unavailable");
-                                }
-                                self.mark_all_dirty();
+                                self.toggle_wifi_power();
                             } else if let Some(percent) =
                                 settings::brightness_at(event.position.0, event.position.1, scale)
                             {
