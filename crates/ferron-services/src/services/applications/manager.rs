@@ -14,6 +14,21 @@ pub struct ApplicationInfo {
     pub categories: Vec<String>,
 }
 
+// D-Bus activatable desktop entries can omit Exec. GIO's executable()
+// binding assumes a non-null path, while commandline() handles missing Exec.
+pub(super) fn executable(app: &gio::AppInfo) -> Option<std::path::PathBuf> {
+    command_program(app.commandline().as_deref())
+}
+
+fn command_program(command: Option<&std::path::Path>) -> Option<std::path::PathBuf> {
+    gio::glib::shell_parse_argv(command?)
+        .ok()?
+        .into_iter()
+        .next()
+        .filter(|program| !program.is_empty())
+        .map(std::path::PathBuf::from)
+}
+
 pub struct ApplicationManager;
 
 impl ApplicationManager {
@@ -68,7 +83,9 @@ impl ApplicationManager {
                     .description()
                     .map(|value| value.to_string())
                     .unwrap_or_default(),
-                executable: app.executable().to_string_lossy().into_owned(),
+                executable: executable(&app)
+                    .map(|path| path.to_string_lossy().into_owned())
+                    .unwrap_or_default(),
                 icon_names,
                 startup_wm_class: desktop_info
                     .as_ref()
@@ -111,8 +128,9 @@ impl ApplicationManager {
             return Err("Application ID cannot be empty".into());
         }
 
-        let app = gio::AppInfo::all()
-            .into_iter()
+        let installed = gio::AppInfo::all();
+        let app = installed
+            .iter()
             .find(|app| app.id().as_deref() == Some(desktop_id))
             .ok_or_else(|| format!("Application not found: {desktop_id}"))?;
 
@@ -120,6 +138,12 @@ impl ApplicationManager {
             return Err(format!(
                 "Application is not available in the launcher: {desktop_id}"
             ));
+        }
+
+        // Only plain app launches enter here. Opening files, URLs and desktop
+        // actions must still deliver their arguments to the application.
+        if super::focus::existing(desktop_id, app, &installed).unwrap_or(false) {
+            return Ok(());
         }
 
         app.launch(&[], None::<&gio::AppLaunchContext>)
@@ -132,6 +156,17 @@ impl ApplicationManager {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn missing_or_quoted_desktop_commands_are_safe() {
+        use std::path::Path;
+        assert_eq!(command_program(None), None);
+        assert_eq!(command_program(Some(Path::new(""))), None);
+        assert_eq!(
+            command_program(Some(Path::new(r#""/opt/Test App/bin/app" %U"#))).as_deref(),
+            Some(Path::new("/opt/Test App/bin/app"))
+        );
+    }
 
     #[test]
     fn application_metadata_without_icon_names_remains_compatible() {

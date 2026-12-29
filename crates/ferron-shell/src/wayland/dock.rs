@@ -1,3 +1,4 @@
+use ferron_services::services::applications::canonical_app_id;
 //! One bottom layer per output, sharing the compositor window list and app icons.
 use super::dock_settings::{self, DockSettings};
 use super::*;
@@ -432,19 +433,6 @@ impl Apps {
     pub(super) fn set_pinned_apps(&mut self, pinned_apps: &[String]) {
         self.pinned_apps = pinned_apps.to_vec();
         self.rebuild_entries();
-    }
-}
-
-fn canonical_app_id(id: &str) -> String {
-    let id = id.strip_suffix(".desktop").unwrap_or(id);
-    match id.to_ascii_lowercase().as_str() {
-        "code" | "code-url-handler" | "vscode" => "vscode".into(),
-        "nautilus" | "org.gnome.nautilus" => "org.gnome.Nautilus".into(),
-        "google-chrome" | "google-chrome-stable" => "google-chrome".into(),
-        "brave-browser" | "brave-browser-stable" => "brave-browser".into(),
-        "firefox" | "org.mozilla.firefox" => "firefox".into(),
-        "ferron-settings" | "ferron-settings-cpui" => "ferron-settings-cpui".into(),
-        _ => id.to_owned(),
     }
 }
 
