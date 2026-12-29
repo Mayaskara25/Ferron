@@ -1,3 +1,4 @@
+mod monitors;
 use crate::stasis_config;
 use cpui::{Style, Ui};
 
@@ -12,6 +13,7 @@ const MINUTES: &[(u32, &str)] = &[
 ];
 
 pub struct Display {
+    monitors: monitors::Panel,
     lock: u32,
     screen: u32,
     media: bool,
@@ -22,6 +24,7 @@ pub struct Display {
 impl Default for Display {
     fn default() -> Self {
         let mut d = Self {
+            monitors: Default::default(),
             lock: 0,
             screen: 10,
             media: true,
@@ -35,6 +38,7 @@ impl Default for Display {
 
 impl Display {
     pub fn reload(&mut self) {
+        self.monitors = Default::default();
         let loaded = stasis_config::load();
         self.custom = loaded.is_custom;
         if loaded.is_custom {
@@ -68,6 +72,7 @@ impl Display {
     }
 
     pub fn show(&mut self, ui: &mut Ui<'_>) {
+        self.monitors.show(ui);
         ui.heading("Screen lock and energy saving").text_size(16);
         ui.text("Stasis manages idle time on this computer.")
             .muted();
@@ -131,6 +136,7 @@ fn setting(ui: &mut Ui<'_>, label: &str, value: &mut u32) {
 #[test]
 fn sequential_timers() {
     let settings = Display {
+        monitors: Default::default(),
         lock: 10,
         screen: 1,
         media: true,

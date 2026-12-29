@@ -3,8 +3,8 @@ use std::time::Duration;
 use crate::clients::battery::BatteryClient;
 use calloop::channel::Sender;
 use ferron_services::services::battery::model::{BatteryInfo, BatteryState};
-use ferron_themes::assets;
 use ferron_themes::ThemeKind;
+use ferron_themes::assets;
 use ferron_ui::font::Fonts;
 use ferron_ui::gfx::Rect;
 use ferron_ui::gfx::{Canvas, Color, SvgCache};
@@ -14,6 +14,53 @@ use crate::bar::components::utils::black_blur;
 
 const REFRESH_INTERVAL: Duration = Duration::from_secs(5);
 const RECONNECT_INTERVAL: Duration = Duration::from_secs(5);
+
+// Compare bands, not exact samples: polling can skip a percentage point.
+fn alert(
+    previous: Option<&BatteryInfo>,
+    info: &BatteryInfo,
+) -> Option<(&'static str, &'static str)> {
+    if !info.present || !(0.0..=100.0).contains(&info.percentage) {
+        return None;
+    }
+    let prev = previous.filter(|p| p.present);
+    match info.state {
+        BatteryState::Discharging
+            if info.percentage <= 20.0
+                && prev.is_none_or(|p| {
+                    p.percentage > 20.0 || p.state != BatteryState::Discharging
+                }) =>
+        {
+            Some(("battery-low", "Low battery"))
+        }
+        BatteryState::Charging
+            if info.percentage >= 80.0
+                && prev.map_or(info.percentage < 81.0, |p| p.percentage < 80.0) =>
+        {
+            Some(("battery-good-charging", "Battery reached 80%"))
+        }
+        _ => None,
+    }
+}
+
+fn notify_threshold(previous: Option<&BatteryInfo>, info: &BatteryInfo) {
+    let Some((icon, title)) = alert(previous, info) else {
+        return;
+    };
+    let message = if info.state == BatteryState::Charging {
+        format!(
+            "Charging · {:.0}% full. You can unplug the charger.",
+            info.percentage
+        )
+    } else {
+        format!("{:.0}% remaining. Connect your charger.", info.percentage)
+    };
+    tokio::task::spawn_blocking(move || {
+        let _ = std::process::Command::new("notify-send")
+            .args(["-a", "Ferron", "-i", icon, title, &message])
+            .status();
+    });
+}
 
 pub async fn battery_service(tx: Sender<Option<BatteryInfo>>) {
     let mut last: Option<BatteryInfo> = None;
@@ -31,6 +78,7 @@ pub async fn battery_service(tx: Sender<Option<BatteryInfo>>) {
             match client.get_battery().await {
                 Ok(info) => {
                     if last.as_ref() != Some(&info) {
+                        notify_threshold(last.as_ref(), &info);
                         last = Some(info.clone());
 
                         if tx.send(Some(info)).is_err() {
@@ -314,6 +362,27 @@ fn format_duration(seconds: i64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn charge_notifications_follow_direction_and_thresholds() {
+        let sample = |percentage, state| BatteryInfo {
+            present: true,
+            percentage,
+            state,
+            ..Default::default()
+        };
+        let discharge = |p| sample(p, BatteryState::Discharging);
+        let charge = |p| sample(p, BatteryState::Charging);
+        assert!(alert(Some(&discharge(21.)), &discharge(20.)).is_some());
+        assert!(alert(Some(&discharge(21.)), &discharge(19.)).is_some());
+        assert!(alert(Some(&discharge(20.)), &discharge(19.)).is_none());
+        assert!(alert(Some(&charge(19.)), &charge(20.)).is_none());
+        assert!(alert(Some(&charge(79.)), &charge(80.)).is_some());
+        assert!(alert(Some(&charge(79.)), &charge(81.)).is_some());
+        assert!(alert(Some(&charge(80.)), &charge(81.)).is_none());
+        assert!(alert(None, &charge(94.)).is_none());
+        assert!(alert(None, &BatteryInfo::default()).is_none());
+    }
 
     #[test]
     fn status_card_renders_charge_and_limits_settings_hit_area() {

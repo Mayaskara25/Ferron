@@ -1,4 +1,5 @@
 mod center;
+mod mirror;
 mod desktop_widget;
 mod desktop_files;
 mod weather;
@@ -1307,9 +1308,11 @@ pub fn run(
             TimeoutAction::Drop
         })
         .expect("failed to register startup memory cleanup");
+    let mut mirror = mirror::Mirror::default();
     let interval = std::time::Duration::from_secs(2);
     loop_handle
         .insert_source(Timer::immediate(), move |_, _, app| {
+            mirror.sync(app);
             app.sync_widget();
             app.sync_files();
             if app.usage.update(&app.status_items) {
