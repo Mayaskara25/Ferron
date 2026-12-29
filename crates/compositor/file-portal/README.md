@@ -19,6 +19,11 @@ confirmed selection returns local file or folder URIs. Existing files require a 
 the request. Batch SaveFiles and requests with extra choice controls pass
 through to GTK. Apps using their own dialogs bypass the desktop portal.
 
+The installer routes portal-aware GTK and Qt applications launched from the dock,
+compositor or D-Bus through the desktop portal. It sets Ferron Files
+(`rustyfiles.desktop`) as the directory handler when installed. Restart open
+applications to pick up the environment changes.
+
 The installer preserves the other portal preferences, links the installed
 system providers into the broker's descriptor directory, and adds a floating
 window rule. Rerun the installer after adding a system portal provider.

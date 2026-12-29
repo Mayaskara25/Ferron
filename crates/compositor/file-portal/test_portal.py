@@ -42,6 +42,37 @@ class PortalTests(unittest.TestCase):
             link.symlink_to(file)
             self.assertEqual(portal.selected_paths(bytes(link) + b"\0", False, "save"), [])
 
+    def test_browser_document_filters(self):
+        docs = ("Documents", [(0, "*.[Dd][Oo][Cc]"), (0, "*.[dD][oO][cC][xX]")])
+        self.assertIn("*.pdf", portal.filter_patterns({"filters": [("PDF", [(1, "application/pdf")])]}).split(";"))
+        pdf = ("PDF", [(0, "*.[pP][Dd][fF]")])
+        self.assertEqual(portal.filter_patterns({"filters": [docs, pdf]}), "*.doc;*.docx;*.pdf")
+        self.assertEqual(portal.filter_patterns({"filters": [docs, pdf], "current_filter": pdf}), "*.pdf")
+        self.assertEqual(portal.filter_patterns({"filters": [("Other", [(0, "*.[ab]")])]}), "")
+
+    def test_pdf_upload_through_portal(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            pdf = Path(tmp, "Resume.PDF")
+            pdf.touch()
+            helper = Path(tmp, "picker")
+            helper.write_text("""#!/usr/bin/python3
+import os, sys
+assert os.environ["FERRON_MODE"] == "open"
+assert os.environ["FERRON_PATTERNS"] == "*.pdf"
+os.write(0, os.fsencode(os.path.join(sys.argv[2], "Resume.PDF")) + bytes(1))
+""")
+            helper.chmod(0o700)
+            filters = [("PDF", [(0, "*.[pP][dD][fF]")])]
+            dialog = request(filters=GLib.Variant("a(sa(us))", filters),
+                             current_folder=GLib.Variant("ay", tmp.encode() + b"\0"))
+            invocation = dialog.invocation
+            with patch.object(portal, "PICKER", helper), patch.object(
+                    GLib, "idle_add", side_effect=lambda func, *args: func(*args)):
+                dialog.pick()
+            status, results = invocation.return_value.call_args.args[0].unpack()
+            self.assertEqual(status, 0)
+            self.assertEqual(results["uris"], [pdf.as_uri()])
+
     def test_browser_filter_and_native_routing(self):
         filters = [("Images", [(0, "*.png"), (0, "*.jpg")]), ("All", [(0, "*")])]
         self.assertEqual(portal.filter_patterns({"filters": filters}), "*.png;*.jpg")

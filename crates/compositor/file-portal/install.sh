@@ -47,7 +47,7 @@ if [[ -f $work/config.kdl ]]; then
     cp -p "$rules" "$rules.before-folder-picker"
     cp "$work/config.kdl" "$rules"
 fi
-systemctl --user daemon-reload
+./configure-session.sh
 busctl --user call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus ReloadConfig
 systemctl --user restart ferron-portal.service
 systemctl --user restart xdg-desktop-portal.service

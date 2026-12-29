@@ -1,6 +1,8 @@
 #!/bin/sh
 export XDG_CURRENT_DESKTOP=ferron
 export XDG_SESSION_DESKTOP=ferron
+export GTK_USE_PORTAL=1
+export QT_QPA_PLATFORMTHEME=xdgdesktopportal
 
 # The login manager has started the user session. Keep the compositor
 # in its logind session so a dead session cannot leave a detached compositor
@@ -14,7 +16,7 @@ if command -v systemctl >/dev/null 2>&1; then
     export PATH="$HOME/.local/bin:/usr/local/bin:$PATH"
     export XDG_SESSION_TYPE=wayland
     unset WAYLAND_DISPLAY WAYLAND_SOCKET DISPLAY NIRI_SOCKET
-    systemctl --user import-environment PATH XDG_SESSION_ID XDG_SESSION_TYPE XDG_SESSION_DESKTOP XDG_CURRENT_DESKTOP XDG_SEAT XDG_VTNR
+    systemctl --user import-environment PATH GTK_USE_PORTAL QT_QPA_PLATFORMTHEME XDG_SESSION_ID XDG_SESSION_TYPE XDG_SESSION_DESKTOP XDG_CURRENT_DESKTOP XDG_SEAT XDG_VTNR
 
     # Ferron launches this command after binding its socket and publishing
     # WAYLAND_DISPLAY and NIRI_SOCKET to the systemd user manager.
@@ -32,7 +34,7 @@ if command -v systemctl >/dev/null 2>&1; then
     systemctl --user start ferron-shutdown.target 2>/dev/null \
         || systemctl --user stop graphical-session.target graphical-session-pre.target 2>/dev/null \
         || :
-    systemctl --user unset-environment WAYLAND_DISPLAY DISPLAY XDG_SESSION_ID XDG_SESSION_TYPE XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP XDG_SEAT XDG_VTNR NIRI_SOCKET 2>/dev/null || :
+    systemctl --user unset-environment GTK_USE_PORTAL QT_QPA_PLATFORMTHEME WAYLAND_DISPLAY DISPLAY XDG_SESSION_ID XDG_SESSION_TYPE XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP XDG_SEAT XDG_VTNR NIRI_SOCKET 2>/dev/null || :
     exit "$result"
 elif hash dinitctl >/dev/null 2>&1; then
     # Check that the user dinit daemon is running
@@ -72,7 +74,7 @@ elif hash dinitctl >/dev/null 2>&1; then
         fi"' ferron >/dev/null 2>&1
 
     # Unset environment that we've set.
-    dinitctl --quiet --user unsetenv WAYLAND_DISPLAY DISPLAY XDG_SESSION_TYPE XDG_CURRENT_DESKTOP NIRI_SOCKET 2>/dev/null
+    dinitctl --quiet --user unsetenv GTK_USE_PORTAL QT_QPA_PLATFORMTHEME WAYLAND_DISPLAY DISPLAY XDG_SESSION_TYPE XDG_CURRENT_DESKTOP NIRI_SOCKET 2>/dev/null
 else
     log_dir="${XDG_STATE_HOME:-$HOME/.local/state}/ferron"
     if mkdir -p "$log_dir"; then

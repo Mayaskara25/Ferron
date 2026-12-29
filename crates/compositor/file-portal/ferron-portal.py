@@ -2,6 +2,7 @@
 """Open files, folders and save destinations in Ferron Files."""
 import mimetypes
 import os
+import re
 from pathlib import Path
 import socket
 import subprocess
@@ -24,22 +25,41 @@ def interface(name):
     return Gio.DBusNodeInfo.new_for_xml(xml).lookup_interface(name)
 
 
+def picker_glob(pattern):
+    # Chromium expands extensions to [pP][dD][fF]. Ferron already folds
+    # case and only understands * and ?, so collapse equivalent pairs.
+    def pair(match):
+        a, b = match.groups()
+        return a.lower() if a.lower() == b.lower() else match.group()
+
+    pattern = re.sub(r"\[([a-zA-Z])([a-zA-Z])\]", pair, pattern)
+    if any(c in pattern for c in "[;\\"):
+        # Never turn an unsupported browser glob into an impossible literal.
+        return "*"
+    return pattern
+
+
 def filter_patterns(options):
-    filters = options.get("filters", [])
-    active = options.get("current_filter") or (filters[0] if filters else None)
+    active = options.get("current_filter")
+    filters = [active] if active else options.get("filters", [])
     patterns = []
-    if active:
-        for kind, value in active[1]:
+    for _, rules in filters:
+        # Without a filter selector, combine the offered file types. An
+        # explicit All Files selection still disables filtering.
+        if not active and rules == [(0, "*")] and len(filters) > 1:
+            continue
+        for kind, value in rules:
             if kind == 0:
-                if value in ("*", "*.*"):
+                pattern = picker_glob(value)
+                if pattern in ("*", "*.*"):
                     return ""
-                patterns.append(value)
+                patterns.append(pattern)
             elif kind == 1:
                 extensions = mimetypes.guess_all_extensions(value, strict=False)
                 if not extensions:
                     return ""
                 patterns.extend("*" + ext for ext in extensions)
-    return ";".join(patterns)
+    return ";".join(dict.fromkeys(patterns))
 
 
 def valid_path(path, mode):
@@ -120,7 +140,9 @@ class Dialog:
             elif uris:
                 results = {"uris": GLib.Variant("as", uris)}
                 filters = self.options.get("filters", [])
-                active = self.options.get("current_filter") or (filters[0] if filters else None)
+                active = self.options.get("current_filter")
+                if not active and filters and (len(filters) == 1 or mode == "save"):
+                    active = filters[0]
                 if active and mode != "folder":
                     results["current_filter"] = GLib.Variant("(sa(us))", active)
                 GLib.idle_add(self.finish, 0, results)

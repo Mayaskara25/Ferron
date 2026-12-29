@@ -1,0 +1,7 @@
+
+// Ferron file chooser for applications launched by the compositor.
+environment {
+    GTK_USE_PORTAL "1"
+    QT_QPA_PLATFORMTHEME "xdgdesktopportal"
+}
+spawn-at-startup "systemctl" "--user" "set-environment" "GTK_USE_PORTAL=1" "QT_QPA_PLATFORMTHEME=xdgdesktopportal"
