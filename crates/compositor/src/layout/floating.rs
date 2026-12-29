@@ -229,10 +229,34 @@ impl<W: LayoutElement> FloatingSpace<W> {
         scale: f64,
         options: Rc<Options>,
     ) {
+        let old_working_area = self.working_area;
+        let bottom_edge_changed = self.view_size == view_size
+            && old_working_area.loc == working_area.loc
+            && old_working_area.size.w == working_area.size.w
+            && old_working_area.size.h != working_area.size.h;
+        let old_bottom = old_working_area.loc.y + old_working_area.size.h;
+        let new_bottom = working_area.loc.y + working_area.size.h;
+
         for (tile, data) in zip(&mut self.tiles, &mut self.data) {
+            let old_pos = data.logical_pos;
+            let old_tile_h = tile.tile_expected_or_current_size().h;
+
             tile.update_config(view_size, scale, options.clone());
             data.update(tile);
             data.update_config(working_area);
+
+            if bottom_edge_changed
+                && adjust_floating_tile_for_bottom_working_area(
+                    tile,
+                    old_pos.y,
+                    old_tile_h,
+                    working_area.loc.y,
+                    old_bottom,
+                    new_bottom,
+                )
+            {
+                data.set_logical_pos(old_pos);
+            }
         }
 
         self.view_size = view_size;
@@ -1427,4 +1451,56 @@ fn resolve_preset_size(preset: PresetSize, view_size: f64) -> ResolvedSize {
         PresetSize::Proportion(proportion) => ResolvedSize::Tile(view_size * proportion),
         PresetSize::Fixed(width) => ResolvedSize::Window(f64::from(width)),
     }
+}
+
+/// Resizes a floating tile that was flush with the previous bottom working-area
+/// edge (e.g. sitting above an always-visible dock) when that bottom edge moves.
+fn adjust_floating_tile_for_bottom_working_area<W: LayoutElement>(
+    tile: &mut Tile<W>,
+    tile_top: f64,
+    tile_height: f64,
+    working_area_top: f64,
+    old_bottom: f64,
+    new_bottom: f64,
+) -> bool {
+    const BOTTOM_EDGE_TOLERANCE: f64 = 4.0;
+    const MAX_PX: f64 = 100000.;
+
+    let tile_bottom = tile_top + tile_height;
+    let touching_old_bottom = (tile_bottom - old_bottom).abs() <= BOTTOM_EDGE_TOLERANCE;
+    let grew = new_bottom > old_bottom;
+    let should_resize = if grew {
+        touching_old_bottom
+    } else {
+        tile_bottom > new_bottom
+            && (touching_old_bottom || tile_top <= working_area_top + BOTTOM_EDGE_TOLERANCE)
+    };
+    if !should_resize {
+        return false;
+    }
+
+    let target_tile_height = (new_bottom - tile_top).max(1.0);
+    let target_win_height = tile
+        .window_height_for_tile_height(target_tile_height)
+        .round()
+        .clamp(1., MAX_PX) as i32;
+
+    let win = tile.window();
+    let min_size = win.min_size();
+    let max_size = win.max_size();
+    if min_size.h > 0 && min_size.h == max_size.h {
+        return false;
+    }
+
+    let current = win.expected_size().unwrap_or_else(|| win.size());
+    let win_height = ensure_min_max_size(target_win_height, min_size.h, max_size.h);
+    if win_height == current.h {
+        return false;
+    }
+
+    let win_width = ensure_min_max_size(current.w, min_size.w, max_size.w);
+    tile.floating_preset_height_idx = None;
+    tile.window_mut()
+        .request_size_once(Size::from((win_width, win_height)), false);
+    true
 }
