@@ -151,7 +151,7 @@ fn matches_search(page: Page, label: &str, query: &str) -> bool {
         ],
         Page::About => &[
             "about", "system", "information", "devicename", "model", "hardware",
-            "software", "memory", "ram", "processor", "cpu", "kernel", "version", "os",
+            "software", "storage", "disk", "memory", "ram", "processor", "cpu", "kernel", "version", "os",
         ],
 
         Page::TopBar => &["topbar","menubar","panel","systemtray","statusbar","clock","icons"],

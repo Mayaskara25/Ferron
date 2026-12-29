@@ -17,9 +17,13 @@ enum Section {
     Time,
 }
 
-struct Disk {
-    total: f64,
-    available: f64,
+pub(super) struct Disk {
+    pub(super) total: f64,
+    pub(super) available: f64,
+}
+
+pub(super) fn home_disk() -> Option<Disk> {
+    disk(&home())
 }
 
 fn disk(path: &Path) -> Option<Disk> {
@@ -114,6 +118,7 @@ fn zone() -> String {
 
 fn command(program: &str, args: &[&str]) -> Result<String, String> {
     let out = Command::new(program)
+        .env("LC_ALL", "C")
         .args(args)
         .output()
         .map_err(|e| format!("{program}: {e}"))?;
@@ -127,6 +132,61 @@ fn command(program: &str, args: &[&str]) -> Result<String, String> {
             .unwrap_or("Could not apply this change.")
             .to_owned())
     }
+}
+
+// xdg-settings attempts to resolve Exec as a single binary. Ferron browser
+// launchers may use a quoted wrapper, so set the registered desktop ID directly.
+const WEB_TYPES: [&str; 4] = [
+    "x-scheme-handler/https",
+    "x-scheme-handler/http",
+    "text/html",
+    "application/xhtml+xml",
+];
+
+fn gio_default(output: &str) -> Option<&str> {
+    let (_, id) = output.lines().next()?.rsplit_once(": ")?;
+    id.trim().ends_with(".desktop").then_some(id.trim())
+}
+
+fn handler(mime: &str) -> Result<String, String> {
+    match command("gio", &["mime", mime]) {
+        Ok(out) => Ok(gio_default(&out).unwrap_or_default().to_owned()),
+        Err(_) => command("xdg-mime", &["query", "default", mime]),
+    }
+}
+
+fn set_handler(mime: &str, id: &str) -> Result<(), String> {
+    command("gio", &["mime", mime, id]).or_else(|_| command("xdg-mime", &["default", id, mime]))?;
+    if handler(mime)? != id {
+        return Err(format!("Unable to verify {id} for {mime}."));
+    }
+    Ok(())
+}
+
+fn set_browser(id: &str) -> Result<String, String> {
+    if !browsers().iter().any(|(candidate, _)| candidate == id) {
+        return Err(
+            "The selected browser is no longer installed. Reopen Default Web Browser.".into(),
+        );
+    }
+    let previous = WEB_TYPES
+        .iter()
+        .map(|mime| handler(mime))
+        .collect::<Result<Vec<_>, _>>()?;
+    for (i, mime) in WEB_TYPES.iter().enumerate() {
+        if previous[i] == id {
+            continue;
+        }
+        if let Err(err) = set_handler(mime, id) {
+            for (kind, old) in WEB_TYPES[..=i].iter().zip(&previous) {
+                if !old.is_empty() && old != id {
+                    let _ = set_handler(kind, old);
+                }
+            }
+            return Err(err);
+        }
+    }
+    Ok(id.to_owned())
 }
 
 // Only offer installed applications that advertise web link support.
@@ -215,7 +275,7 @@ impl General {
             .join("autostart");
         Self {
             open: None,
-            disk: disk(&home()),
+            disk: home_disk(),
             items: login_items(&login),
             login,
             zone: zone(),
@@ -246,12 +306,11 @@ impl General {
         }
         self.open = Some(section);
         match section {
-            Section::Storage => self.disk = disk(&home()),
+            Section::Storage => self.disk = home_disk(),
             Section::Login => self.items = login_items(&self.login),
             Section::Browser if self.loading.is_none() => {
                 self.loading = Some(thread::spawn(|| {
-                    let current = command("xdg-settings", &["get", "default-web-browser"])
-                        .unwrap_or_default();
+                    let current = handler(WEB_TYPES[0]).unwrap_or_default();
                     let mut list = browsers();
                     if !list.iter().any(|(id, _)| id == &current) {
                         list.insert(
@@ -351,9 +410,7 @@ impl General {
                         .clicked()
                     {
                         let browser = self.browser.clone();
-                        self.applying = Some(thread::spawn(move || {
-                            command("xdg-settings", &["set", "default-web-browser", &browser])
-                        }));
+                        self.applying = Some(thread::spawn(move || set_browser(&browser)));
                     }
                 }
             }
@@ -554,6 +611,17 @@ fn row(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_only_the_default_browser_id() {
+        assert_eq!(
+            gio_default(
+                "Default application for x-scheme-handler/https: brave-browser.desktop\nRegistered applications:\n chrome.desktop"
+            ),
+            Some("brave-browser.desktop")
+        );
+        assert_eq!(gio_default("No default applications for text/html"), None);
+    }
 
     #[test]
     fn only_shows_enabled_personal_startup_entries() {

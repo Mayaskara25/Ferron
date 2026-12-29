@@ -92,6 +92,12 @@ impl About {
                 "Usable RAM",
                 memory(&read("/proc/meminfo")).unwrap_or_default(),
             ),
+            (
+                "Storage",
+                crate::general::home_disk()
+                    .map(|d| format!("{:.1} GiB available of {:.1} GiB", d.available, d.total))
+                    .unwrap_or_default(),
+            ),
             ("Architecture", std::env::consts::ARCH.to_owned()),
         ];
         let software = vec![
