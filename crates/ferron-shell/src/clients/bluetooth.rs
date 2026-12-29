@@ -101,7 +101,10 @@ mod tests {
     #[test]
     fn from_status_maps_adapter_availability_and_power() {
         assert_eq!(BluetoothState::from_status(true, true), BluetoothState::On);
-        assert_eq!(BluetoothState::from_status(true, false), BluetoothState::Off);
+        assert_eq!(
+            BluetoothState::from_status(true, false),
+            BluetoothState::Off
+        );
         assert_eq!(
             BluetoothState::from_status(false, false),
             BluetoothState::NoAdapter

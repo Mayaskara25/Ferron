@@ -1,10 +1,10 @@
 //! One bottom layer per output, sharing the compositor window list and app icons.
-use ferron_services::services::applications::canonical_app_id;
 use super::dock_settings::{self, DockSettings};
 use super::*;
 use crate::{bar::global_menu::Windows, launcher::icons::AppIconCache};
 use calloop::channel::Sender;
 use ferron_services::services::applications::ApplicationInfo;
+use ferron_services::services::applications::canonical_app_id;
 use inotify::{Inotify, WatchMask};
 use std::{
     collections::{HashMap, HashSet},
@@ -60,7 +60,11 @@ pub(super) fn watch_settings(
             };
             if let Err(error) = watcher.watches().add(
                 &directory,
-                WatchMask::CLOSE_WRITE | WatchMask::CREATE | WatchMask::MOVED_TO | WatchMask::DELETE | WatchMask::MOVED_FROM,
+                WatchMask::CLOSE_WRITE
+                    | WatchMask::CREATE
+                    | WatchMask::MOVED_TO
+                    | WatchMask::DELETE
+                    | WatchMask::MOVED_FROM,
             ) {
                 eprintln!("Ferron dock: could not watch settings directory: {error}");
                 return;
@@ -88,8 +92,18 @@ pub(super) fn watch_settings(
             watch_apps(&watcher);
             let desktop = super::desktop_files::directory();
             let desktop_watch = desktop.as_ref().and_then(|dir| {
-                let watch = watcher.watches().add(dir, WatchMask::CREATE | WatchMask::DELETE
-                    | WatchMask::MOVED_TO | WatchMask::MOVED_FROM | WatchMask::DELETE_SELF | WatchMask::MOVE_SELF).ok();
+                let watch = watcher
+                    .watches()
+                    .add(
+                        dir,
+                        WatchMask::CREATE
+                            | WatchMask::DELETE
+                            | WatchMask::MOVED_TO
+                            | WatchMask::MOVED_FROM
+                            | WatchMask::DELETE_SELF
+                            | WatchMask::MOVE_SELF,
+                    )
+                    .ok();
                 let _ = files.send(super::desktop_files::scan(dir));
                 watch
             });
@@ -121,7 +135,9 @@ pub(super) fn watch_settings(
                     }
                     if Some(name) == status_path.file_name() {
                         match crate::bar::preferences::load() {
-                            Ok(items) => { let _ = status.send(items); }
+                            Ok(items) => {
+                                let _ = status.send(items);
+                            }
                             Err(error) => eprintln!("Ferron top bar settings error: {error}"),
                         }
                     }
@@ -1071,9 +1087,11 @@ impl Dock {
         let visible_w = (base_layout.width as f64 * scale).round().max(1.0) as usize;
         let visible_h = (base_content_height as f64 * scale).round().max(1.0) as usize;
         let visible_baseline = visible_w.saturating_mul(visible_h).saturating_mul(4);
-        if let Some(new_len) =
-            desired_pool_len(self.pool.as_ref().map(SlotPool::len), need, visible_baseline)
-        {
+        if let Some(new_len) = desired_pool_len(
+            self.pool.as_ref().map(SlotPool::len),
+            need,
+            visible_baseline,
+        ) {
             self.pool = SlotPool::new(new_len, shm).ok();
         }
         let Some(pool) = self.pool.as_mut() else {
@@ -1259,10 +1277,20 @@ fn compute_input_rects(
     let mut rects = Vec::new();
     if visible {
         if let Some(pin_menu) = pin_menu {
-            rects.push(Rect::new(pin_menu.left, 0, PIN_MENU_WIDTH, PIN_MENU_HEIGHT + 1));
+            rects.push(Rect::new(
+                pin_menu.left,
+                0,
+                PIN_MENU_WIDTH,
+                PIN_MENU_HEIGHT + 1,
+            ));
         } else if !menu.rows.is_empty() {
             // Include the gap to keep the menu open on the way up from the icon.
-            rects.push(Rect::new(menu.left, 0, menu.width, layout.content_start + 1));
+            rects.push(Rect::new(
+                menu.left,
+                0,
+                menu.width,
+                layout.content_start + 1,
+            ));
         }
         rects.extend_from_slice(blur_rects);
         // Bridge the bottom margin between the panel bottom and the reveal strip
@@ -1310,8 +1338,6 @@ fn should_hide(
 ) -> bool {
     auto_hide && visible && !pointer_inside && deadline.is_some_and(|deadline| now >= deadline)
 }
-
-
 
 #[allow(clippy::too_many_arguments)]
 fn draw(
@@ -1870,7 +1896,10 @@ mod tests {
         let visible_pool = visible_need * 2;
         let hidden_need = 1920 * EDGE_REVEAL_HEIGHT as usize * 4;
 
-        assert_eq!(desired_pool_len(None, hidden_need, visible_need), Some(hidden_need * 2));
+        assert_eq!(
+            desired_pool_len(None, hidden_need, visible_need),
+            Some(hidden_need * 2)
+        );
         assert_eq!(
             desired_pool_len(Some(visible_pool), hidden_need, visible_need),
             None

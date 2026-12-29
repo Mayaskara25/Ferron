@@ -1,11 +1,11 @@
-pub mod ethernet;
-pub mod ferron;
 pub mod battery;
 pub mod clock;
+pub mod ethernet;
+pub mod ferron;
 pub mod media;
+pub mod quick;
 pub mod settings;
 pub mod settings_control;
 pub mod utils;
 pub mod wifi;
 pub mod wifi_menu;
-pub mod quick;

@@ -87,9 +87,10 @@ fn retry_feedback(outcome: auth::AuthOutcome) -> Option<(Duration, &'static str)
     match outcome {
         auth::AuthOutcome::Authenticated => None,
         auth::AuthOutcome::Denied => Some((Duration::from_secs(2), "Could not unlock. Try again.")),
-        auth::AuthOutcome::Unavailable => {
-            Some((Duration::from_secs(4), "Authentication service unavailable."))
-        }
+        auth::AuthOutcome::Unavailable => Some((
+            Duration::from_secs(4),
+            "Authentication service unavailable.",
+        )),
         auth::AuthOutcome::Error => {
             Some((Duration::from_secs(3), "Authentication error. Try again."))
         }
@@ -433,7 +434,10 @@ impl Locker {
             KeyAction::SubmitPassword => {
                 let input =
                     std::mem::replace(&mut self.input, Zeroizing::new(String::with_capacity(512)));
-                self.checking = Some(self.profiles.password_outcome(self.view.user.clone(), input));
+                self.checking = Some(
+                    self.profiles
+                        .password_outcome(self.view.user.clone(), input),
+                );
                 self.dirty = true;
             }
             KeyAction::RetryFingerprint => {
@@ -784,12 +788,15 @@ mod tests {
             format_status(false, None, false, false, true),
             "Caps Lock is on · Press Enter to unlock"
         );
+        assert_eq!(format_status(true, None, false, false, true), "Verifying…");
         assert_eq!(
-            format_status(true, None, false, false, true),
-            "Verifying…"
-        );
-        assert_eq!(
-            format_status(false, Some("Could not unlock. Try again."), false, false, false),
+            format_status(
+                false,
+                Some("Could not unlock. Try again."),
+                false,
+                false,
+                false
+            ),
             "Could not unlock. Try again."
         );
     }

@@ -101,10 +101,8 @@ impl EthernetService {
         let kind: String = connection.get_property("Type").await?;
         let default4: bool = connection.get_property("Default").await.unwrap_or(false);
         let default6: bool = connection.get_property("Default6").await.unwrap_or(false);
-        let device_paths: Vec<OwnedObjectPath> = connection
-            .get_property("Devices")
-            .await
-            .unwrap_or_default();
+        let device_paths: Vec<OwnedObjectPath> =
+            connection.get_property("Devices").await.unwrap_or_default();
 
         let mut devices = Vec::with_capacity(device_paths.len());
         for dev_path in &device_paths {
@@ -299,7 +297,9 @@ fn classify_sysfs_interface(sys_class_net: &Path, iface: &str) -> Transport {
     }
 
     let uevent = fs::read_to_string(dir.join("uevent")).unwrap_or_default();
-    let devtype = uevent.lines().find_map(|line| line.strip_prefix("DEVTYPE="));
+    let devtype = uevent
+        .lines()
+        .find_map(|line| line.strip_prefix("DEVTYPE="));
 
     if dir.join("wireless").exists() || dir.join("phy80211").exists() || devtype == Some("wlan") {
         return Transport::Wifi;
@@ -410,7 +410,12 @@ mod tests {
             active("/ac/2", false, Transport::Wifi),
         ];
 
-        assert!(resolve_ethernet_in_use(Some("/ac/1"), ETHERNET, &both, None));
+        assert!(resolve_ethernet_in_use(
+            Some("/ac/1"),
+            ETHERNET,
+            &both,
+            None
+        ));
         assert!(!resolve_ethernet_in_use(Some("/ac/2"), WIFI, &both, None));
     }
 
@@ -431,7 +436,12 @@ mod tests {
             active("/ac/3", true, Transport::Other),
         ];
 
-        assert!(resolve_ethernet_in_use(Some("/ac/2"), "vpn", &wired_vpn, None));
+        assert!(resolve_ethernet_in_use(
+            Some("/ac/2"),
+            "vpn",
+            &wired_vpn,
+            None
+        ));
         assert!(resolve_ethernet_in_use(None, "", &wired_vpn, None));
         assert!(resolve_ethernet_in_use(
             Some("/ac/3"),

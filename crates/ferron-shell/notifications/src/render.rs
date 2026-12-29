@@ -53,46 +53,43 @@ pub fn build(font_system: &mut FontSystem, config: &Config, notification: &Notif
     let mut buffer = Buffer::new(font_system, font.body_metrics());
     buffer.set_size(Some(avail_w), None);
 
-    let shape_single_line = |buf: &mut Buffer,
-                             font_system: &mut FontSystem,
-                             raw: &str,
-                             attrs: &Attrs<'_>|
-     -> String {
-        let single = raw.split_whitespace().collect::<Vec<_>>().join(" ");
-        if single.is_empty() {
-            return single;
-        }
-        buf.set_text(&single, attrs, Shaping::Advanced, None);
-        buf.shape_until_scroll(font_system, false);
-
-        let mut runs = buf.layout_runs();
-        let Some(first_run) = runs.next() else {
-            return single;
-        };
-        if runs.next().is_none() {
-            return single;
-        }
-
-        let end_byte = first_run
-            .glyphs
-            .last()
-            .map_or(0, |g| g.end)
-            .min(single.len());
-        let mut base = single[..end_byte].trim_end().to_owned();
-        for _ in 0..8 {
-            let candidate = format!("{base}...");
-            buf.set_text(&candidate, attrs, Shaping::Advanced, None);
+    let shape_single_line =
+        |buf: &mut Buffer, font_system: &mut FontSystem, raw: &str, attrs: &Attrs<'_>| -> String {
+            let single = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+            if single.is_empty() {
+                return single;
+            }
+            buf.set_text(&single, attrs, Shaping::Advanced, None);
             buf.shape_until_scroll(font_system, false);
-            if buf.layout_runs().count() <= 1 {
-                return candidate;
+
+            let mut runs = buf.layout_runs();
+            let Some(first_run) = runs.next() else {
+                return single;
+            };
+            if runs.next().is_none() {
+                return single;
             }
-            if base.pop().is_none() {
-                return "...".to_owned();
+
+            let end_byte = first_run
+                .glyphs
+                .last()
+                .map_or(0, |g| g.end)
+                .min(single.len());
+            let mut base = single[..end_byte].trim_end().to_owned();
+            for _ in 0..8 {
+                let candidate = format!("{base}...");
+                buf.set_text(&candidate, attrs, Shaping::Advanced, None);
+                buf.shape_until_scroll(font_system, false);
+                if buf.layout_runs().count() <= 1 {
+                    return candidate;
+                }
+                if base.pop().is_none() {
+                    return "...".to_owned();
+                }
+                base = base.trim_end().to_owned();
             }
-            base = base.trim_end().to_owned();
-        }
-        format!("{base}...")
-    };
+            format!("{base}...")
+        };
 
     let mut parts: Vec<(String, Attrs)> = Vec::new();
     if !notification.app_name.is_empty() {
@@ -861,7 +858,8 @@ mod tests {
             default_action: false,
             app_name: "Brave".into(),
             summary: "Test Notification".into(),
-            body: "support.brave.app\n\nSuccess! Notifications are working! Extra trailing text".into(),
+            body: "support.brave.app\n\nSuccess! Notifications are working! Extra trailing text"
+                .into(),
             timeout: None,
             icon: Some(solid_icon(8, 8, [255, 0, 0, 255])),
         };

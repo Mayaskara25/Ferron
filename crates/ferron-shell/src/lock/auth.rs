@@ -197,7 +197,10 @@ mod tests {
         let (_, rx) = mpsc::channel();
         assert_eq!(poll(&mut Some(rx)), Some(false));
         let (_, rx_outcome) = mpsc::channel();
-        assert_eq!(poll_outcome(&mut Some(rx_outcome)), Some(AuthOutcome::Error));
+        assert_eq!(
+            poll_outcome(&mut Some(rx_outcome)),
+            Some(AuthOutcome::Error)
+        );
     }
     #[test]
     fn classifies_pam_error_codes() {
@@ -211,7 +214,10 @@ mod tests {
             classify_pam_error(ErrorCode::SERVICE_ERR),
             AuthOutcome::Unavailable
         );
-        assert_eq!(classify_pam_error(ErrorCode::SYSTEM_ERR), AuthOutcome::Error);
+        assert_eq!(
+            classify_pam_error(ErrorCode::SYSTEM_ERR),
+            AuthOutcome::Error
+        );
         assert!(AuthOutcome::Authenticated.is_authenticated());
         assert!(!AuthOutcome::Denied.is_authenticated());
         assert!(!AuthOutcome::Unavailable.is_authenticated());

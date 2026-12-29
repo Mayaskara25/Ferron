@@ -2,7 +2,10 @@ mod lock;
 use ferron_shell::{bar::spawn_listener, wayland};
 
 fn main() {
-    if std::env::args_os().nth(1).is_some_and(|arg| arg == "--notifications") {
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == "--notifications")
+    {
         ferron_notifications::run();
         return;
     }
@@ -89,7 +92,6 @@ fn main() {
 // sudo install -Dm755 target/release/ferron-shell /usr/local/bin/ferron-shell
 // systemctl --user restart ferron-shell.service
 // cd /home/jegan/aether && bash crates/ferron-shell/update.sh
-
 
 // rtk cargo build --release --locked -p ferron-shell --bin ferron-shell
 // install -m755 target/release/ferron-shell ~/.local/bin/ferron-shell

@@ -160,7 +160,9 @@ pub(super) fn install(handle: calloop::LoopHandle<'_, ShellApp>) {
                 if let Some(popup) = app.popup.as_mut() {
                     popup.dirty = true;
                 }
-                if !initial { app.show_osd(level); }
+                if !initial {
+                    app.show_osd(level);
+                }
             }
         })
         .expect("register hardware indicator");

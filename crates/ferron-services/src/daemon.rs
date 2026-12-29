@@ -34,15 +34,10 @@ fn ensure_name_owned(
     reply: RequestNameReply,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     match reply {
-        RequestNameReply::PrimaryOwner
-        | RequestNameReply::AlreadyOwner => Ok(()),
+        RequestNameReply::PrimaryOwner | RequestNameReply::AlreadyOwner => Ok(()),
 
-        RequestNameReply::Exists
-        | RequestNameReply::InQueue => {
-            Err(format!(
-                "Failed to acquire D-Bus name {SERVICE_NAME}: {reply:?}"
-            )
-            .into())
+        RequestNameReply::Exists | RequestNameReply::InQueue => {
+            Err(format!("Failed to acquire D-Bus name {SERVICE_NAME}: {reply:?}").into())
         }
     }
 }
@@ -63,13 +58,7 @@ pub async fn start() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         .member("NameLost")
         .build()?;
 
-    let mut name_lost =
-        MessageStream::for_match_rule(
-            name_lost_rule,
-            &connection,
-            None,
-        )
-        .await?;
+    let mut name_lost = MessageStream::for_match_rule(name_lost_rule, &connection, None).await?;
 
     // Register core services.
 
@@ -105,72 +94,57 @@ pub async fn start() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     // Bluetooth
     match BluetoothManager::new().await {
         Ok(bluetooth_manager) => {
-            let bluetooth_service =
-                BluetoothService::new(Arc::new(bluetooth_manager));
+            let bluetooth_service = BluetoothService::new(Arc::new(bluetooth_manager));
 
             if let Err(error) = connection
                 .object_server()
                 .at("/org/ferron/Bluetooth", bluetooth_service)
                 .await
             {
-                eprintln!(
-                    "Ferron services: failed to register Bluetooth service: {error}"
-                );
+                eprintln!("Ferron services: failed to register Bluetooth service: {error}");
             }
         }
 
         Err(error) => {
-            eprintln!(
-                "Ferron services: Bluetooth service unavailable: {error}"
-            );
+            eprintln!("Ferron services: Bluetooth service unavailable: {error}");
         }
     }
 
     // Media
     match MediaManager::new().await {
         Ok(media_manager) => {
-            let media_service =
-                MediaService::new(Arc::new(media_manager));
+            let media_service = MediaService::new(Arc::new(media_manager));
 
             if let Err(error) = connection
                 .object_server()
                 .at("/org/ferron/Media", media_service)
                 .await
             {
-                eprintln!(
-                    "Ferron services: failed to register Media service: {error}"
-                );
+                eprintln!("Ferron services: failed to register Media service: {error}");
             }
         }
 
         Err(error) => {
-            eprintln!(
-                "Ferron services: Media service unavailable: {error}"
-            );
+            eprintln!("Ferron services: Media service unavailable: {error}");
         }
     }
 
     // Wi-Fi
     match WifiManager::new().await {
         Ok(wifi_manager) => {
-            let wifi_service =
-                WifiService::new(Arc::new(wifi_manager));
+            let wifi_service = WifiService::new(Arc::new(wifi_manager));
 
             if let Err(error) = connection
                 .object_server()
                 .at("/org/ferron/Network/Wifi", wifi_service)
                 .await
             {
-                eprintln!(
-                    "Ferron services: failed to register Wi-Fi service: {error}"
-                );
+                eprintln!("Ferron services: failed to register Wi-Fi service: {error}");
             }
         }
 
         Err(error) => {
-            eprintln!(
-                "Ferron services: Wi-Fi service unavailable: {error}"
-            );
+            eprintln!("Ferron services: Wi-Fi service unavailable: {error}");
         }
     }
 
@@ -182,26 +156,19 @@ pub async fn start() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 .at("/org/ferron/Network/Ethernet", ethernet_service)
                 .await
             {
-                eprintln!(
-                    "Ferron services: failed to register Ethernet service: {error}"
-                );
+                eprintln!("Ferron services: failed to register Ethernet service: {error}");
             }
         }
 
         Err(error) => {
-            eprintln!(
-                "Ferron services: Ethernet service unavailable: {error}"
-            );
+            eprintln!("Ferron services: Ethernet service unavailable: {error}");
         }
     }
 
     // Acquire the Ferron bus name only after every
     // available object path is exported.
     let reply = connection
-        .request_name_with_flags(
-            SERVICE_NAME,
-            service_name_flags(),
-        )
+        .request_name_with_flags(SERVICE_NAME, service_name_flags())
         .await?;
 
     ensure_name_owned(reply)?;
@@ -277,20 +244,12 @@ pub async fn start() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     // Gracefully stop alerts.
     let _ = shutdown_tx.send(true);
 
-    let _ = tokio::time::timeout(
-        Duration::from_secs(2),
-        alerts_task,
-    )
-    .await;
+    let _ = tokio::time::timeout(Duration::from_secs(2), alerts_task).await;
 
     // Release the D-Bus name if still owned.
     if !lost_name {
-        if let Err(error) =
-            connection.release_name(SERVICE_NAME).await
-        {
-            eprintln!(
-                "Ferron services: failed to release {SERVICE_NAME}: {error}"
-            );
+        if let Err(error) = connection.release_name(SERVICE_NAME).await {
+            eprintln!("Ferron services: failed to release {SERVICE_NAME}: {error}");
         }
     }
 
@@ -305,36 +264,22 @@ mod tests {
     fn service_name_flags_allow_clean_replacement() {
         let flags = service_name_flags();
 
-        assert!(flags.contains(
-            RequestNameFlags::ALLOW_REPLACEMENT
-        ));
+        assert!(flags.contains(RequestNameFlags::ALLOW_REPLACEMENT));
 
-        assert!(flags.contains(
-            RequestNameFlags::REPLACE_EXISTING
-        ));
+        assert!(flags.contains(RequestNameFlags::REPLACE_EXISTING));
 
-        assert!(flags.contains(
-            RequestNameFlags::DO_NOT_QUEUE
-        ));
+        assert!(flags.contains(RequestNameFlags::DO_NOT_QUEUE));
     }
 
     #[test]
     fn ensure_name_owned_accepts_owner_replies_and_rejects_conflicts() {
-        assert!(
-            ensure_name_owned(RequestNameReply::PrimaryOwner).is_ok()
-        );
+        assert!(ensure_name_owned(RequestNameReply::PrimaryOwner).is_ok());
 
-        assert!(
-            ensure_name_owned(RequestNameReply::AlreadyOwner).is_ok()
-        );
+        assert!(ensure_name_owned(RequestNameReply::AlreadyOwner).is_ok());
 
-        assert!(
-            ensure_name_owned(RequestNameReply::Exists).is_err()
-        );
+        assert!(ensure_name_owned(RequestNameReply::Exists).is_err());
 
-        assert!(
-            ensure_name_owned(RequestNameReply::InQueue).is_err()
-        );
+        assert!(ensure_name_owned(RequestNameReply::InQueue).is_err());
     }
 
     #[test]

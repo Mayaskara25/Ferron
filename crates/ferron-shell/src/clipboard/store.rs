@@ -129,10 +129,7 @@ impl ClipboardStore {
             return Ok(None);
         }
         if text.len() > MAX_TEXT_BYTES {
-            return Err(format!(
-                "text entry exceeds {} byte limit",
-                MAX_TEXT_BYTES
-            ));
+            return Err(format!("text entry exceeds {} byte limit", MAX_TEXT_BYTES));
         }
 
         let hash = sha256_hex(text.as_bytes());
@@ -777,13 +774,28 @@ mod tests {
             let text = format!("{i:04}{}", "a".repeat(INLINE_TEXT_LIMIT));
             store.insert_text(&text, "text/plain").unwrap().unwrap();
             if i == 0 {
-                let rel = store.entries().iter().find(|e| e.preview.starts_with("0000")).unwrap().blob_file.clone().unwrap();
+                let rel = store
+                    .entries()
+                    .iter()
+                    .find(|e| e.preview.starts_with("0000"))
+                    .unwrap()
+                    .blob_file
+                    .clone()
+                    .unwrap();
                 spilled_paths.push(tmp.0.join(rel));
             }
         }
 
-        assert_eq!(store.entries().iter().filter(|e| !e.pinned).count(), MAX_UNPINNED);
-        assert!(store.entries().iter().any(|e| e.id == pinned_id && e.pinned));
+        assert_eq!(
+            store.entries().iter().filter(|e| !e.pinned).count(),
+            MAX_UNPINNED
+        );
+        assert!(
+            store
+                .entries()
+                .iter()
+                .any(|e| e.id == pinned_id && e.pinned)
+        );
         for path in spilled_paths {
             assert!(!path.exists());
         }
@@ -817,7 +829,10 @@ mod tests {
         let tmp = TempDir::new("reload");
         let id = {
             let mut store = ClipboardStore::load_or_new(tmp.0.clone());
-            let id = store.insert_text("persisted", "text/plain").unwrap().unwrap();
+            let id = store
+                .insert_text("persisted", "text/plain")
+                .unwrap()
+                .unwrap();
             store.toggle_pin(id).unwrap();
             id
         };

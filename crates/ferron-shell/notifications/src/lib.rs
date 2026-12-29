@@ -1,5 +1,5 @@
-pub mod center_text;
 mod anim;
+pub mod center_text;
 mod config;
 mod render;
 mod ui;

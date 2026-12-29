@@ -597,11 +597,13 @@ mod tests {
                     HoverTarget::Tray(idx)
                 );
             }
-            assert!(layout(usize::MAX)
-                .bounds(w, h, clock, battery, scale)
-                .tray
-                .iter()
-                .all(|r| r.x >= 0 && r.x + r.w < wifi.x));
+            assert!(
+                layout(usize::MAX)
+                    .bounds(w, h, clock, battery, scale)
+                    .tray
+                    .iter()
+                    .all(|r| r.x >= 0 && r.x + r.w < wifi.x)
+            );
         }
     }
 

@@ -1,9 +1,9 @@
 use std::time::{Duration, Instant};
 
 use crate::clients::wifi::{ConnectedNetwork, WifiClient, WifiNetwork};
+use calloop::channel::Sender;
 use ferron_themes::assets::{self, ETHERNET_BAR, WIFI_BAR_CONNECTED, WIFI_BAR_DISCONNECTED};
 use ferron_ui::gfx::{Canvas, SvgCache};
-use calloop::channel::Sender;
 use tokio::sync::mpsc::UnboundedReceiver;
 
 const REFRESH_INTERVAL: Duration = Duration::from_secs(5);
@@ -244,7 +244,11 @@ pub fn draw(
 }
 
 fn network_icon(wifi: Option<&WifiInfo>, ethernet: bool) -> &'static str {
-    if ethernet { ETHERNET_BAR } else { wifi_icon(wifi) }
+    if ethernet {
+        ETHERNET_BAR
+    } else {
+        wifi_icon(wifi)
+    }
 }
 
 pub fn wifi_icon(wifi: Option<&WifiInfo>) -> &'static str {

@@ -1,8 +1,8 @@
+use calloop::channel::Sender;
 use ferron_services::services::{
     audio::volume::{AudioBackend, AudioDevices, AudioState},
     display::brightness::BrightnessBackend,
 };
-use calloop::channel::Sender;
 use tokio::sync::mpsc::UnboundedReceiver;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

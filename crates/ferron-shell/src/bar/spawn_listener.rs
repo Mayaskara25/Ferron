@@ -1,6 +1,6 @@
+use calloop::channel::Sender;
 use ferron_services::services::battery::model::BatteryInfo;
 use ferron_themes::ThemeKind;
-use calloop::channel::Sender;
 
 use crate::{
     bar::{
@@ -49,8 +49,7 @@ pub fn spawn_system_services(
         tokio::sync::mpsc::unbounded_channel::<WifiToggleRequest>();
     let (wifi_action_tx, wifi_action_rx) =
         tokio::sync::mpsc::unbounded_channel::<WifiActionRequest>();
-    let (bluetooth_tx, bluetooth_rx) =
-        tokio::sync::mpsc::unbounded_channel::<BluetoothCommand>();
+    let (bluetooth_tx, bluetooth_rx) = tokio::sync::mpsc::unbounded_channel::<BluetoothCommand>();
     let (control_tx, control_rx) = tokio::sync::mpsc::unbounded_channel::<ControlRequest>();
     let (media_control_tx, media_control_rx) =
         tokio::sync::mpsc::unbounded_channel::<MediaRequest>();

@@ -99,7 +99,10 @@ pub struct Border {
 
 impl Default for Border {
     fn default() -> Self {
-        Self { width: 1.0, color: Rgba(255, 255, 255, 26) }
+        Self {
+            width: 1.0,
+            color: Rgba(255, 255, 255, 26),
+        }
     }
 }
 
@@ -111,7 +114,9 @@ pub struct Background {
 
 impl Default for Background {
     fn default() -> Self {
-        Self { color: Rgba(12, 14, 18, 82) }
+        Self {
+            color: Rgba(12, 14, 18, 82),
+        }
     }
 }
 
@@ -258,7 +263,9 @@ pub struct Panel {
 
 impl Default for Panel {
     fn default() -> Self {
-        Self { position: Position::TopRight }
+        Self {
+            position: Position::TopRight,
+        }
     }
 }
 
@@ -330,7 +337,10 @@ mod tests {
         assert_eq!(parse_color("#abc").unwrap(), Rgba(0xaa, 0xbb, 0xcc, 255));
         assert_eq!(parse_color("#abcd").unwrap(), Rgba(0xaa, 0xbb, 0xcc, 0xdd));
         assert_eq!(parse_color("#aabbcc").unwrap(), Rgba(0xaa, 0xbb, 0xcc, 255));
-        assert_eq!(parse_color("#aabbccdd").unwrap(), Rgba(0xaa, 0xbb, 0xcc, 0xdd));
+        assert_eq!(
+            parse_color("#aabbccdd").unwrap(),
+            Rgba(0xaa, 0xbb, 0xcc, 0xdd)
+        );
     }
 
     #[test]
@@ -355,7 +365,11 @@ mod tests {
     #[test]
     fn the_bundled_default_is_the_original_look() {
         let bundled: Config = toml::from_str(BUNDLED).expect("data/config.toml must parse");
-        assert_eq!(bundled, Config::default(), "a missing key must match the bundled value");
+        assert_eq!(
+            bundled,
+            Config::default(),
+            "a missing key must match the bundled value"
+        );
 
         assert_eq!(bundled.border.width, 1.0);
         assert_eq!(bundled.border.color, Rgba(255, 255, 255, 26));
@@ -368,7 +382,11 @@ mod tests {
         assert_eq!(bundled.font.title_weight, FontWeight(Weight::BOLD));
         assert_eq!(bundled.font.body_weight, FontWeight(Weight::NORMAL));
         assert!(bundled.animation.enabled, "animation is on out of the box");
-        assert_eq!(bundled.panel.position, Position::TopRight, "the original corner");
+        assert_eq!(
+            bundled.panel.position,
+            Position::TopRight,
+            "the original corner"
+        );
     }
 
     #[test]
@@ -402,7 +420,10 @@ mod tests {
     fn an_unknown_position_is_rejected() {
         let bad: Result<Config, _> = toml::from_str("[panel]\nposition = \"middle\"\n");
         let message = bad.expect_err("middle is not a position").to_string();
-        assert!(message.contains("top-left"), "the error should list the choices: {message}");
+        assert!(
+            message.contains("top-left"),
+            "the error should list the choices: {message}"
+        );
     }
 
     #[test]
@@ -414,7 +435,9 @@ mod tests {
 
     #[test]
     fn with_no_user_file_the_bundled_default_applies() {
-        let missing = env::temp_dir().join("plush-absent-config").join("config.toml");
+        let missing = env::temp_dir()
+            .join("plush-absent-config")
+            .join("config.toml");
         let config = load_from(&missing).expect("a missing file is not an error");
         assert_eq!(config, Config::default());
     }
@@ -428,11 +451,18 @@ mod tests {
         fs::write(&path, "[border]\nwidth = 7.0\n").unwrap();
         let config = load_from(&path).unwrap();
         assert_eq!(config.border.width, 7.0);
-        assert_eq!(config.background.color, Rgba(12, 14, 18, 82), "untouched keys stay default");
+        assert_eq!(
+            config.background.color,
+            Rgba(12, 14, 18, 82),
+            "untouched keys stay default"
+        );
 
         fs::write(&path, "[border]\nwidth = \"thick\"\n").unwrap();
         let err = load_from(&path).unwrap_err();
-        assert!(err.contains(&path.display().to_string()), "the error must name the file: {err}");
+        assert!(
+            err.contains(&path.display().to_string()),
+            "the error must name the file: {err}"
+        );
 
         fs::remove_file(&path).unwrap();
     }

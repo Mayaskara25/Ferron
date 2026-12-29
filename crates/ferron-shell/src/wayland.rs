@@ -1,14 +1,14 @@
 mod center;
-mod mirror;
-mod desktop_widget;
 mod desktop_files;
-mod weather;
-#[path = "../../ferron-settings/src/widget_settings.rs"]
-mod widget_settings;
+mod desktop_widget;
 mod dock;
 #[path = "dock_settings.rs"]
 mod dock_settings;
+mod mirror;
 mod osd;
+mod weather;
+#[path = "../../ferron-settings/src/widget_settings.rs"]
+mod widget_settings;
 use calloop::EventLoop;
 use calloop::channel::{self, Event as ChannelEvent, Sender};
 use calloop_wayland_source::WaylandSource;
@@ -369,7 +369,10 @@ impl ShellApp {
             self.battery.as_ref(),
             &self.menu,
             menu_index,
-            topbar::Layout { items: &self.status_items, tray_count: self.tray.len() },
+            topbar::Layout {
+                items: &self.status_items,
+                tray_count: self.tray.len(),
+            },
             bar.scale as f32,
         )
         .unwrap_or(12)
@@ -449,18 +452,14 @@ impl ShellApp {
             bar.h,
             &mut self.fonts,
             self.battery.as_ref(),
-            topbar::Layout { items: &self.status_items, tray_count: self.tray.len() },
+            topbar::Layout {
+                items: &self.status_items,
+                tray_count: self.tray.len(),
+            },
             width,
             bar.scale as f32,
         );
-        self.show_popup(
-            bar_id,
-            0,
-            PopupKind::Wifi,
-            (width, height),
-            anchor_x,
-            1.0,
-        );
+        self.show_popup(bar_id, 0, PopupKind::Wifi, (width, height), anchor_x, 1.0);
     }
 
     fn resize_wifi_popup(&mut self) {
@@ -484,7 +483,10 @@ impl ShellApp {
             bar.h,
             &mut self.fonts,
             self.battery.as_ref(),
-            topbar::Layout { items: &self.status_items, tray_count: self.tray.len() },
+            topbar::Layout {
+                items: &self.status_items,
+                tray_count: self.tray.len(),
+            },
             width,
             bar.scale as f32,
         );
@@ -566,10 +568,15 @@ impl ShellApp {
             bar.h,
             &mut self.fonts,
             self.battery.as_ref(),
-            topbar::Layout { items: &self.status_items, tray_count: self.tray.len() },
+            topbar::Layout {
+                items: &self.status_items,
+                tray_count: self.tray.len(),
+            },
             width,
             bar.scale as f32,
-        ) else { return };
+        ) else {
+            return;
+        };
         self.show_popup(
             bar_id,
             0,
@@ -610,7 +617,10 @@ impl ShellApp {
             bar.h,
             &mut self.fonts,
             self.battery.as_ref(),
-            topbar::Layout { items: &self.status_items, tray_count: self.tray.len() },
+            topbar::Layout {
+                items: &self.status_items,
+                tray_count: self.tray.len(),
+            },
             width,
             bar.scale as f32,
         );
@@ -647,7 +657,11 @@ impl ShellApp {
         let bar_scale = bar.scale;
         let (width, height) = size;
 
-        if self.popup.as_ref().is_some_and(|p| p.kind == PopupKind::Center) {
+        if self
+            .popup
+            .as_ref()
+            .is_some_and(|p| p.kind == PopupKind::Center)
+        {
             self.close_popup();
         }
         if let Some(popup) = self.popup.as_mut() {
@@ -728,7 +742,10 @@ impl ShellApp {
         let Some(popup) = self.popup.as_ref() else {
             return;
         };
-        if !matches!(popup.kind, PopupKind::GlobalMenu | PopupKind::Tray | PopupKind::System | PopupKind::Desktop) {
+        if !matches!(
+            popup.kind,
+            PopupKind::GlobalMenu | PopupKind::Tray | PopupKind::System | PopupKind::Desktop
+        ) {
             return;
         }
         let has_back = !popup.submenu_path.is_empty();
@@ -859,15 +876,28 @@ impl ShellApp {
         bar.dirty = false;
 
         let scale = bar.scale.max(1.0);
-        if let Some(popup) = self.popup.as_mut().filter(|p| p.bar_id == id && p.kind == PopupKind::Battery) {
+        if let Some(popup) = self
+            .popup
+            .as_mut()
+            .filter(|p| p.bar_id == id && p.kind == PopupKind::Battery)
+        {
             match topbar::battery_anchor_logical_x(
-                bar.w, bar.h, &mut self.fonts, self.battery.as_ref(),
-                topbar::Layout { items: &self.status_items, tray_count: self.tray.len() },
-                popup.w, scale as f32,
+                bar.w,
+                bar.h,
+                &mut self.fonts,
+                self.battery.as_ref(),
+                topbar::Layout {
+                    items: &self.status_items,
+                    tray_count: self.tray.len(),
+                },
+                popup.w,
+                scale as f32,
             ) {
                 Some(x) if x != popup.anchor_x => {
                     popup.anchor_x = x;
-                    popup.layer.set_margin(battery::status_popup_top_margin(), 0, 0, x);
+                    popup
+                        .layer
+                        .set_margin(battery::status_popup_top_margin(), 0, 0, x);
                     popup.layer.commit();
                 }
                 None => self.close_popup(),
@@ -896,15 +926,15 @@ impl ShellApp {
             std::slice::from_raw_parts_mut(bytes.as_mut_ptr() as *mut u32, bytes.len() / 4)
         };
 
-        let open_menu = self
-            .popup
-            .as_ref()
-            .filter(|p| p.bar_id == id)
-            .map_or(HoverTarget::None, |p| match p.kind {
-                PopupKind::System => HoverTarget::Logo,
-                PopupKind::GlobalMenu => HoverTarget::Menu(p.menu_index),
-                _ => HoverTarget::None,
-            });
+        let open_menu =
+            self.popup
+                .as_ref()
+                .filter(|p| p.bar_id == id)
+                .map_or(HoverTarget::None, |p| match p.kind {
+                    PopupKind::System => HoverTarget::Logo,
+                    PopupKind::GlobalMenu => HoverTarget::Menu(p.menu_index),
+                    _ => HoverTarget::None,
+                });
 
         let blur_rects = {
             let mut cv = Canvas::with_scale(buf, pw, ph, scale as f32);
@@ -1035,7 +1065,10 @@ impl ShellApp {
                         scale as f32,
                     );
                 }
-                PopupKind::GlobalMenu | PopupKind::Tray | PopupKind::System | PopupKind::Desktop => {
+                PopupKind::GlobalMenu
+                | PopupKind::Tray
+                | PopupKind::System
+                | PopupKind::Desktop => {
                     let has_back = !popup.submenu_path.is_empty();
                     let items = active_popup_items(&self.menu, &self.tray, &popup);
                     menu_popup::draw(
@@ -1065,7 +1098,16 @@ impl ShellApp {
         let surf = popup.layer.wl_surface();
         if popup.kind == PopupKind::Center {
             if let Ok(region) = Region::new(&self.compositor) {
-                region.add(0, 0, popup.w, if self.center.scrollable() { popup.h } else { 50 });
+                region.add(
+                    0,
+                    0,
+                    popup.w,
+                    if self.center.scrollable() {
+                        popup.h
+                    } else {
+                        50
+                    },
+                );
                 for r in &blur_rects {
                     region.add(r.x, r.y, r.w, r.h);
                 }
@@ -1209,11 +1251,21 @@ pub fn run(
     let (status_tx, status_rx) = channel::channel();
     let (widgets_tx, widgets_rx) = channel::channel();
     let (files_tx, files_rx) = channel::channel();
-    dock::watch_settings(dock_settings_tx, catalog_tx, status_tx, widgets_tx, files_tx);
+    dock::watch_settings(
+        dock_settings_tx,
+        catalog_tx,
+        status_tx,
+        widgets_tx,
+        files_tx,
+    );
     let audio_state = AudioBackend::get().ok();
     let mut app = ShellApp {
         center: center::Center::default(),
-        widgets: widget_settings::Widgets::load().unwrap_or(widget_settings::Widgets { desktop: false, center: true, ..Default::default() }),
+        widgets: widget_settings::Widgets::load().unwrap_or(widget_settings::Widgets {
+            desktop: false,
+            center: true,
+            ..Default::default()
+        }),
         weather: Default::default(),
         desktop_widgets: HashMap::new(),
         desktop_entries: Vec::new(),
@@ -1223,8 +1275,11 @@ pub fn run(
         qh: qh.clone(),
         registry,
         subsurfaces: smithay_client_toolkit::subcompositor::SubcompositorState::bind(
-            compositor.wl_compositor().clone(), &globals, &qh,
-        ).expect("wl_subcompositor is not available"),
+            compositor.wl_compositor().clone(),
+            &globals,
+            &qh,
+        )
+        .expect("wl_subcompositor is not available"),
         compositor,
         outputs,
         seats,
@@ -1251,7 +1306,8 @@ pub fn run(
         menu: GlobalMenuSnapshot::default(),
         dock_apps: dock::Apps::load(&dock_settings),
         usage: Default::default(),
-        status_items: crate::bar::preferences::load().unwrap_or_else(|_|crate::bar::preferences::DEFAULT.to_vec()),
+        status_items: crate::bar::preferences::load()
+            .unwrap_or_else(|_| crate::bar::preferences::DEFAULT.to_vec()),
         dock_settings,
         tray: Vec::new(),
         tray_tx,
@@ -1277,36 +1333,51 @@ pub fn run(
         EventLoop::try_new().expect("failed to create calloop event loop");
     let loop_handle = event_loop.handle();
     osd::install(loop_handle.clone());
-    loop_handle.insert_source(files_rx, |event, _, app| {
-        if let ChannelEvent::Msg(entries) = event {
-            if app.popup.as_ref().is_some_and(|p| p.kind == PopupKind::Desktop) {
-                app.close_popup();
+    loop_handle
+        .insert_source(files_rx, |event, _, app| {
+            if let ChannelEvent::Msg(entries) = event {
+                if app
+                    .popup
+                    .as_ref()
+                    .is_some_and(|p| p.kind == PopupKind::Desktop)
+                {
+                    app.close_popup();
+                }
+                app.desktop_entries = entries;
+                for icons in app.file_layers.values_mut() {
+                    icons.dirty = true;
+                }
+                app.sync_files();
             }
-            app.desktop_entries = entries;
-            for icons in app.file_layers.values_mut() { icons.dirty = true; }
-            app.sync_files();
-        }
-    }).expect("failed to register desktop directory watcher");
-    loop_handle.insert_source(widgets_rx, |event, _, app| {
-        if let ChannelEvent::Msg(widgets) = event {
-            app.center.calendar_hidden = !widgets.center;
-            app.widgets = widgets;
-            app.sync_widget();
-            app.mark_all_dirty();
-        }
-    }).expect("failed to register widget settings");
-    use calloop::timer::{Timer, TimeoutAction};
+        })
+        .expect("failed to register desktop directory watcher");
+    loop_handle
+        .insert_source(widgets_rx, |event, _, app| {
+            if let ChannelEvent::Msg(widgets) = event {
+                app.center.calendar_hidden = !widgets.center;
+                app.widgets = widgets;
+                app.sync_widget();
+                app.mark_all_dirty();
+            }
+        })
+        .expect("failed to register widget settings");
+    use calloop::timer::{TimeoutAction, Timer};
     // Return unused pages after startup icon and application discovery settles.
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     loop_handle
-        .insert_source(Timer::from_duration(std::time::Duration::from_secs(10)), |_, _, _| {
-            unsafe extern "C" {
-                fn malloc_trim(pad: usize) -> std::ffi::c_int;
-            }
-            // SAFETY: glibc accepts any pad value and synchronizes its arenas.
-            unsafe { malloc_trim(0); }
-            TimeoutAction::Drop
-        })
+        .insert_source(
+            Timer::from_duration(std::time::Duration::from_secs(10)),
+            |_, _, _| {
+                unsafe extern "C" {
+                    fn malloc_trim(pad: usize) -> std::ffi::c_int;
+                }
+                // SAFETY: glibc accepts any pad value and synchronizes its arenas.
+                unsafe {
+                    malloc_trim(0);
+                }
+                TimeoutAction::Drop
+            },
+        )
         .expect("failed to register startup memory cleanup");
     let mut mirror = mirror::Mirror::default();
     let interval = std::time::Duration::from_secs(2);
@@ -1682,7 +1753,11 @@ impl OutputHandler for ShellApp {
 
 impl LayerShellHandler for ShellApp {
     fn closed(&mut self, _: &Connection, _: &QueueHandle<Self>, layer: &LayerSurface) {
-        if let Some((&id, _)) = self.file_layers.iter().find(|(_, icons)| &icons.layer == layer) {
+        if let Some((&id, _)) = self
+            .file_layers
+            .iter()
+            .find(|(_, icons)| &icons.layer == layer)
+        {
             self.file_layers.remove(&id);
             return;
         }
@@ -1725,7 +1800,11 @@ impl LayerShellHandler for ShellApp {
             self.sync_files();
             return;
         }
-        if let Some(widget) = self.desktop_widgets.values_mut().find(|w| &w.layer == layer) {
+        if let Some(widget) = self
+            .desktop_widgets
+            .values_mut()
+            .find(|w| &w.layer == layer)
+        {
             widget.configured = true;
             self.sync_widget();
             return;
@@ -1943,8 +2022,14 @@ impl PointerHandler for ShellApp {
         events: &[PointerEvent],
     ) {
         for event in events {
-            if self.file_pointer(event) { continue; }
-            if let Some(widget) = self.desktop_widgets.values_mut().find(|w| w.layer.wl_surface() == &event.surface) {
+            if self.file_pointer(event) {
+                continue;
+            }
+            if let Some(widget) = self
+                .desktop_widgets
+                .values_mut()
+                .find(|w| w.layer.wl_surface() == &event.surface)
+            {
                 widget.pointer(event);
                 continue;
             }
@@ -2011,7 +2096,10 @@ impl PointerHandler for ShellApp {
                     &mut self.fonts,
                     self.battery.as_ref(),
                     &self.menu,
-                    topbar::Layout { items: &self.status_items, tray_count: self.tray.len() },
+                    topbar::Layout {
+                        items: &self.status_items,
+                        tray_count: self.tray.len(),
+                    },
                     bar_scale as f32,
                 );
                 match &event.kind {
@@ -2084,7 +2172,10 @@ impl PointerHandler for ShellApp {
                                     self.close_popup();
                                 } else {
                                     let size = menu_popup::logical_size(
-                                        &mut self.fonts, &global_menu::SYSTEM_MENU, false, 1.,
+                                        &mut self.fonts,
+                                        &global_menu::SYSTEM_MENU,
+                                        false,
+                                        1.,
                                     );
                                     self.show_popup(bar_id, 0, PopupKind::System, size, 4, 1.);
                                     self.resize_popup_for_current_items();
@@ -2229,9 +2320,10 @@ impl PointerHandler for ShellApp {
                             wifi_menu::Hit::OpenSettings => {
                                 self.close_popup();
                                 std::thread::spawn(|| {
-                                    let primary = std::process::Command::new("ferron-settings-cpui")
-                                        .arg("--wifi")
-                                        .spawn();
+                                    let primary =
+                                        std::process::Command::new("ferron-settings-cpui")
+                                            .arg("--wifi")
+                                            .spawn();
                                     if primary.is_err()
                                         && let Err(error) =
                                             std::process::Command::new("ferron-settings")
@@ -2249,11 +2341,21 @@ impl PointerHandler for ShellApp {
                 Some(PopupKind::Battery) => {
                     let hit = !matches!(event.kind, PointerEventKind::Leave { .. })
                         && battery::settings_at(event.position.0, event.position.1);
-                    if hit && matches!(event.kind, PointerEventKind::Press { button: BTN_LEFT, .. }) {
+                    if hit
+                        && matches!(
+                            event.kind,
+                            PointerEventKind::Press {
+                                button: BTN_LEFT,
+                                ..
+                            }
+                        )
+                    {
                         self.close_popup();
                         std::thread::spawn(|| {
                             for command in ["ferron-settings-cpui", "ferron-settings"] {
-                                if let Ok(mut child) = std::process::Command::new(command).arg("--battery").spawn() {
+                                if let Ok(mut child) =
+                                    std::process::Command::new(command).arg("--battery").spawn()
+                                {
                                     let _ = child.wait();
                                     return;
                                 }
@@ -2413,7 +2515,12 @@ impl PointerHandler for ShellApp {
                     }
                     continue;
                 }
-                Some(PopupKind::GlobalMenu | PopupKind::Tray | PopupKind::System | PopupKind::Desktop) => {}
+                Some(
+                    PopupKind::GlobalMenu
+                    | PopupKind::Tray
+                    | PopupKind::System
+                    | PopupKind::Desktop,
+                ) => {}
                 None => continue,
             }
 
