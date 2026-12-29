@@ -1,0 +1,48 @@
+{
+  "version": "v1.0.0",
+  "entity": {
+    "type": "individual",
+    "role": "owner",
+    "name": "Jeganathan",
+    "email": "jegan4044@gmail.com",
+    "phone": "9952765981",
+    "description": "Ferron is an open-source Linux desktop environment written in Rust, focused on performance, low memory consumption and native Wayland integration.\n\nFerron uses a hybrid CPU and GPU rendering architecture with CPUI and GPUI. The project aims to provide a lightweight, modern and accessible Linux desktop experience.\n\nFerron is also expanding into Ferron OS, an Arch Linux-based distribution, while keeping its desktop environment independently available for other Linux distributions.\n\nThe project is actively developed with community contributions and AI-assisted development.",
+    "webpageUrl": {
+      "url": "https://github.com/jeganxthan/Ferron",
+      "wellKnown": "https://jeganxthan.github.io/Ferron/.well-known/funding.json"
+    }
+  },
+  "projects": [],
+  "funding": {
+    "channels": [
+      {
+        "guid": "github-sponsors",
+        "type": "other",
+        "address": "https://github.com/sponsors/jeganxthan",
+        "description": "Support Ferron development through GitHub Sponsors."
+      },
+      {
+        "guid": "buy-me-a-coffee",
+        "type": "other",
+        "address": "https://buymeacoffee.com/jegan4044x",
+        "description": "Support Ferron development through GitHub Sponsors."
+      }
+    ],
+    "plans": [
+      {
+        "guid": "ferron-development",
+        "status": "active",
+        "name": "Ferron Desktop and OS Development",
+        "description": "Funding for six months of open-source development of Ferron Desktop and Ferron OS, focusing on Wayland compositor stability, memory optimization, hybrid CPU/GPU rendering, hardware compatibility, cross-distribution packaging, Arch-based ISO development and contributor documentation.\n\nBudget allocation:\n- Developer stipend: INR 180,000\n- Hardware testing: INR 60,000\n- Development and AI tools: INR 30,000\n- Hosting and build infrastructure: INR 15,000\n- Documentation and community development: INR 15,000\n\nTotal funding requested: INR 300,000.",
+        "amount": 300000,
+        "currency": "INR",
+        "frequency": "one-time",
+        "channels": [
+          "github-sponsors",
+          "buy-me-a-coffee"
+        ]
+      }
+    ],
+    "history": []
+  }
+}
