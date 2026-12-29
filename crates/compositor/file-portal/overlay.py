@@ -7,11 +7,14 @@ text = stub.read_text()
 start = text.index("    // The picker does not run on Linux")
 end = text.index("    pub(crate) fn mirror_windows_apps", start)
 text = text[:start] + text[end:]
-for name in ("cancel", "accept", "footer"):
+for name in ("cancel", "accept", "picked", "pick_address_file", "footer"):
     pos = text.index(f"    pub(crate) fn {name}(", start)
     end = text.index("\n    }", pos) + 6 if name == "footer" else text.index("\n", pos)
     text = text[:pos] + text[end:]
-stub.write_text(text[:start] + Path(__file__).with_name("picker.rs").read_text() + text[start:])
+text = text[:start] + Path(__file__).with_name("picker.rs").read_text() + text[start:]
+text = text.replace("pub mode: Mode,", "pub mode: Mode, replace: std::cell::RefCell<Option<PathBuf>>,")
+text = text.replace("pub fn patterns(&self) -> String { String::new() }", 'pub fn patterns(&self) -> String { std::env::var("FERRON_PATTERNS").unwrap_or_default() }')
+stub.write_text(text)
 
 main = src / "lib.rs"
 text = main.read_text()

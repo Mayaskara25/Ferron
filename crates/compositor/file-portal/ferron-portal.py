@@ -1,5 +1,6 @@
 #!/usr/bin/python3
-"""Handle directory selection in Ferron Files, passing other dialogs to GTK."""
+"""Open files, folders and save destinations in Ferron Files."""
+import mimetypes
 import os
 from pathlib import Path
 import socket
@@ -23,13 +24,43 @@ def interface(name):
     return Gio.DBusNodeInfo.new_for_xml(xml).lookup_interface(name)
 
 
-def selected_paths(data, multiple):
+def filter_patterns(options):
+    filters = options.get("filters", [])
+    active = options.get("current_filter") or (filters[0] if filters else None)
+    patterns = []
+    if active:
+        for kind, value in active[1]:
+            if kind == 0:
+                if value in ("*", "*.*"):
+                    return ""
+                patterns.append(value)
+            elif kind == 1:
+                extensions = mimetypes.guess_all_extensions(value, strict=False)
+                if not extensions:
+                    return ""
+                patterns.extend("*" + ext for ext in extensions)
+    return ";".join(patterns)
+
+
+def valid_path(path, mode):
+    if not os.path.isabs(path):
+        return False
+    if mode == "folder":
+        return os.path.isdir(path)
+    if mode == "open":
+        return os.path.isfile(path)
+    return (mode == "save" and os.path.basename(path) not in (b"", b".", b"..")
+            and os.path.isdir(os.path.dirname(path)) and not os.path.islink(path)
+            and (not os.path.lexists(path) or os.path.isfile(path)))
+
+
+def selected_paths(data, multiple, mode="folder"):
     if not data or not data.endswith(b"\0"):
         return []
     paths = data[:-1].split(b"\0")
-    if len(paths) > 1 and not multiple:
+    if len(paths) > 1 and (not multiple or mode == "save"):
         return []
-    if not all(os.path.isabs(p) and os.path.isdir(p) for p in paths):
+    if not all(valid_path(p, mode) for p in paths):
         return []
     return ["file://" + quote_from_bytes(p) for p in paths]
 
@@ -46,20 +77,27 @@ class Dialog:
         self.forwarded = False
 
     def start(self):
-        if (self.method != "OpenFile" or not self.options.get("directory")
-                or self.options.get("choices")):
+        if self.method == "SaveFiles" or self.options.get("choices"):
             return self.forward()
         threading.Thread(target=self.pick, daemon=True).start()
 
     def pick(self):
         try:
+            mode = "save" if self.method == "SaveFile" else (
+                "folder" if self.options.get("directory") else "open")
+            current = os.fsdecode(bytes(self.options.get("current_file", b"")).rstrip(b"\0"))
             directory = os.fsdecode(bytes(self.options.get("current_folder", b"")).rstrip(b"\0"))
+            if not directory and current:
+                directory = os.path.dirname(current)
             if (not os.path.isabs(directory) or not os.path.isdir(directory)
                     or any(0xDC80 <= ord(c) <= 0xDCFF for c in directory)):
                 directory = str(Path.home())
-            env = dict(os.environ, RUSTYFILES_MULTI_INSTANCE="1",
-                       FERRON_TITLE=self.title[:100] or "Open Folder")
-            multiple = self.options.get("multiple", False)
+            name = self.options.get("current_name") or os.path.basename(current)
+            env = dict(os.environ, RUSTYFILES_MULTI_INSTANCE="1", FERRON_MODE=mode,
+                       FERRON_FILENAME=os.path.basename(name) if mode == "save" else "",
+                       FERRON_PATTERNS=filter_patterns(self.options) if mode == "open" else "",
+                       FERRON_TITLE=self.title[:100] or ("Open Folder" if mode == "folder" else "Open"))
+            multiple = mode != "save" and self.options.get("multiple", False)
             if multiple:
                 env["FERRON_MULTIPLE"] = "1"
             else:
@@ -76,11 +114,16 @@ class Dialog:
                 with reader.makefile("rb") as stream:
                     data = stream.read(1024 * 1024)
                 code = self.child.wait()
-            uris = selected_paths(data, multiple)
+            uris = selected_paths(data, multiple, mode)
             if code and not uris:
                 GLib.idle_add(self.forward)
             elif uris:
-                GLib.idle_add(self.finish, 0, {"uris": GLib.Variant("as", uris)})
+                results = {"uris": GLib.Variant("as", uris)}
+                filters = self.options.get("filters", [])
+                active = self.options.get("current_filter") or (filters[0] if filters else None)
+                if active and mode != "folder":
+                    results["current_filter"] = GLib.Variant("(sa(us))", active)
+                GLib.idle_add(self.finish, 0, results)
             else:
                 GLib.idle_add(self.finish, 1, {})
         except (OSError, ValueError):

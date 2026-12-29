@@ -1,6 +1,6 @@
 # Ferron folder chooser
 
-Applications such as VS Code use the desktop portal to select a folder.
+Applications such as VS Code use the desktop portal to open files, select folders or save downloads.
 FileManager1 handles the separate Show in Folder action.
 
 Run these commands in a Ferron session from the repository root. This uses the
@@ -14,9 +14,9 @@ crates/compositor/file-portal/install.sh
 
 The build stages the committed Ferron Files source under target and enables the
 picker workspace in a dedicated binary. The usual file manager is unchanged.
-The user service launches a fresh picker for each directory request. Only a
-confirmed selection returns local folder URIs. Closing the window cancels
-the request. File open, save, and requests with extra choice controls pass
+The user service launches a fresh picker for each OpenFile or SaveFile request. Only a
+confirmed selection returns local file or folder URIs. Existing files require a second confirmation. Closing the window cancels
+the request. Batch SaveFiles and requests with extra choice controls pass
 through to GTK. Apps using their own dialogs bypass the desktop portal.
 
 The installer preserves the other portal preferences, links the installed

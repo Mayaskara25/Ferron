@@ -28,9 +28,34 @@ class PortalTests(unittest.TestCase):
             for invalid in [b"", path[:-1], b".\0", b"/etc/passwd\0", b"/not-a-folder-here\0"]:
                 self.assertEqual(portal.selected_paths(invalid, True), [])
 
-    def test_delegate_non_folder_dialogs_unchanged(self):
+    def test_open_and_save_destinations(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            file = Path(tmp, "sample file.txt")
+            data = bytes(file) + b"\0"
+            self.assertEqual(portal.selected_paths(data, False, "open"), [])
+            self.assertEqual(portal.selected_paths(data, False, "save"), [file.as_uri()])
+            file.touch()
+            self.assertEqual(portal.selected_paths(data, False, "open"), [file.as_uri()])
+            self.assertEqual(portal.selected_paths(data * 2, True, "save"), [])
+            self.assertEqual(portal.selected_paths(bytes(Path(tmp)) + b"\0", False, "save"), [])
+            link = Path(tmp, "link")
+            link.symlink_to(file)
+            self.assertEqual(portal.selected_paths(bytes(link) + b"\0", False, "save"), [])
+
+    def test_browser_filter_and_native_routing(self):
+        filters = [("Images", [(0, "*.png"), (0, "*.jpg")]), ("All", [(0, "*")])]
+        self.assertEqual(portal.filter_patterns({"filters": filters}), "*.png;*.jpg")
+        self.assertEqual(portal.filter_patterns({"current_filter": filters[1]}), "")
+        for method in ["OpenFile", "SaveFile"]:
+            dialog = request(method, filters=GLib.Variant("a(sa(us))", filters))
+            with patch("threading.Thread") as thread:
+                dialog.start()
+                thread.return_value.start.assert_called_once()
+            dialog.bus.call.assert_not_called()
+
+    def test_delegate_extra_choices_unchanged(self):
         for method in ["OpenFile", "SaveFile", "SaveFiles"]:
-            dialog = request(method)
+            dialog = request(method, choices=GLib.Variant("a(ssa(ss)s)", [("add", "Add", [], "false")]))
             dialog.start()
             self.assertEqual(dialog.bus.call.call_args.args[:5],
                              (portal.GTK, portal.OBJECT, portal.CHOOSER, method, dialog.args))
