@@ -11,9 +11,45 @@ const ROW: i32 = 94;
 const HEADER: i32 = 52;
 type Group = Vec<Arc<HistoryItem>>;
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+enum Alignment {
+    Left,
+    Center,
+    #[default]
+    Right,
+}
+
+fn alignment_path() -> std::path::PathBuf {
+    crate::bar::preferences::path().with_file_name("calendar-alignment.json")
+}
+
+impl Alignment {
+    fn snap(offset: i32, room: i32) -> Self {
+        if offset < room / 4 {
+            Self::Left
+        } else if offset > room * 3 / 4 {
+            Self::Right
+        } else {
+            Self::Center
+        }
+    }
+    fn offset(self, room: i32) -> i32 {
+        match self {
+            Self::Left => 0,
+            Self::Center => room / 2,
+            Self::Right => room,
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Center {
     pub(super) calendar_hidden: bool,
+    editing: bool,
+    lift: Option<Instant>,
+    alignment: Alignment,
+    drag: Option<(i32, i32)>,
+    room: i32,
     groups: Vec<Group>,
     text: Option<CenterText>,
     expanded: Option<String>,
@@ -28,6 +64,8 @@ pub(super) struct Center {
 #[derive(Clone)]
 enum Action {
     EditWidgets,
+    Gallery,
+    MoveCalendar(i32),
     Close,
     Clear,
     Toggle(String),
@@ -164,6 +202,10 @@ impl ShellApp {
         self.show_popup(id, 0, PopupKind::Center, (w, height), x, 1.);
         self.center = Center {
             calendar_hidden: !self.widgets.center,
+            alignment: std::fs::read(alignment_path())
+                .ok()
+                .and_then(|data| serde_json::from_slice(&data).ok())
+                .unwrap_or_default(),
             slide: Some(Instant::now()),
             ..Default::default()
         };
@@ -193,7 +235,7 @@ impl ShellApp {
             }
         }
         let mut moving = false;
-        for t in [&mut c.slide, &mut c.drop_start] {
+        for t in [&mut c.slide, &mut c.drop_start, &mut c.lift] {
             if t.is_some() {
                 p.dirty = true;
                 if progress(*t) >= 1. {
@@ -216,8 +258,44 @@ impl Center {
         }
     }
 
+    pub(super) fn scrollable(&self) -> bool {
+        !self.calendar_hidden && self.limit > 0
+    }
+
+    pub(super) fn handles(&self, event: &PointerEvent) -> bool {
+        match &event.kind {
+            PointerEventKind::Axis { .. } => self.limit > 0 && self.drag.is_none(),
+            PointerEventKind::Press {
+                button: BTN_LEFT, ..
+            } => true,
+            PointerEventKind::Motion { .. }
+            | PointerEventKind::Release {
+                button: BTN_LEFT, ..
+            } => self.drag.is_some(),
+            _ => false,
+        }
+    }
+
     pub(super) fn pointer(&mut self, event: &PointerEvent) {
         match &event.kind {
+            PointerEventKind::Motion { .. } => {
+                if let Some((grab, offset)) = &mut self.drag {
+                    *offset = (event.position.0.round() as i32 - *grab).clamp(0, self.room);
+                }
+            }
+            PointerEventKind::Release {
+                button: BTN_LEFT, ..
+            } => {
+                if let Some((_, offset)) = self.drag.take() {
+                    self.alignment = Alignment::snap(offset, self.room);
+                    let path = alignment_path();
+                    if let Err(e) = std::fs::create_dir_all(path.parent().unwrap())
+                        .and_then(|_| std::fs::write(path, serde_json::to_vec(&self.alignment)?))
+                    {
+                        eprintln!("Could not save calendar alignment: {e}");
+                    }
+                }
+            }
             PointerEventKind::Axis { vertical, .. } => {
                 let delta = if vertical.value120 != 0 {
                     vertical.value120.saturating_mul(ROW) / 120
@@ -239,7 +317,16 @@ impl Center {
                 };
                 match action.clone() {
                     Action::Close => self.close(),
+                    Action::MoveCalendar(offset) => self.drag = Some((x - offset, offset)),
                     Action::EditWidgets => {
+                        self.editing = !self.editing;
+                        self.lift = Some(Instant::now());
+                        self.drag = None;
+                        if self.editing {
+                            self.scroll = self.limit;
+                        }
+                    }
+                    Action::Gallery => {
                         self.close();
                         global_menu::trigger_action(global_menu::MenuAction::IpcSpawn(vec![
                             "ferron-settings".into(),
@@ -318,52 +405,89 @@ impl Center {
                 }
             })
             .sum();
-        let h = if h >= 418 && width >= 212 {
-            let calendar = Calendar::current();
-            let height = if self.calendar_hidden {
-                0
+        let show_footer = h >= 320 && width >= 212;
+        let has_widgets = show_footer && !self.calendar_hidden;
+        let calendar = Calendar::current();
+        let height = if has_widgets { calendar.height() } else { 0 };
+        let history_height = total.max(76);
+        // With widgets, scroll the entire stack. Otherwise preserve the normal history viewport.
+        let footer = if show_footer { 58 } else { 0 };
+        self.limit = (HEADER + history_height + height + footer - h).max(0);
+        self.scroll = self.scroll.clamp(0, self.limit);
+        let bottom = HEADER + history_height - self.scroll;
+        if show_footer {
+            self.room = width - 212;
+            let offset = self
+                .drag
+                .map(|(_, offset)| offset.clamp(0, self.room))
+                .unwrap_or_else(|| self.alignment.offset(self.room));
+            let left = x + offset;
+            let lift = if self.editing {
+                progress(self.lift)
             } else {
-                calendar.height()
+                1. - progress(self.lift)
             };
-            let bottom = (HEADER + total.max(76)).min(h - height - 58);
-            let panel_width = 212;
-            let left = x + width - panel_width;
-            let top = bottom + 12;
-            if !self.calendar_hidden {
+            let top = bottom + 12 - (lift * 5.).round() as i32;
+            if has_widgets && top < h {
+                if self.editing {
+                    let snapped = x + Alignment::snap(offset, self.room).offset(self.room);
+                    cv.stroke_rounded_rect(
+                        box_at(snapped - 4, top - 4, 220, height + 8),
+                        23. * s,
+                        2. * s,
+                        Color::rgba(92, 163, 255, 230),
+                    );
+                    cv.fill_rounded_rect(
+                        box_at(left - 2, top + 2, 216, height + 4),
+                        22. * s,
+                        Color::rgba(0, 0, 0, 80),
+                    );
+                    self.hits.push((
+                        Rect::new(left, top, 212, height),
+                        Action::MoveCalendar(offset),
+                    ));
+                }
                 calendar.draw(cv, fonts, theme, left, top);
             }
-            let y = top + height + 10;
-            let mut button = |left: i32, w: i32, title: &str, action: Action| {
-                let rect = box_at(left, y, w, 28);
-                cv.add_blur_rounded_rect(rect, 14. * s);
-                cv.fill_rounded_rect(
-                    rect,
-                    14. * s,
-                    if dark {
-                        Color::rgba(32, 32, 34, 220)
-                    } else {
-                        Color::rgba(255, 255, 255, 220)
-                    },
-                );
-                cv.stroke_rounded_rect(rect, 14. * s, s, border);
-                let size = px(12) as u16;
-                let tw = fonts.measure_styled(true, size, title).0;
-                fonts.draw_styled(
-                    cv,
-                    rect.x + (rect.w - tw) / 2,
-                    px(y + 18),
-                    true,
-                    size,
-                    fg,
-                    title,
-                );
-                self.hits.push((Rect::new(left, y, w, 28), action));
-            };
-            button(left + 48, 116, "Edit Widgets", Action::EditWidgets);
-            bottom
-        } else {
-            h
-        };
+            let y = bottom + height + 22;
+            if y < h {
+                let mut button = |left: i32, w: i32, title: &str, action: Action| {
+                    let rect = box_at(left, y, w, 28);
+                    cv.add_blur_rounded_rect(rect, 14. * s);
+                    cv.fill_rounded_rect(
+                        rect,
+                        14. * s,
+                        if dark {
+                            Color::rgba(32, 32, 34, 220)
+                        } else {
+                            Color::rgba(255, 255, 255, 220)
+                        },
+                    );
+                    cv.stroke_rounded_rect(rect, 14. * s, s, border);
+                    let size = px(12) as u16;
+                    let tw = fonts.measure_styled(true, size, title).0;
+                    fonts.draw_styled(
+                        cv,
+                        rect.x + (rect.w - tw) / 2,
+                        px(y + 18),
+                        true,
+                        size,
+                        fg,
+                        title,
+                    );
+                    self.hits.push((Rect::new(left, y, w, 28), action));
+                };
+                if !has_widgets {
+                    button(x + width - 164, 164, "Add Widgets…", Action::Gallery);
+                } else if self.editing {
+                    button(left, 128, "Add Widgets…", Action::Gallery);
+                    button(left + 136, 76, "Done", Action::EditWidgets);
+                } else {
+                    button(left + 48, 116, "Edit Widgets", Action::EditWidgets);
+                }
+            }
+        }
+        let h = if has_widgets { h } else { h - footer };
         let empty = "No Recent Notifications";
         let empty_x = x
             + (width
@@ -418,8 +542,9 @@ impl Center {
         self.hits
             .push((Rect::new(x + width - 28, 10, 30, 30), Action::Close));
         if self.groups.is_empty() {
-            self.limit = 0;
-            self.scroll = 0;
+            if self.scroll > 16 {
+                return;
+            }
             // Leave the desktop visible and clickable behind the empty message.
             for (dx, dy, alpha) in [
                 (-2, 1, 38),
@@ -452,8 +577,7 @@ impl Center {
             );
             return;
         }
-        self.limit = (total + HEADER - h).max(0);
-        self.scroll = self.scroll.min(self.limit);
+
         let mut top = HEADER - self.scroll;
         let drop = progress(self.drop_start);
         for g in &self.groups {
@@ -637,7 +761,41 @@ mod tests {
     }
 
     #[test]
-    fn edit_button_stays_available_without_calendar() {
+    fn edit_mode_snaps_calendar_and_scrolls_only_for_overflow() {
+        let mut fonts = Fonts::new();
+        let mut store = Store::default();
+        store.keep_history = true;
+        for (id, name) in [(1, "Editor"), (2, "Browser"), (3, "Mail")] {
+            push(&mut store, id, name, false);
+        }
+        let mut center = Center {
+            groups: group(&store.history),
+            editing: true,
+            ..Default::default()
+        };
+        let mut pixels = vec![0; 408 * 500];
+        let mut cv = Canvas::new(&mut pixels, 408, 500);
+        center.draw(&mut cv, &mut fonts, ThemeKind::Black);
+        assert!(center.scrollable());
+        center.scroll = center.limit;
+        for (offset, expected) in [(10, 14), (82, 98), (160, 182)] {
+            center.alignment = Alignment::snap(offset, 168);
+            center.draw(&mut cv, &mut fonts, ThemeKind::Black);
+            assert!(center
+                .hits
+                .iter()
+                .any(|(r, a)| matches!(a, Action::MoveCalendar(_))
+                    && r.x == expected
+                    && r.y + r.h < 500));
+        }
+        center.calendar_hidden = true;
+        center.draw(&mut cv, &mut fonts, ThemeKind::Black);
+        assert!(!center.scrollable());
+        assert_eq!((center.scroll, center.limit), (0, 0));
+    }
+
+    #[test]
+    fn gallery_stays_available_without_calendar() {
         let mut fonts = Fonts::new();
         let mut center = Center {
             calendar_hidden: true,
@@ -649,7 +807,8 @@ mod tests {
         assert!(center
             .hits
             .iter()
-            .any(|(_, action)| matches!(action, Action::EditWidgets)));
+            .any(|(_, action)| matches!(action, Action::Gallery)));
+        assert!(!center.scrollable());
         assert!(!cv.blur_rects.iter().any(|r| r.w == 212));
     }
 

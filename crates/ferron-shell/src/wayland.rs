@@ -138,11 +138,12 @@ enum SliderDrag {
 pub struct ShellApp {
     center: center::Center,
     widgets: widget_settings::Widgets,
-    desktop_widget: Option<desktop_widget::DesktopWidget>,
+    desktop_widgets: HashMap<u32, desktop_widget::DesktopWidget>,
     pub conn: Connection,
     pub qh: QueueHandle<Self>,
     pub registry: RegistryState,
     pub compositor: CompositorState,
+    subsurfaces: smithay_client_toolkit::subcompositor::SubcompositorState,
     pub outputs: OutputState,
     pub seats: SeatState,
     pub shm: Shm,
@@ -203,6 +204,7 @@ impl ShellApp {
             if self.popup.as_ref().is_some_and(|p| p.bar_id == id) {
                 self.close_popup();
             }
+            self.desktop_widgets.remove(&id);
             if let Some(b) = self.bars.remove(&id) {
                 if let Some(fx) = b.fx {
                     fx.destroy();
@@ -1052,7 +1054,7 @@ impl ShellApp {
         let surf = popup.layer.wl_surface();
         if popup.kind == PopupKind::Center {
             if let Ok(region) = Region::new(&self.compositor) {
-                region.add(0, 0, popup.w, 50);
+                region.add(0, 0, popup.w, if self.center.scrollable() { popup.h } else { 50 });
                 for r in &blur_rects {
                     region.add(r.x, r.y, r.w, r.h);
                 }
@@ -1199,10 +1201,13 @@ pub fn run(
     let mut app = ShellApp {
         center: center::Center::default(),
         widgets: widget_settings::Widgets::load().unwrap_or(widget_settings::Widgets { desktop: false, center: true }),
-        desktop_widget: None,
+        desktop_widgets: HashMap::new(),
         conn: conn.clone(),
-        qh,
+        qh: qh.clone(),
         registry,
+        subsurfaces: smithay_client_toolkit::subcompositor::SubcompositorState::bind(
+            compositor.wl_compositor().clone(), &globals, &qh,
+        ).expect("wl_subcompositor is not available"),
         compositor,
         outputs,
         seats,
@@ -1634,8 +1639,8 @@ impl OutputHandler for ShellApp {
 
 impl LayerShellHandler for ShellApp {
     fn closed(&mut self, _: &Connection, _: &QueueHandle<Self>, layer: &LayerSurface) {
-        if self.desktop_widget.as_ref().is_some_and(|w| &w.layer == layer) {
-            self.desktop_widget = None;
+        if let Some((&id, _)) = self.desktop_widgets.iter().find(|(_, w)| &w.layer == layer) {
+            self.desktop_widgets.remove(&id);
             return;
         }
         if self.osd.as_ref().is_some_and(|o| &o.layer == layer) {
@@ -1668,7 +1673,7 @@ impl LayerShellHandler for ShellApp {
         configure: LayerSurfaceConfigure,
         _: u32,
     ) {
-        if let Some(widget) = self.desktop_widget.as_mut().filter(|w| &w.layer == layer) {
+        if let Some(widget) = self.desktop_widgets.values_mut().find(|w| &w.layer == layer) {
             widget.configured = true;
             self.sync_widget();
             return;
@@ -1886,7 +1891,7 @@ impl PointerHandler for ShellApp {
         events: &[PointerEvent],
     ) {
         for event in events {
-            if let Some(widget) = self.desktop_widget.as_mut().filter(|w| w.layer.wl_surface() == &event.surface) {
+            if let Some(widget) = self.desktop_widgets.values_mut().find(|w| w.layer.wl_surface() == &event.surface) {
                 widget.pointer(event);
                 continue;
             }
@@ -2088,7 +2093,7 @@ impl PointerHandler for ShellApp {
             }
             match self.popup.as_ref().map(|popup| popup.kind) {
                 Some(PopupKind::Center) => {
-                    if matches!(event.kind, PointerEventKind::Axis { .. } | PointerEventKind::Press { .. }) {
+                    if self.center.handles(event) {
                         self.center.pointer(event);
                         self.popup.as_mut().unwrap().dirty = true;
                     }
@@ -2545,6 +2550,7 @@ impl Dispatch<ExtBackgroundEffectSurfaceV1, ()> for ShellApp {
 }
 
 delegate_compositor!(ShellApp);
+smithay_client_toolkit::delegate_subcompositor!(ShellApp);
 delegate_output!(ShellApp);
 delegate_layer!(ShellApp);
 delegate_seat!(ShellApp);

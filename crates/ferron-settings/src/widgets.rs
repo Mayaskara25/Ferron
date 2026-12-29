@@ -1,24 +1,25 @@
-use cpui::{Color, Font, IconName, Rect, Ui};
+use cpui::{Color, CursorIcon, Font, IconName, Key, Rect, Ui};
 #[path = "widget_settings.rs"]
 mod preferences;
 use preferences::Widgets;
 
 #[derive(Default)]
 pub struct Gallery {
-    placements: Option<Widgets>,
+    search: String,
+    draft: Option<Widgets>,
     error: Option<String>,
 }
 
-struct Calendar;
+const PLACEMENT: &str = "calendar-placement";
 
-fn preview(ui: &mut Ui) {
+fn preview(ui: &mut Ui) -> bool {
     // The preview uses the local calendar without a second time library or helper process.
     let mut date = std::mem::MaybeUninit::<libc::tm>::uninit();
     // SAFETY: localtime_r initializes the caller-owned tm on success.
     let date = unsafe {
         let now = libc::time(std::ptr::null_mut());
         if libc::localtime_r(&now, date.as_mut_ptr()).is_null() {
-            return;
+            return false;
         }
         date.assume_init()
     };
@@ -35,7 +36,9 @@ fn preview(ui: &mut Ui) {
     let height = 52 + month.rows() * 20;
     let response = ui
         .canvas(176, height)
-        .aria_label("Drag Calendar")
+        .focusable()
+        .keys(&[Key::Enter, Key::Space])
+        .aria_label("Choose where to show Calendar")
         .paint(|p| {
             p.rounded(
                 Rect::new(0., 0., 176., height as f32),
@@ -60,94 +63,59 @@ fn preview(ui: &mut Ui) {
                 p.text(Font::ui(11.), (x - w * 0.5, y - 6.5), text, color);
             });
         });
-    ui.drag_source(&response, || Calendar);
+    if response.hovered() {
+        ui.set_cursor(CursorIcon::Pointer);
+    }
+    response.clicked()
+        || ui.key_pressed_on(&response, Key::Enter)
+        || ui.key_pressed_on(&response, Key::Space)
 }
 
 impl Gallery {
     pub fn show(&mut self, ui: &mut Ui) {
-        if self.placements.is_none() {
+        ui.text_input(&mut self.search)
+            .icon(IconName::Search)
+            .placeholder("Search widgets")
+            .w_fill();
+        if !"calendar month date".contains(&self.search.trim().to_lowercase()) {
+            ui.text("No matching widgets").muted();
+            return;
+        }
+        if preview(ui) {
             match Widgets::load() {
-                Ok(w) => self.placements = Some(w),
-                Err(e) => {
-                    ui.text(format!("Cannot load widget settings ({e})"));
-                    return;
-                }
-            }
-        }
-        let mut next = self.placements.unwrap();
-        ui.card().w_fill().children(|ui| {
-            ui.row().w_fill().items_center().gap(18).children(|ui| {
-                preview(ui);
-                ui.column().w_fill().gap(8).children(|ui| {
-                    ui.heading("Calendar").text_size(17);
-                    ui.text("Drag to a location below.").text_sm().muted();
-                    ui.text("Drop outside Settings to add it to the desktop.")
-                        .w_fill()
-                        .text_sm()
-                        .muted();
-                });
-            });
-        });
-        ui.heading("Locations").text_size(14);
-        if ui.drag_payload::<Calendar>().is_some() {
-            ui.drag_preview(|ui| {
-                ui.row().items_center().gap(8).children(|ui| {
-                    ui.icon(IconName::Calendar).size(20);
-                    ui.text("Calendar");
-                });
-            });
-        }
-        if ui.take_dropped_outside::<Calendar>().is_some() {
-            next.desktop = true;
-        }
-        let dragging = ui.drag_payload::<Calendar>().is_some();
-        let accent = ui.theme().accent;
-        for (name, icon, enabled) in [
-            ("Desktop", IconName::Monitor, &mut next.desktop),
-            ("Notification Center", IconName::Bell, &mut next.center),
-        ] {
-            ui.key(name, |ui| {
-                let (_, target) = ui.card().w_fill().gap(8).children_with_response(|ui| {
-                    ui.row().items_center().w_fill().gap(10).children(|ui| {
-                        if dragging {
-                            ui.icon(icon).size(18).text_color(accent);
-                        } else {
-                            ui.icon(icon).size(18);
-                        }
-                        ui.heading(name).text_size(14);
-                        ui.spacer();
-                        if ui
-                            .button(if *enabled { "Remove" } else { "Add" })
-                            .small()
-                            .clicked()
-                        {
-                            *enabled = !*enabled;
-                        }
-                    });
-                    ui.text(if *enabled {
-                        "Calendar added"
-                    } else {
-                        "Drop Calendar here"
-                    })
-                    .muted()
-                    .text_sm();
-                });
-                if ui.drop_target::<Calendar>(&target).drop().is_some() {
-                    *enabled = true;
-                }
-            });
-        }
-        if Some(next) != self.placements {
-            match next.save() {
-                Ok(()) => {
-                    self.placements = Some(next);
+                Ok(current) => {
+                    self.draft = Some(current);
                     self.error = None;
+                    ui.open_dialog(PLACEMENT);
                 }
                 Err(e) => self.error = Some(e.to_string()),
             }
         }
+        if let Some(draft) = &mut self.draft {
+            ui.dialog(PLACEMENT)
+                .title("Show Calendar on")
+                .children(|ui| {
+                    ui.switch(&mut draft.desktop, "Desktop");
+                    ui.switch(&mut draft.center, "Notification Center");
+                    ui.row().w_fill().items_center().gap(8).children(|ui| {
+                        ui.spacer();
+                        if ui.button("Cancel").clicked() {
+                            ui.close_dialog(PLACEMENT);
+                        }
+                        if ui.button("Done").primary().clicked() {
+                            match draft.save() {
+                                Ok(()) => {
+                                    self.error = None;
+                                    ui.close_dialog(PLACEMENT);
+                                }
+                                Err(e) => self.error = Some(e.to_string()),
+                            }
+                        }
+                    });
+                });
+        }
         if let Some(error) = &self.error {
-            ui.text(format!("Could not save widgets ({error})"));
+            ui.text(format!("Calendar settings unavailable ({error})"));
         }
     }
 }
