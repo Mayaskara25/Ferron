@@ -9,6 +9,47 @@ use std::{
 
 const ROW: i32 = 94;
 const HEADER: i32 = 52;
+// Feather locally so the wallpaper and input region remain clear between controls.
+fn shadow(cv: &mut Canvas<'_>, rect: Rect, spread: f32, opacity: f32) {
+    let cx = rect.x as f32 + rect.w as f32 * 0.5;
+    let cy = rect.y as f32 + rect.h as f32 * 0.5 + 2. * cv.scale;
+    let half = (rect.w - rect.h).max(0) as f32 * 0.5;
+    let radius = rect.h as f32 * 0.5 + spread * cv.scale;
+    for y in ((cy - radius) as i32).max(0)..((cy + radius).ceil() as i32).min(cv.h) {
+        let dy = (y as f32 + 0.5 - cy) / radius;
+        for x in
+            ((cx - half - radius) as i32).max(0)..((cx + half + radius).ceil() as i32).min(cv.w)
+        {
+            let dx = ((x as f32 + 0.5 - cx).abs() - half).max(0.) / radius;
+            let falloff = (1. - dx * dx - dy * dy).max(0.);
+            let edge = (x + 1).min(cv.w - x).min(y + 1).min(cv.h - y) as f32;
+            let fade = (edge / (10. * cv.scale)).min(1.);
+            let alpha = (opacity * falloff * falloff * fade).round() as u32;
+            cv.blend_premul(x, y, alpha << 24);
+        }
+    }
+}
+
+// Symmetric round-ended strokes, independent of font bearings and fractional scaling.
+fn close_mark(cv: &mut Canvas<'_>, bounds: Rect, color: Color, opacity: f32) {
+    let cx = bounds.x as f32 + bounds.w as f32 * 0.5;
+    let cy = bounds.y as f32 + bounds.h as f32 * 0.5;
+    let arm = 3.6 * cv.scale;
+    for y in bounds.y..bounds.y + bounds.h {
+        for x in bounds.x..bounds.x + bounds.w {
+            let dx = (x as f32 + 0.5 - cx).abs();
+            let dy = (y as f32 + 0.5 - cy).abs();
+            let t = ((dx + dy) * 0.5).min(arm);
+            let coverage = (0.75 * cv.scale + 0.5 - (dx - t).hypot(dy - t)).clamp(0., 1.);
+            cv.blend_premul(
+                x,
+                y,
+                color.alpha((opacity * coverage).round() as u8).premul(),
+            );
+        }
+    }
+}
+
 type Group = Vec<Arc<HistoryItem>>;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -467,7 +508,7 @@ impl Center {
             if let Some(card) = self.weather.as_ref().filter(|_| weather_top < h) {
                 card.draw(cv, fonts, x, weather_top, width);
             }
-            let left = if has_weather {
+            let left = if has_weather || !has_calendar {
                 x + (width - 212) / 2
             } else {
                 left
@@ -476,6 +517,7 @@ impl Center {
             if y < h {
                 let mut button = |left: i32, w: i32, title: &str, action: Action| {
                     let rect = box_at(left, y, w, 28);
+                    shadow(cv, rect, 12., 96.);
                     cv.add_blur_rounded_rect(rect, 14. * s);
                     cv.fill_rounded_rect(
                         rect,
@@ -525,6 +567,18 @@ impl Center {
             + (width
                 - (fonts.measure_styled(true, px(16) as u16, empty).0 as f32 / s).round() as i32)
                 / 2;
+        let title = "Notification Center";
+        let title_space = width - if self.groups.is_empty() { 40 } else { 106 };
+        let title_width = fonts
+            .measure_styled(true, px(19) as u16, title)
+            .0
+            .min(px(title_space));
+        shadow(
+            cv,
+            Rect::new(px(x + 3), px(15), title_width, px(20)),
+            15.,
+            92.,
+        );
         let mut label = |cv: &mut Canvas<'_>, x, y, size, bold, color, text: &str, space| {
             let size = px(size).max(1) as u16;
             let mut line = text.to_string();
@@ -546,19 +600,11 @@ impl Center {
             fonts.draw_styled(cv, px(x), px(y), bold, size, color, &line);
         };
         for (dy, color) in [(1, Color::rgba(0, 0, 0, 180)), (0, Color::WHITE)] {
-            label(
-                cv,
-                x + 3,
-                33 + dy,
-                19,
-                true,
-                color,
-                "Notification Center",
-                width - 106,
-            );
+            label(cv, x + 3, 32 + dy, 19, true, color, title, title_space);
         }
         if !self.groups.is_empty() {
             let r = box_at(x + width - 100, 12, 68, 26);
+            shadow(cv, r, 10., 92.);
             cv.add_blur_rounded_rect(r, 13. * s);
             cv.fill_rounded_rect(r, 13. * s, button_bg);
             cv.stroke_rounded_rect(r, 13. * s, s, border);
@@ -567,36 +613,33 @@ impl Center {
                 .push((Rect::new(x + width - 100, 12, 68, 26), Action::Clear));
         }
         let close = box_at(x + width - 26, 12, 26, 26);
+        shadow(cv, close, 10., 104.);
         cv.add_blur_rounded_rect(close, 13. * s);
         cv.fill_rounded_rect(close, 13. * s, button_bg);
         cv.stroke_rounded_rect(close, 13. * s, s, border);
-        label(cv, x + width - 20, 31, 19, false, fg, "×", 22);
+        close_mark(cv, close, fg, 245.);
         self.hits
             .push((Rect::new(x + width - 28, 10, 30, 30), Action::Close));
         if self.groups.is_empty() {
             if self.scroll > 16 {
                 return;
             }
-            // Leave the desktop visible and clickable behind the empty message.
-            for (dx, dy, alpha) in [
-                (-2, 1, 38),
-                (2, 1, 38),
-                (0, 3, 45),
-                (-1, 0, 65),
-                (1, 0, 65),
-                (0, 1, 150),
-            ] {
-                label(
-                    cv,
-                    empty_x + dx,
-                    HEADER + 44 + dy,
-                    16,
-                    true,
-                    Color::rgba(0, 0, 0, alpha),
-                    empty,
-                    width,
-                );
-            }
+            shadow(
+                cv,
+                box_at(empty_x, HEADER + 29, width - 2 * (empty_x - x), 18),
+                24.,
+                106.,
+            );
+            label(
+                cv,
+                empty_x,
+                HEADER + 45,
+                16,
+                true,
+                Color::rgba(0, 0, 0, 165),
+                empty,
+                width,
+            );
             label(
                 cv,
                 empty_x,
@@ -709,16 +752,7 @@ impl Center {
                         Action::Toggle(item.sender.clone()),
                     ));
                 }
-                label(
-                    cv,
-                    x + width - 25,
-                    y + 23,
-                    16,
-                    false,
-                    fg.alpha(165),
-                    "×",
-                    20,
-                );
+                close_mark(cv, box_at(x + width - 32, y, 32, 34), fg, 165.);
                 self.hits.push((
                     Rect::new(x + width - 32, y, 32, 34),
                     Action::Remove(item.id),
@@ -736,7 +770,7 @@ impl Center {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ferron_services::services::notifications::{model::Store, Notification};
+    use ferron_services::services::notifications::{Notification, model::Store};
 
     fn push(store: &mut Store, id: u32, sender: &str, transient: bool) {
         store.replace(Notification {
@@ -775,10 +809,11 @@ mod tests {
         let mut pixels = vec![0; 408 * 640];
         let mut cv = Canvas::new(&mut pixels, 408, 640);
         center.draw(&mut cv, &mut fonts, ThemeKind::Black);
-        assert!(cv
-            .blur_rects
-            .iter()
-            .any(|r| r.y > HEADER + 44 && r.w == 212 && r.h >= 118 && r.y + r.h <= 640));
+        assert!(
+            cv.blur_rects
+                .iter()
+                .any(|r| r.y > HEADER + 44 && r.w == 212 && r.h >= 118 && r.y + r.h <= 640)
+        );
         let button = center
             .hits
             .iter()
@@ -786,10 +821,11 @@ mod tests {
             .unwrap()
             .0;
         assert!(button.y > HEADER + 76 + 158 && button.y + button.h <= 640);
-        assert!(cv
-            .buf
-            .iter()
-            .any(|&pixel| (pixel >> 16) & 255 > 230 && pixel & 255 < 90));
+        assert!(
+            cv.buf
+                .iter()
+                .any(|&pixel| (pixel >> 16) & 255 > 230 && pixel & 255 < 90)
+        );
     }
 
     #[test]
@@ -813,17 +849,39 @@ mod tests {
         for (offset, expected) in [(10, 14), (82, 98), (160, 182)] {
             center.alignment = Alignment::snap(offset, 168);
             center.draw(&mut cv, &mut fonts, ThemeKind::Black);
-            assert!(center
-                .hits
-                .iter()
-                .any(|(r, a)| matches!(a, Action::MoveCalendar(_))
-                    && r.x == expected
-                    && r.y + r.h < 500));
+            assert!(
+                center
+                    .hits
+                    .iter()
+                    .any(|(r, a)| matches!(a, Action::MoveCalendar(_))
+                        && r.x == expected
+                        && r.y + r.h < 500)
+            );
         }
         center.calendar_hidden = true;
         center.draw(&mut cv, &mut fonts, ThemeKind::Black);
         assert!(!center.scrollable());
         assert_eq!((center.scroll, center.limit), (0, 0));
+    }
+
+    #[test]
+    fn close_mark_is_centered_at_fractional_scales() {
+        for side in [26, 33, 39, 52] {
+            let mut pixels = vec![0; side * side];
+            let mut cv =
+                Canvas::with_scale(&mut pixels, side as i32, side as i32, side as f32 / 26.);
+            close_mark(
+                &mut cv,
+                Rect::new(0, 0, side as i32, side as i32),
+                Color::WHITE,
+                255.,
+            );
+            assert!(pixels.iter().any(|&p| p != 0));
+            for row in pixels.chunks_exact(side) {
+                assert!(row.iter().eq(row.iter().rev()));
+            }
+            assert!(pixels.iter().eq(pixels.iter().rev()));
+        }
     }
 
     #[test]
@@ -836,12 +894,20 @@ mod tests {
         let mut pixels = vec![0; 408 * 640];
         let mut cv = Canvas::new(&mut pixels, 408, 640);
         center.draw(&mut cv, &mut fonts, ThemeKind::White);
-        assert!(center
-            .hits
-            .iter()
-            .any(|(_, action)| matches!(action, Action::Gallery)));
+        assert!(
+            center
+                .hits
+                .iter()
+                .any(|(_, action)| matches!(action, Action::Gallery))
+        );
         assert!(!center.scrollable());
         assert!(!cv.blur_rects.iter().any(|r| r.w == 212));
+        let (button, _) = center
+            .hits
+            .iter()
+            .find(|(_, a)| matches!(a, Action::Gallery))
+            .unwrap();
+        assert_eq!(button.x * 2 + button.w, 408);
     }
 
     #[test]
