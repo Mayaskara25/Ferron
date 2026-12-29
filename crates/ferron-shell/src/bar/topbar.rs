@@ -31,6 +31,8 @@ pub struct Layout<'a> {
 }
 
 struct Slots {
+    cpu: Rect,
+    ram: Rect,
     wifi: Rect,
     battery: Rect,
     settings: Rect,
@@ -43,6 +45,8 @@ impl Layout<'_> {
         let px = |n: i32| (n as f32 * scale).round() as i32;
         let hidden = Rect::new(0, 0, 0, h);
         let mut slots = Slots {
+            cpu: hidden,
+            ram: hidden,
             wifi: hidden,
             battery: hidden,
             settings: hidden,
@@ -60,6 +64,7 @@ impl Layout<'_> {
             let room = (right - px(48)).max(0);
             let step = px(26).max(1);
             let width = match item {
+                Item::Cpu | Item::Ram => px(61),
                 Item::Network => px(18),
                 Item::Battery => battery,
                 Item::Controls => px(14),
@@ -71,6 +76,8 @@ impl Layout<'_> {
             slots.left = right - width;
             let rect = Rect::new(slots.left, 0, width, h);
             match item {
+                Item::Cpu => slots.cpu = rect,
+                Item::Ram => slots.ram = rect,
                 Item::Network => slots.wifi = rect,
                 Item::Battery => slots.battery = rect,
                 Item::Controls => slots.settings = rect,
@@ -306,6 +313,7 @@ pub fn draw(
     menu: &GlobalMenuSnapshot,
     tray: &[super::tray::Item],
     items: &[Item],
+    usage: &super::usage::Usage,
     open_menu: HoverTarget,
     scale: f32,
     hovered: HoverTarget,
@@ -395,9 +403,13 @@ pub fn draw(
         battery: battery_bounds,
         settings: settings_bounds,
         tray: icons,
+        cpu,
+        ram,
         ..
     } = layout.bounds(cv.w, cv.h, clock_width, battery_width, scale);
 
+    usage.cpu.draw(cv, fonts, cpu, "CPU");
+    usage.ram.draw(cv, fonts, ram, "RAM");
     let settings_size = (18.0 * scale).round() as i32;
     let settings_right = settings_bounds.x + settings_bounds.w;
     let battery_right = battery_bounds.x + battery_bounds.w;

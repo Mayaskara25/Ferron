@@ -58,7 +58,7 @@ if [[ ${1:-} == --uninstall ]]; then
         "${admin[@]}" systemctl disable --now bustd.service 2>/dev/null || true
     fi
 
-    for binary in ferron-shell ferron-apps ferron-services ferron-wallpaper stasis ferron-settings ferron-auth ferron-keyring ferron-unlock ferron-settings-cpui oo7-daemon; do
+    for binary in ferron-shell ferron-apps ferron-services ferron-wallpaper ferron-ocr stasis ferron-settings ferron-auth ferron-keyring ferron-unlock ferron-settings-cpui oo7-daemon; do
         rm -f -- "$prefix$HOME/.local/bin/$binary"
     done
     for unit in \
@@ -154,6 +154,7 @@ user_file() {
 for binary in ferron-shell ferron-apps ferron-services ferron-wallpaper; do
     user_file 755 "target/release/$binary" "$HOME/.local/bin/$binary"
 done
+user_file 755 "$res/ferron-ocr" "$HOME/.local/bin/ferron-ocr"
 user_file 755 crates/stasis/target/release/stasis "$HOME/.local/bin/stasis"
 for binary in ferron-settings ferron-auth ferron-keyring ferron-unlock; do
     user_file 755 "$settings/target/release/$binary" "$HOME/.local/bin/$binary"
@@ -223,6 +224,19 @@ elif grep -qx 'spawn-at-startup "waybar"' "$prefix$user_config"; then
         cp -a -- "$prefix$user_config" "$prefix$user_config.before-shell"
     fi
     sed -i --follow-symlinks 's/^spawn-at-startup "waybar"$/\/\/ The Ferron session starts the shell bar./' "$prefix$user_config"
+fi
+if [[ -f $prefix$user_config ]] && ! grep -Eq '^[[:space:]]*Super\+Shift\+O([[:space:]]|$)' "$prefix$user_config"; then
+    awk '
+        /^binds[[:space:]]*\{/ && !inserted {
+            print
+            print "    Super+Shift+O hotkey-overlay-title=\"Recognize Text (OCR)\" { spawn \"ferron-ocr\"; }"
+            inserted = 1
+            next
+        }
+        { print }
+        END { if (!inserted) exit 1 }
+    ' "$prefix$user_config" > "$work/config.kdl"
+    user_file 644 "$work/config.kdl" "$user_config"
 fi
 alacritty_config="$config/alacritty/alacritty.toml"
 if [[ ! -f $prefix$alacritty_config ]]; then

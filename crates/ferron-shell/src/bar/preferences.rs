@@ -7,6 +7,8 @@ pub enum Item {
     Network,
     Battery,
     Controls,
+    Cpu,
+    Ram,
 }
 
 pub const DEFAULT: [Item; 4] = [Item::Tray, Item::Network, Item::Battery, Item::Controls];

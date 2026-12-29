@@ -81,6 +81,12 @@ export default function Configuration() {
           profile and labels its application-menu entry <strong>Terminal</strong> with the Ferron
           terminal icon. Existing Alacritty configuration files are left untouched.
         </p>
+        <p>
+          <strong>Super+Shift+O</strong> lets you select a screen region, recognizes its text with
+          Tesseract, and copies the result to the clipboard. This requires <code className="font-mono text-ink">slurp</code>,{" "}
+          <code className="font-mono text-ink">grim</code>, English Tesseract language data, and{" "}
+          <code className="font-mono text-ink">wl-clipboard</code>.
+        </p>
         <CodeBlock label="config.kdl">{`binds {
     Mod+T { spawn "alacritty"; }
     Mod+D { spawn "fuzzel"; }

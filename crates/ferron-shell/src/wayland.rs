@@ -162,6 +162,7 @@ pub struct ShellApp {
     quick: quick::Controls,
     pub menu: GlobalMenuSnapshot,
     dock_apps: dock::Apps,
+    usage: crate::bar::usage::Usage,
     status_items: Vec<crate::bar::preferences::Item>,
     dock_settings: DockSettings,
     tray: Vec<tray::Item>,
@@ -900,6 +901,7 @@ impl ShellApp {
                 &self.menu,
                 &self.tray,
                 &self.status_items,
+                &self.usage,
                 open_menu,
                 scale as f32,
                 self.bar_hovered,
@@ -1218,6 +1220,7 @@ pub fn run(
         quick: quick::Controls::new(quick_tx).with_bluetooth(bluetooth_tx),
         menu: GlobalMenuSnapshot::default(),
         dock_apps: dock::Apps::load(&dock_settings),
+        usage: Default::default(),
         status_items: crate::bar::preferences::load().unwrap_or_else(|_|crate::bar::preferences::DEFAULT.to_vec()),
         dock_settings,
         tray: Vec::new(),
@@ -1244,6 +1247,18 @@ pub fn run(
         EventLoop::try_new().expect("failed to create calloop event loop");
     let loop_handle = event_loop.handle();
     osd::install(loop_handle.clone());
+    use calloop::timer::{Timer, TimeoutAction};
+    let interval = std::time::Duration::from_secs(2);
+    loop_handle
+        .insert_source(Timer::immediate(), move |_, _, app| {
+            if app.usage.update(&app.status_items) {
+                for bar in app.bars.values_mut().filter(|bar| bar.configured) {
+                    bar.dirty = true;
+                }
+            }
+            TimeoutAction::ToDuration(interval)
+        })
+        .expect("failed to register resource monitor timer");
     loop_handle
         .insert_source(quick_rx, |event, _, app| {
             if let ChannelEvent::Msg(update) = event {
@@ -1269,6 +1284,7 @@ pub fn run(
         .insert_source(status_rx, |event, _, app| {
             if let ChannelEvent::Msg(items) = event {
                 app.status_items = items;
+                app.usage.update(&app.status_items);
                 app.bar_hovered = HoverTarget::None;
                 app.mark_all_dirty();
             }

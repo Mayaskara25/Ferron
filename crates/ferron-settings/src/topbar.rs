@@ -16,6 +16,8 @@ fn label(item: Item) -> (&'static str, IconName) {
         Item::Network => ("Wi-Fi & Ethernet", IconName::Globe),
         Item::Battery => ("Battery", IconName::Battery),
         Item::Controls => ("Control Center", IconName::Settings),
+        Item::Cpu => ("CPU usage", IconName::Cpu),
+        Item::Ram => ("RAM usage", IconName::Layers),
     }
 }
 
@@ -98,10 +100,11 @@ impl TopBar {
         if let Some(item) = remove {
             items.retain(|i| *i != item);
         }
-        if items.len() < DEFAULT.len() {
+        let available = DEFAULT.into_iter().chain([Item::Cpu, Item::Ram]);
+        if items.len() < DEFAULT.len() + 2 {
             ui.card().w_fill().gap(8).children(|ui| {
-                ui.heading("Available icons").text_size(14);
-                for item in DEFAULT {
+                ui.heading("Available add-ons").text_size(14);
+                for item in available {
                     if items.contains(&item) {
                         continue;
                     }
@@ -109,7 +112,9 @@ impl TopBar {
                     ui.row().items_center().w_fill().gap(12).children(|ui| {
                         ui.icon(icon).size(18);
                         ui.text(name).w_fill();
-                        if ui.button("Add").icon(IconName::Plus).small().clicked() {
+                        if ui.key(name, |ui| {
+                            ui.button("Add").icon(IconName::Plus).small().clicked()
+                        }) {
                             items.push(item);
                         }
                     });

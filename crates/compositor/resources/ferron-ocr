@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+case ${1:-} in
+    "")
+        ;;
+    --help|-h)
+        printf 'Usage: ferron-ocr\nSelect a screen region, recognize its text, and copy it to the clipboard.\n'
+        exit 0
+        ;;
+    *)
+        printf 'Usage: ferron-ocr\n' >&2
+        exit 2
+        ;;
+esac
+
+notify() {
+    local urgency=$1
+    local message=$2
+
+    printf 'Ferron OCR: %s\n' "$message" >&2
+    if command -v notify-send >/dev/null 2>&1; then
+        notify-send --app-name="Ferron OCR" --urgency="$urgency" "Ferron OCR" "$message" ||
+            printf 'Ferron OCR: desktop notification could not be sent\n' >&2
+    fi
+}
+
+missing=()
+for command_name in slurp grim tesseract wl-copy; do
+    if ! command -v "$command_name" >/dev/null 2>&1; then
+        missing+=("$command_name")
+    fi
+done
+if ((${#missing[@]} > 0)); then
+    notify critical "Required commands are missing: ${missing[*]}."
+    exit 127
+fi
+
+if ! languages=$(tesseract --list-langs 2>/dev/null); then
+    notify critical "Could not read the installed Tesseract languages."
+    exit 1
+fi
+if ! grep -Fxq eng <<< "$languages"; then
+    notify critical "English OCR data is missing. Install the Tesseract English language data package."
+    exit 1
+fi
+
+if ! geometry=$(slurp); then
+    exit 0
+fi
+if [[ -z $geometry ]]; then
+    exit 0
+fi
+
+if ! recognized=$(grim -g "$geometry" - | tesseract stdin stdout 2>/dev/null); then
+    notify critical "Could not capture or recognize text in the selected area."
+    exit 1
+fi
+if [[ -z ${recognized//[[:space:]]/} ]]; then
+    notify normal "No text was found in the selected area."
+    exit 0
+fi
+
+if ! printf '%s' "$recognized" | wl-copy; then
+    notify critical "Text was recognized but could not be copied to the clipboard."
+    exit 1
+fi
+
+notify low "Recognized text copied to the clipboard."
