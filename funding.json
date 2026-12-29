@@ -63,7 +63,7 @@
         "guid": "ferron-development",
         "status": "active",
         "name": "Ferron Desktop and OS Development",
-        "description": "Funding for six months of open-source development of Ferron Desktop and Ferron OS.\n\nDevelopment goals:\n- Stabilize the Wayland compositor and desktop shell.\n- Improve memory efficiency and hybrid CPU/GPU rendering.\n- Improve hardware compatibility and accessibility.\n- Develop native Rust desktop applications and system services.\n- Create packages for Arch Linux, Fedora, Debian and Ubuntu.\n- Develop an initial bootable Ferron OS ISO using Archiso.\n- Improve automated testing, release infrastructure and contributor documentation.\n\nBudget allocation:\n- Developer stipend: INR 180,000\n- Hardware and compatibility testing: INR 60,000\n- Development and AI tools: INR 30,000\n- Hosting and build infrastructure: INR 15,000\n- Documentation and community development: INR 15,000\n\nTotal funding requested: INR 300,000.\n\nAll funded development will remain open source, with public source code, documentation, progress updates and releases.",
+        "description": "description": "Six-month development of Ferron Desktop and Ferron OS: Wayland stability, memory optimization, hybrid CPU/GPU rendering, hardware compatibility, Linux packaging, Archiso integration, automated testing and documentation. Budget: developer stipend INR 180,000; hardware INR 60,000; development and AI tools INR 30,000; infrastructure INR 15,000; documentation INR 15,000. Total: INR 300,000. All funded development will remain open source.",
         "amount": 300000,
         "currency": "INR",
         "frequency": "one-time",
