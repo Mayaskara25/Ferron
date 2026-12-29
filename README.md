@@ -27,8 +27,8 @@ development and maintenance.
 
 Ferron brings a Smithay-based Wayland compositor and its desktop components
 together in one actively developed project. It includes a shell bar, an
-on-demand launcher, a lock screen, a CPUI settings application, notifications,
-wallpaper support, and session services.
+on-demand launcher, a lock screen, desktop widgets, a CPUI settings
+application, notifications, wallpaper support, and session services.
 
 **Ferron is not finished and is not a Linux distribution.** Features,
 installation, and interfaces are still changing. Use a test machine or a
@@ -55,6 +55,11 @@ separate account while trying the session.
   <img src="docs/ferron-docs/public/screenshots/fullpagewithdockandsettings.png" alt="Ferron Desktop & Dock settings open above the dock" width="920">
 </p>
 <p align="center"><sub>Desktop & Dock settings let you choose pinned apps and adjust dock behavior while the dock remains visible.</sub></p>
+
+<p align="center">
+  <img src="docs/ferron-docs/public/screenshots/widgets.png" alt="Ferron desktop with Calendar and Weather widgets, the notification center, and the Widgets settings page" width="920">
+</p>
+<p align="center"><sub>Calendar and Weather widgets can be placed on the desktop or in the notification center. The Widgets settings page previews each widget and lets you choose where it appears.</sub></p>
 
 <p align="center">
   <img src="docs/ferron-docs/public/screenshots/lockscreen.png" alt="Ferron lock screen showing the clock and PIN or password prompt" width="920">
@@ -89,14 +94,17 @@ workload.
 
 | Component | Approximate memory | Notes |
 | --- | ---: | --- |
-| Wallpaper | 4.9 MB | Wallpaper component process |
+| Wallpaper | ~4.5 MB | Wallpaper component process |
 | Launcher | 16 MB | Starts when opened; not kept running in the background |
-| Top bar, dock, and notification popup | ~22 MB combined | Approximate combined footprint of the persistent shell surfaces and notification component |
+| Top bar, dock, notification center, and widgets | ~40 MB combined | Approximate combined footprint of the persistent shell surfaces, notification center, and widgets |
 
-These are approximate process-memory observations, not guaranteed limits or
-the total memory use of a Ferron session. Usage varies with the build, machine,
-display, and runtime state. Ferron remains in active development; interfaces
-and resource use may change.
+These are approximate process-memory observations from a running session, not
+guaranteed limits or the total memory use of a Ferron session. Usage varies
+with the build, machine, display, widgets, and runtime state. The optional CPU
+and RAM meters are drawn by the shell and read `/proc/stat` and `/proc/meminfo`
+directly, so they add no separate process; the top-bar RAM meter reports
+system-wide memory use, not Ferron's process footprint. Ferron remains in
+active development; interfaces and resource use may change.
 
 ## How rendering works
 
@@ -208,6 +216,12 @@ avoids attributing compositor blur to the shell canvas or GPUI.
 - **Background launcher search:** applications are indexed for the launcher
   session and matched by Nucleo on a worker pool capped at four threads, so
   matching does not block the Wayland event loop.
+- **On-demand weather updates:** the Weather widget fetches its forecast on a
+  short-lived worker thread and drops the network runtime after each refresh,
+  so there is no resident weather service.
+- **Optional top-bar meters:** CPU and RAM readings are sampled directly from
+  `/proc` inside the shell process, and their history meters are discarded
+  when removed from the top bar.
 
 These are implementation choices, not a claim that the entire desktop uses a
 fixed amount of RAM. Total memory also depends on display size, open
@@ -221,6 +235,14 @@ applications, compositor backend, and enabled services.
   appearance, wallpaper, Wi-Fi, display, notification, and credential pages.
 - **Launcher:** a separate process that starts on demand; close it to end the
   launcher process.
+- **Widgets:** Calendar and Weather cards can appear on the desktop, in the
+  notification center, or both. Desktop widgets can be dragged to a new
+  position, and the position is remembered. Weather shows conditions in °C
+  from Open-Meteo and sends the configured city only while weather widgets are
+  enabled.
+- **Top bar add-ons:** optional CPU and RAM usage meters can be added from
+  Settings → Top Bar. They are part of the shell process; the RAM meter shows
+  system-wide memory use rather than Ferron's own process memory.
 - **Authentication and notifications:** desktop notification banners are
   handled by Ferron's notification component. On supported PAM/fingerprint
   setups, a graphical fingerprint prompt can accompany sudo authentication.

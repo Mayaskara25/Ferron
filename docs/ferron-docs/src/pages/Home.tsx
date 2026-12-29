@@ -20,7 +20,7 @@ const features = [
     number: "02",
     title: "A native desktop",
     description:
-      "A shell, launcher, lock screen, settings, notifications, and desktop services designed to work together.",
+      "A shell, launcher, lock screen, desktop widgets, settings, notifications, and desktop services designed to work together.",
   },
   {
     number: "03",
@@ -32,7 +32,7 @@ const features = [
 
 const components = [
   ["Compositor", "Windows, workspaces, input, and Wayland composition."],
-  ["Ferron Shell", "The top bar, dock, launcher, lock screen, and notifications."],
+  ["Ferron Shell", "The top bar, dock, launcher, lock screen, notifications, and desktop widgets."],
   ["Settings", "Appearance, wallpaper, display, network, and account controls."],
   ["Desktop services", "Session integrations and background desktop features."],
 ];
@@ -65,6 +65,13 @@ const desktopPreviews = [
     title: "A launcher when you need it",
     description:
       "Open the launcher on demand and get back to your workspace just as quickly.",
+  },
+  {
+    src: "screenshots/widgets.png",
+    alt: "Ferron desktop with Calendar and Weather widgets, the notification center, and the Widgets settings page",
+    title: "Widgets, wherever you work",
+    description:
+      "Place Calendar and Weather on the desktop or in the notification center, and add optional CPU or RAM meters to the top bar.",
   },
 ];
 
@@ -199,7 +206,11 @@ export default function Home() {
                 <article
                   key={preview.src}
                   className={`overflow-hidden rounded-xl border border-line bg-panel ${
-                    index === 0 || index === 3 ? "md:col-span-7" : "md:col-span-5"
+                    index === 4
+                      ? "md:col-span-12"
+                      : index === 0 || index === 3
+                        ? "md:col-span-7"
+                        : "md:col-span-5"
                   }`}
                 >
                   <img

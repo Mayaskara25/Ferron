@@ -11,6 +11,7 @@ const sections = [
   { id: "components", title: "Desktop components" },
   { id: "rendering", title: "Rendering model" },
   { id: "dock-settings", title: "Dock and settings" },
+  { id: "widgets", title: "Widgets and top bar" },
   { id: "memory", title: "Reported memory use" },
   { id: "authentication", title: "Authentication and notifications" },
 ];
@@ -26,7 +27,7 @@ const components = [
     number: "02",
     title: "Shell and launcher",
     description:
-      "The shell provides the top bar and lock screen; the launcher runs as a separate process only while it is open.",
+      "The shell provides the top bar, dock, notification center, lock screen, and desktop widgets; the launcher runs as a separate process only while it is open.",
   },
   {
     number: "03",
@@ -44,7 +45,7 @@ const components = [
 
 const memory = [
   {
-    value: "4.9 MB",
+    value: "~4.5 MB",
     label: "Wallpaper",
     detail: "Reported process footprint for the wallpaper component.",
   },
@@ -54,10 +55,10 @@ const memory = [
     detail: "The launcher is started on demand and runs only while its window is open.",
   },
   {
-    value: "~22 MB",
-    label: "Top bar, dock, and notification popup",
+    value: "~40 MB",
+    label: "Top bar, dock, notification center, and widgets",
     detail:
-      "Approximate combined footprint for the persistent shell surfaces and notification component.",
+      "Approximate combined footprint for the persistent shell surfaces, notification center, and widgets.",
   },
 ];
 
@@ -88,7 +89,7 @@ export default function Architecture() {
         </p>
         <div className="grid gap-3 sm:grid-cols-3">
           {[
-            ["Shell", "Draws bar controls and surface pixels"],
+            ["Shell", "Draws bar controls, widgets, and surface pixels"],
             ["Wayland", "Shares buffers and effect regions"],
             ["Compositor", "Composes surfaces and background effects"],
           ].map(([title, detail], index) => (
@@ -123,14 +124,43 @@ export default function Architecture() {
         </div>
       </Section>
 
-      <Section id="memory" index="04" title="Reported process memory">
+      <Section id="widgets" index="04" title="Widgets and top bar add-ons">
+        <p>
+          Ferron includes Calendar and Weather widgets. From Settings → Widgets,
+          each widget can be shown on the desktop, in the notification center,
+          or both. Desktop widgets can be dragged to a new position, and their
+          positions are remembered between sessions.
+        </p>
+        <p>
+          Weather displays current conditions in °C from Open-Meteo and sends
+          the configured city only while weather widgets are enabled. Forecasts
+          refresh on demand rather than through a resident weather service.
+          CPU and RAM usage meters are optional top bar add-ons available from
+          Settings → Top Bar; they are drawn by the shell and read
+          <code className="font-mono text-ink">/proc/stat</code> and{" "}
+          <code className="font-mono text-ink">/proc/meminfo</code> directly.
+        </p>
+        <ScreenshotFigure
+          src="widgets.png"
+          alt="Ferron desktop with Calendar and Weather widgets, the notification center, and the Widgets settings page"
+          caption="Calendar and Weather widgets can be placed on the desktop or in the notification center, with previews and placement controls in Ferron Settings."
+        />
+        <Note>
+          The top-bar RAM meter shows system-wide memory use from{" "}
+          <code className="font-mono text-ink">/proc/meminfo</code>, not Ferron's
+          own process footprint.
+        </Note>
+      </Section>
+
+      <Section id="memory" index="05" title="Reported process memory">
         <p>
           These approximate process-memory figures are a rough runtime
           snapshot, not benchmark results, a memory limit, or the total memory
-          use of a Ferron session. The top bar and dock share the shell process;
-          actual usage varies with builds, runtime state, display size, and
-          workload. Ferron is still in active development, so these figures can
-          change.
+          use of a Ferron session. The top bar, dock, notification center, and
+          desktop widgets share the shell process, and the optional CPU and RAM
+          meters run inside that same process. Actual usage varies with builds,
+          runtime state, display size, widgets, and workload. Ferron is still
+          in active development, so these figures can change.
         </p>
         <MetricGrid items={memory} />
         <ScreenshotFigure
@@ -140,7 +170,7 @@ export default function Architecture() {
         />
       </Section>
 
-      <Section id="authentication" index="05" title="Authentication and notifications">
+      <Section id="authentication" index="06" title="Authentication and notifications">
         <p>
           Ferron can display desktop notifications and a graphical fingerprint
           prompt during a sudo authentication flow. The prompt accompanies the

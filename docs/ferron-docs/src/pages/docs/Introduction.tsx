@@ -32,13 +32,19 @@ const features = [
     number: "04",
     title: "Integrated shell",
     description:
-      "A compact shell bar, desktop notifications, and a graphical fingerprint prompt work with the compositor.",
+      "A compact shell bar, desktop widgets, notification center, desktop notifications, and a graphical fingerprint prompt work with the compositor.",
   },
   {
     number: "05",
     title: "Ferron Files",
     description:
       "A Linux file manager that follows Ferron Settings appearance and integrates with the desktop dock.",
+  },
+  {
+    number: "06",
+    title: "Widgets and usage meters",
+    description:
+      "Place Calendar and Weather on the desktop or in the notification center, and add optional CPU and RAM usage meters to the top bar.",
   },
 ];
 
@@ -91,6 +97,11 @@ export default function Introduction() {
             src="rustyfiles.png"
             alt="Ferron Files open beside Ferron Desktop & Dock settings on the Ferron desktop"
             caption="Ferron Files running alongside Desktop & Dock settings."
+          />
+          <ScreenshotFigure
+            src="widgets.png"
+            alt="Ferron desktop with Calendar and Weather widgets, the notification center, and the Widgets settings page"
+            caption="Calendar and Weather widgets can sit on the desktop or in the notification center and are configured from Ferron Settings."
           />
           <div className="grid gap-4 md:grid-cols-2">
             <ScreenshotFigure
