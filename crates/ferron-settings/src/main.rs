@@ -4,6 +4,7 @@ mod bluetooth;
 mod blur;
 mod credentials;
 mod desktop_dock;
+mod topbar;
 mod display;
 mod ethernet;
 mod gallery;
@@ -29,6 +30,7 @@ struct Settings {
     page: Page,
     search: String,
     appearance: appearance::AppearanceSettings,
+    topbar: topbar::TopBar,
     desktop_dock: desktop_dock::DesktopDock,
     display: display::Display,
     gallery: gallery::Gallery,
@@ -60,6 +62,7 @@ impl Default for Settings {
             keybinds: Default::default(),
             animations: true,
             notifications: Default::default(),
+            topbar: Default::default(),
             desktop_dock: Default::default(),
             blur: Default::default(),
             users: Default::default(),
@@ -186,6 +189,13 @@ impl Settings {
             Page::KeyboardShortcuts => {
                 self.keybinds.show(ui);
             }
+            Page::TopBar => self.topbar.show(ui),
+            Page::Plugins => {
+                ui.card().w_fill().gap(8).children(|ui| {
+                    ui.heading("Plugins");
+                    ui.text("Plugin support is coming in a future release.").muted();
+                });
+            }
             Page::DesktopDock => {
                 self.desktop_dock.show(ui);
             }
@@ -226,7 +236,9 @@ fn main() -> Result<(), cpui::Error> {
         Some("--appearance") => Page::Appearance,
         Some("--users" | "--accounts") => Page::Users,
         Some("--keybinds" | "--keyboard-shortcuts") => Page::KeyboardShortcuts,
-        Some("--desktop-dock" | "--dock" | "--menubar") => Page::DesktopDock,
+        Some("--desktop-dock" | "--dock") => Page::DesktopDock,
+        Some("--topbar" | "--menubar") => Page::TopBar,
+        Some("--plugins") => Page::Plugins,
         _ => Page::Wifi,
     };
     cpui::run(

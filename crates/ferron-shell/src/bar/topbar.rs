@@ -3,7 +3,7 @@ use ferron_ui::font::Fonts;
 use ferron_ui::gfx::{Canvas, Color, Rect, SvgCache};
 
 use crate::bar::components::wifi::WifiInfo;
-use crate::bar::components::{ferron, battery, clock, settings, wifi};
+use crate::bar::components::{battery, clock, ferron, settings, wifi};
 
 use super::global_menu::GlobalMenuSnapshot;
 
@@ -21,64 +21,68 @@ pub enum HoverTarget {
     Clock,
 }
 
-fn right_item_bounds(
-    bar_width: i32,
-    bar_height: i32,
-    clock_width: i32,
-    battery_width: i32,
-    scale: f32,
-) -> (Rect, Rect, Rect) {
-    let padding = (12.0 * scale).round() as i32;
-    let spacing = (16.0 * scale).round() as i32;
-    let battery_spacing = (8.0 * scale).round() as i32;
+use super::preferences::Item;
 
-    let icon_size = (18.0 * scale).round() as i32;
-    let settings_size = (14.0 * scale).round() as i32;
-
-    let settings_right = bar_width - padding - clock_width - spacing;
-
-    let battery_right = settings_right - settings_size
-        - if battery_width > 0 {
-            battery_spacing
-        } else {
-            spacing
-        };
-
-    let wifi_right = if battery_width > 0 {
-        battery_right - battery_width - spacing
-    } else {
-        battery_right
-    };
-
-    let settings = Rect::new(
-        settings_right - settings_size,
-        0,
-        settings_size,
-        bar_height,
-    );
-
-    let battery = Rect::new(
-        battery_right - battery_width,
-        0,
-        battery_width,
-        bar_height,
-    );
-
-    let wifi = Rect::new(
-        wifi_right - icon_size,
-        0,
-        icon_size,
-        bar_height,
-    );
-
-    (wifi, battery, settings)
+#[derive(Clone, Copy)]
+pub struct Layout<'a> {
+    pub items: &'a [Item],
+    pub tray_count: usize,
 }
 
-fn tray_bounds(wifi: Rect, count: usize, scale: f32) -> impl Iterator<Item = Rect> {
-    let step = (26.0 * scale).round().max(1.) as i32;
-    let right = wifi.x - (9.0 * scale).round() as i32;
-    let slots = count.min(((right - (48.0 * scale) as i32) / step).max(0) as usize);
-    (0..slots).map(move |i| Rect::new(right - (slots - i) as i32 * step, 0, step, wifi.h))
+struct Slots {
+    wifi: Rect,
+    battery: Rect,
+    settings: Rect,
+    tray: Vec<Rect>,
+    left: i32,
+}
+
+impl Layout<'_> {
+    fn bounds(self, w: i32, h: i32, clock: i32, battery: i32, scale: f32) -> Slots {
+        let px = |n: i32| (n as f32 * scale).round() as i32;
+        let hidden = Rect::new(0, 0, 0, h);
+        let mut slots = Slots {
+            wifi: hidden,
+            battery: hidden,
+            settings: hidden,
+            tray: vec![],
+            left: w - px(12) - clock,
+        };
+        let mut next = None;
+        for &item in self.items.iter().rev() {
+            let gap = match (item, next) {
+                (Item::Battery, Some(Item::Controls)) => 8,
+                (Item::Tray, Some(_)) => 9,
+                _ => 16,
+            };
+            let right = slots.left - px(gap);
+            let room = (right - px(48)).max(0);
+            let step = px(26).max(1);
+            let width = match item {
+                Item::Network => px(18),
+                Item::Battery => battery,
+                Item::Controls => px(14),
+                Item::Tray => self.tray_count.min((room / step) as usize) as i32 * step,
+            };
+            if width <= 0 || width > room {
+                continue;
+            }
+            slots.left = right - width;
+            let rect = Rect::new(slots.left, 0, width, h);
+            match item {
+                Item::Network => slots.wifi = rect,
+                Item::Battery => slots.battery = rect,
+                Item::Controls => slots.settings = rect,
+                Item::Tray => {
+                    slots.tray = (0..width / step)
+                        .map(|i| Rect::new(rect.x + i * step, 0, step, h))
+                        .collect()
+                }
+            }
+            next = Some(item);
+        }
+        slots
+    }
 }
 
 pub fn menu_item_bounds(
@@ -87,7 +91,7 @@ pub fn menu_item_bounds(
     fonts: &mut Fonts,
     battery_info: Option<&BatteryInfo>,
     menu: &GlobalMenuSnapshot,
-    tray_count: usize,
+    layout: Layout<'_>,
     scale: f32,
 ) -> Vec<(usize, Rect)> {
     let padding = (12.0 * scale).round() as i32;
@@ -96,11 +100,9 @@ pub fn menu_item_bounds(
 
     let clock_width = clock::measure(fonts, scale);
     let battery_width = battery::content_width(fonts, battery_info, scale);
-    let (wifi, _, _) = right_item_bounds(bar_width, bar_height, clock_width, battery_width, scale);
-    let left = tray_bounds(wifi, tray_count, scale)
-        .next()
-        .unwrap_or(wifi)
-        .x;
+    let left = layout
+        .bounds(bar_width, bar_height, clock_width, battery_width, scale)
+        .left;
     let max_right = (left - spacing).max(padding + logo_sz);
 
     let font_px = (13.0 * scale).round().clamp(8.0, 256.0) as u16;
@@ -129,7 +131,7 @@ pub fn menu_anchor_logical_x(
     battery_info: Option<&BatteryInfo>,
     menu: &GlobalMenuSnapshot,
     index: usize,
-    tray_count: usize,
+    layout: Layout<'_>,
     scale: f32,
 ) -> Option<i32> {
     menu_item_bounds(
@@ -138,7 +140,7 @@ pub fn menu_anchor_logical_x(
         fonts,
         battery_info,
         menu,
-        tray_count,
+        layout,
         scale,
     )
     .into_iter()
@@ -151,6 +153,7 @@ pub fn wifi_anchor_logical_x(
     bar_height: i32,
     fonts: &mut Fonts,
     battery_info: Option<&BatteryInfo>,
+    layout: Layout<'_>,
     popup_width: i32,
     scale: f32,
 ) -> i32 {
@@ -158,13 +161,15 @@ pub fn wifi_anchor_logical_x(
     let physical_height = (bar_height as f32 * scale).round() as i32;
     let clock_width = clock::measure(fonts, scale);
     let battery_width = battery::content_width(fonts, battery_info, scale);
-    let (wifi_bounds, _, _) = right_item_bounds(
-        physical_width,
-        physical_height,
-        clock_width,
-        battery_width,
-        scale,
-    );
+    let wifi_bounds = layout
+        .bounds(
+            physical_width,
+            physical_height,
+            clock_width,
+            battery_width,
+            scale,
+        )
+        .wifi;
     let center = (wifi_bounds.x + wifi_bounds.w / 2) as f32 / scale.max(1.0);
     (center.round() as i32 - popup_width / 2).clamp(4, (bar_width - popup_width).max(4))
 }
@@ -174,6 +179,7 @@ pub fn battery_anchor_logical_x(
     bar_height: i32,
     fonts: &mut Fonts,
     battery_info: Option<&BatteryInfo>,
+    layout: Layout<'_>,
     popup_width: i32,
     scale: f32,
 ) -> i32 {
@@ -181,13 +187,15 @@ pub fn battery_anchor_logical_x(
     let physical_height = (bar_height as f32 * scale).round() as i32;
     let clock_width = clock::measure(fonts, scale);
     let battery_width = battery::content_width(fonts, battery_info, scale);
-    let (_, battery_bounds, _) = right_item_bounds(
-        physical_width,
-        physical_height,
-        clock_width,
-        battery_width,
-        scale,
-    );
+    let battery_bounds = layout
+        .bounds(
+            physical_width,
+            physical_height,
+            clock_width,
+            battery_width,
+            scale,
+        )
+        .battery;
     let right = (battery_bounds.x + battery_bounds.w) as f32 / scale.max(1.0);
     (right.round() as i32 - popup_width + 4).clamp(4, (bar_width - popup_width).max(4))
 }
@@ -197,6 +205,7 @@ pub fn settings_anchor_logical_x(
     bar_height: i32,
     fonts: &mut Fonts,
     battery_info: Option<&BatteryInfo>,
+    layout: Layout<'_>,
     popup_width: i32,
     scale: f32,
 ) -> i32 {
@@ -204,13 +213,15 @@ pub fn settings_anchor_logical_x(
     let physical_height = (bar_height as f32 * scale).round() as i32;
     let clock_width = clock::measure(fonts, scale);
     let battery_width = battery::content_width(fonts, battery_info, scale);
-    let (_, _, settings_bounds) = right_item_bounds(
-        physical_width,
-        physical_height,
-        clock_width,
-        battery_width,
-        scale,
-    );
+    let settings_bounds = layout
+        .bounds(
+            physical_width,
+            physical_height,
+            clock_width,
+            battery_width,
+            scale,
+        )
+        .settings;
     let center = (settings_bounds.x + settings_bounds.w / 2) as f32 / scale.max(1.0);
     (center.round() as i32 - popup_width / 2).clamp(4, (bar_width - popup_width).max(4))
 }
@@ -224,7 +235,7 @@ pub fn hover_target(
     fonts: &mut Fonts,
     battery_info: Option<&BatteryInfo>,
     menu: &GlobalMenuSnapshot,
-    tray_count: usize,
+    layout: Layout<'_>,
     scale: f32,
 ) -> HoverTarget {
     if x < 0.0 || x >= bar_width as f64 || y < 0.0 || y >= bar_height as f64 {
@@ -237,7 +248,7 @@ pub fn hover_target(
         fonts,
         battery_info,
         menu,
-        tray_count,
+        layout,
         scale,
     ) {
         if x >= rect.x as f64 && x < (rect.x + rect.w) as f64 {
@@ -248,13 +259,19 @@ pub fn hover_target(
     let clock_width = clock::measure(fonts, scale);
     let battery_width = battery::content_width(fonts, battery_info, scale);
 
-    let (wifi_bounds, battery_bounds, settings_bounds) =
-        right_item_bounds(bar_width, bar_height, clock_width, battery_width, scale);
+    let Slots {
+        wifi: wifi_bounds,
+        battery: battery_bounds,
+        settings: settings_bounds,
+        tray: icons,
+        ..
+    } = layout.bounds(bar_width, bar_height, clock_width, battery_width, scale);
 
     if x >= (bar_width - clock_width - (20.0 * scale).round() as i32) as f64 {
         return HoverTarget::Clock;
     }
-    if let Some(index) = tray_bounds(wifi_bounds, tray_count, scale)
+    if let Some(index) = icons
+        .iter()
         .position(|r| x >= r.x as f64 && x < (r.x + r.w) as f64)
     {
         return HoverTarget::Tray(index);
@@ -280,6 +297,7 @@ pub fn draw(
     battery_info: Option<&BatteryInfo>,
     menu: &GlobalMenuSnapshot,
     tray: &[super::tray::Item],
+    items: &[Item],
     open_menu: Option<usize>,
     scale: f32,
     hovered: HoverTarget,
@@ -294,7 +312,11 @@ pub fn draw(
     let logo_right = padding + logo_sz;
     ferron::draw(cv, svgs, logo_right, cv.h, scale);
 
-    let menu_bounds = menu_item_bounds(cv.w, cv.h, fonts, battery_info, menu, tray.len(), scale);
+    let layout = Layout {
+        items,
+        tray_count: tray.len(),
+    };
+    let menu_bounds = menu_item_bounds(cv.w, cv.h, fonts, battery_info, menu, layout, scale);
     let font_px = (13.0 * scale).round().clamp(8.0, 256.0) as u16;
     let cap_h = fonts.cap_height(font_px);
     let baseline_y = ((cv.h as f32 + cap_h) * 0.5).round() as i32;
@@ -332,18 +354,22 @@ pub fn draw(
         }
     }
 
-    // RIGHT SECTION: Clock, settings, battery
     // RIGHT SECTION: Clock, Wi-Fi, battery, settings
 
     let clock_width = clock::draw(cv, fonts, cv.w - padding, cv.h, scale);
 
     let battery_width = battery::content_width(fonts, battery_info, scale);
 
-    let (wifi_bounds, battery_bounds, settings_bounds) =
-        right_item_bounds(cv.w, cv.h, clock_width, battery_width, scale);
+    let Slots {
+        wifi: wifi_bounds,
+        battery: battery_bounds,
+        settings: settings_bounds,
+        tray: icons,
+        ..
+    } = layout.bounds(cv.w, cv.h, clock_width, battery_width, scale);
 
     let settings_size = (18.0 * scale).round() as i32;
-    let settings_right = settings_bounds.x + settings_size;
+    let settings_right = settings_bounds.x + settings_bounds.w;
     let battery_right = battery_bounds.x + battery_bounds.w;
 
     let wifi_right = wifi_bounds.x + wifi_bounds.w;
@@ -360,14 +386,19 @@ pub fn draw(
     };
 
     let hovered_bounds = match hovered {
-        HoverTarget::Clock => Some(Rect::new(cv.w - padding - clock_width, 0, clock_width, cv.h)),
+        HoverTarget::Clock => Some(Rect::new(
+            cv.w - padding - clock_width,
+            0,
+            clock_width,
+            cv.h,
+        )),
         HoverTarget::Wifi => Some(wifi_bounds),
         HoverTarget::Battery => Some(battery_bounds),
         HoverTarget::Settings => Some(settings_bounds),
         _ => None,
     };
 
-    if let Some(bounds) = hovered_bounds {
+    if let Some(bounds) = hovered_bounds.filter(|r| r.w > 0) {
         cv.fill_rounded_rect(
             hover_rect(bounds),
             8.0 * scale,
@@ -375,7 +406,7 @@ pub fn draw(
         );
     }
 
-    for (idx, bounds) in tray_bounds(wifi_bounds, tray.len(), scale).enumerate() {
+    for (idx, bounds) in icons.into_iter().enumerate() {
         if hovered == HoverTarget::Tray(idx) {
             let inset = (3.0 * scale).round() as i32;
             cv.fill_rounded_rect(
@@ -386,17 +417,33 @@ pub fn draw(
         }
         tray[idx].draw(cv, fonts, bounds, scale);
     }
-    wifi::draw(cv, svgs, wifi_right, cv.h, scale, wifi_info, ethernet);
+    if wifi_bounds.w > 0 {
+        wifi::draw(cv, svgs, wifi_right, cv.h, scale, wifi_info, ethernet);
+    }
 
     // Battery
-    battery::draw(cv, fonts, svgs, battery_info, battery_right, cv.h, scale);
+    if battery_bounds.w > 0 {
+        battery::draw(cv, fonts, svgs, battery_info, battery_right, cv.h, scale);
+    }
 
     // Settings
-    settings::draw(cv, svgs, settings_right, cv.h, scale);
+    if settings_bounds.w > 0 {
+        settings::draw(cv, svgs, settings_right, cv.h, scale);
+    }
     if recording {
+        let settings_right = if settings_bounds.w > 0 {
+            settings_right
+        } else {
+            padding + logo_sz
+        };
         let size = (8.0 * scale).round() as i32;
         cv.fill_rounded_rect(
-            Rect::new(settings_right - size / 2, cv.h / 2 - settings_size / 2, size, size),
+            Rect::new(
+                settings_right - size / 2,
+                cv.h / 2 - settings_size / 2,
+                size,
+                size,
+            ),
             size as f32 / 2.0,
             Color::rgb(255, 65, 75),
         );
@@ -406,6 +453,33 @@ pub fn draw(
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn layout(tray_count: usize) -> Layout<'static> {
+        Layout {
+            items: &super::super::preferences::DEFAULT,
+            tray_count,
+        }
+    }
+
+    #[test]
+    fn custom_order_and_hidden_icons() {
+        let slots = Layout {
+            items: &[Item::Controls, Item::Tray, Item::Network],
+            tray_count: 2,
+        }
+        .bounds(800, 28, 120, 60, 1.);
+        assert_eq!(slots.battery.w, 0);
+        assert!(slots.settings.x < slots.tray[0].x && slots.tray[1].x < slots.wifi.x);
+        assert_eq!(slots.left, slots.settings.x);
+        assert_eq!(
+            Layout {
+                items: &[],
+                tray_count: 5
+            }
+            .bounds(800, 28, 120, 60, 1.)
+            .left,
+            668
+        );
+    }
 
     #[test]
     fn clock_is_clickable_at_each_output_scale() {
@@ -414,8 +488,17 @@ mod tests {
             let w = (1000. * scale) as i32;
             let x = w - clock::measure(&mut fonts, scale) / 2;
             assert_eq!(
-                hover_target(x as f64, 10., w, (28. * scale) as i32, &mut fonts,
-                    None, &GlobalMenuSnapshot::default(), 0, scale),
+                hover_target(
+                    x as f64,
+                    10.,
+                    w,
+                    (28. * scale) as i32,
+                    &mut fonts,
+                    None,
+                    &GlobalMenuSnapshot::default(),
+                    layout(0),
+                    scale
+                ),
                 HoverTarget::Clock
             );
         }
@@ -428,8 +511,13 @@ mod tests {
             let (w, h) = ((1000. * scale) as i32, (28. * scale) as i32);
             let clock = clock::measure(&mut fonts, scale);
             let battery = battery::content_width(&mut fonts, None, scale);
-            let (wifi, _, _) = right_item_bounds(w, h, clock, battery, scale);
-            for (idx, r) in tray_bounds(wifi, 3, scale).enumerate() {
+            let Slots { wifi, .. } = layout(0).bounds(w, h, clock, battery, scale);
+            for (idx, r) in layout(3)
+                .bounds(w, h, clock, battery, scale)
+                .tray
+                .iter()
+                .enumerate()
+            {
                 assert_eq!(
                     hover_target(
                         (r.x + r.w / 2) as f64,
@@ -439,13 +527,17 @@ mod tests {
                         &mut fonts,
                         None,
                         &GlobalMenuSnapshot::default(),
-                        3,
+                        layout(3),
                         scale
                     ),
                     HoverTarget::Tray(idx)
                 );
             }
-            assert!(tray_bounds(wifi, usize::MAX, scale).all(|r| r.x >= 0 && r.x + r.w < wifi.x));
+            assert!(layout(usize::MAX)
+                .bounds(w, h, clock, battery, scale)
+                .tray
+                .iter()
+                .all(|r| r.x >= 0 && r.x + r.w < wifi.x));
         }
     }
 
@@ -459,7 +551,12 @@ mod tests {
             let spacing = (16. * scale).round() as i32;
 
             let width = battery::content_width(&mut fonts, Some(&absent), scale);
-            let (wifi, battery, settings) = right_item_bounds(w, h, clock, width, scale);
+            let Slots {
+                wifi,
+                battery,
+                settings,
+                ..
+            } = layout(0).bounds(w, h, clock, width, scale);
             assert_eq!(battery.w, 0);
             assert_eq!(wifi.x + wifi.w + spacing, settings.x);
 
@@ -480,7 +577,9 @@ mod tests {
             let physical_height = (bar_height as f32 * scale).round() as i32;
             let clock_width = clock::measure(&mut fonts, scale);
             let battery_width = battery::content_width(&mut fonts, None, scale);
-            let (wifi_bounds, _, _) = right_item_bounds(
+            let Slots {
+                wifi: wifi_bounds, ..
+            } = layout(0).bounds(
                 physical_width,
                 physical_height,
                 clock_width,
@@ -494,6 +593,7 @@ mod tests {
                 bar_height,
                 &mut fonts,
                 None,
+                layout(0),
                 popup_width,
                 scale,
             );
@@ -514,7 +614,10 @@ mod tests {
             let physical_height = (bar_height as f32 * scale).round() as i32;
             let clock_width = clock::measure(&mut fonts, scale);
             let battery_width = battery::content_width(&mut fonts, None, scale);
-            let (_, _, settings_bounds) = right_item_bounds(
+            let Slots {
+                settings: settings_bounds,
+                ..
+            } = layout(0).bounds(
                 physical_width,
                 physical_height,
                 clock_width,
@@ -528,6 +631,7 @@ mod tests {
                 bar_height,
                 &mut fonts,
                 None,
+                layout(0),
                 popup_width,
                 scale,
             );

@@ -25,7 +25,12 @@ const HIDE_DELAY: Duration = Duration::from_millis(650);
 const PIN_MENU_WIDTH: i32 = 160;
 const PIN_MENU_HEIGHT: i32 = 36;
 
-pub(super) fn watch_settings(tx: Sender<DockSettings>, catalog: Sender<Vec<ApplicationInfo>>) {
+pub(super) fn watch_settings(
+    tx: Sender<DockSettings>,
+    catalog: Sender<Vec<ApplicationInfo>>,
+    status: Sender<Vec<crate::bar::preferences::Item>>,
+) {
+    let status_path = crate::bar::preferences::path();
     let path = dock_settings::config_path();
     let Some(directory) = path.parent().map(std::path::Path::to_path_buf) else {
         eprintln!("Ferron dock: settings path has no parent directory");
@@ -52,7 +57,7 @@ pub(super) fn watch_settings(tx: Sender<DockSettings>, catalog: Sender<Vec<Appli
             };
             if let Err(error) = watcher.watches().add(
                 &directory,
-                WatchMask::CLOSE_WRITE | WatchMask::CREATE | WatchMask::MOVED_TO,
+                WatchMask::CLOSE_WRITE | WatchMask::CREATE | WatchMask::MOVED_TO | WatchMask::DELETE | WatchMask::MOVED_FROM,
             ) {
                 eprintln!("Ferron dock: could not watch settings directory: {error}");
                 return;
@@ -94,6 +99,12 @@ pub(super) fn watch_settings(tx: Sender<DockSettings>, catalog: Sender<Vec<Appli
                     let Some(name) = event.name else {
                         continue;
                     };
+                    if Some(name) == status_path.file_name() {
+                        match crate::bar::preferences::load() {
+                            Ok(items) => { let _ = status.send(items); }
+                            Err(error) => eprintln!("Ferron top bar settings error: {error}"),
+                        }
+                    }
                     changed |= name == filename;
                     rewatch |= name == "applications";
                     refresh |= name == "icon-theme.cache"

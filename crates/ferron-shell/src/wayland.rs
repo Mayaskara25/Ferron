@@ -161,6 +161,7 @@ pub struct ShellApp {
     quick: quick::Controls,
     pub menu: GlobalMenuSnapshot,
     dock_apps: dock::Apps,
+    status_items: Vec<crate::bar::preferences::Item>,
     dock_settings: DockSettings,
     tray: Vec<tray::Item>,
     tray_tx: tray::Tx,
@@ -350,7 +351,7 @@ impl ShellApp {
             self.battery.as_ref(),
             &self.menu,
             menu_index,
-            self.tray.len(),
+            topbar::Layout { items: &self.status_items, tray_count: self.tray.len() },
             bar.scale as f32,
         )
         .unwrap_or(12)
@@ -430,6 +431,7 @@ impl ShellApp {
             bar.h,
             &mut self.fonts,
             self.battery.as_ref(),
+            topbar::Layout { items: &self.status_items, tray_count: self.tray.len() },
             width,
             bar.scale as f32,
         );
@@ -464,6 +466,7 @@ impl ShellApp {
             bar.h,
             &mut self.fonts,
             self.battery.as_ref(),
+            topbar::Layout { items: &self.status_items, tray_count: self.tray.len() },
             width,
             bar.scale as f32,
         );
@@ -545,6 +548,7 @@ impl ShellApp {
             bar.h,
             &mut self.fonts,
             self.battery.as_ref(),
+            topbar::Layout { items: &self.status_items, tray_count: self.tray.len() },
             width,
             bar.scale as f32,
         );
@@ -588,6 +592,7 @@ impl ShellApp {
             bar.h,
             &mut self.fonts,
             self.battery.as_ref(),
+            topbar::Layout { items: &self.status_items, tray_count: self.tray.len() },
             width,
             bar.scale as f32,
         );
@@ -874,6 +879,7 @@ impl ShellApp {
                 self.battery.as_ref(),
                 &self.menu,
                 &self.tray,
+                &self.status_items,
                 open_menu,
                 scale as f32,
                 self.bar_hovered,
@@ -1157,7 +1163,8 @@ pub fn run(
     });
     let (dock_settings_tx, dock_settings_rx) = channel::channel();
     let (catalog_tx, catalog_rx) = channel::channel();
-    dock::watch_settings(dock_settings_tx, catalog_tx);
+    let (status_tx, status_rx) = channel::channel();
+    dock::watch_settings(dock_settings_tx, catalog_tx, status_tx);
     let audio_state = AudioBackend::get().ok();
     let mut app = ShellApp {
         center: center::Center::default(),
@@ -1189,6 +1196,7 @@ pub fn run(
         quick: quick::Controls::new(quick_tx).with_bluetooth(bluetooth_tx),
         menu: GlobalMenuSnapshot::default(),
         dock_apps: dock::Apps::load(&dock_settings),
+        status_items: crate::bar::preferences::load().unwrap_or_else(|_|crate::bar::preferences::DEFAULT.to_vec()),
         dock_settings,
         tray: Vec::new(),
         tray_tx,
@@ -1234,6 +1242,16 @@ pub fn run(
             }
         })
         .expect("failed to insert application catalog channel");
+
+    loop_handle
+        .insert_source(status_rx, |event, _, app| {
+            if let ChannelEvent::Msg(items) = event {
+                app.status_items = items;
+                app.bar_hovered = HoverTarget::None;
+                app.mark_all_dirty();
+            }
+        })
+        .expect("failed to insert top bar settings channel");
 
     loop_handle
         .insert_source(dock_settings_rx, |event, _, app| {
@@ -1867,7 +1885,7 @@ impl PointerHandler for ShellApp {
                     &mut self.fonts,
                     self.battery.as_ref(),
                     &self.menu,
-                    self.tray.len(),
+                    topbar::Layout { items: &self.status_items, tray_count: self.tray.len() },
                     bar_scale as f32,
                 );
                 match &event.kind {

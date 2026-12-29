@@ -334,13 +334,14 @@ mod tests {
         }
         let mut renderer = Offscreen::new_transparent(920., 640., 1.).unwrap();
         let mut ctx = Context::new(Theme::dark());
-        for page in [Page::Wallpaper, Page::Display, Page::Credentials] {
+        for page in [Page::Wallpaper, Page::Display, Page::Credentials, Page::TopBar, Page::Plugins] {
             app.page = page;
             for _ in 0..3 {
                 ctx.frame(&mut renderer, &mut app);
             }
             let pixels = &renderer.snapshot().pixels;
-            assert!(pixels[620 * 920 + 20] >> 24 < pixels[620 * 920 + 800] >> 24);
+            // Sample the sidebar gutter so additional page icons cannot cover the background.
+            assert!(pixels[620 * 920 + 4] >> 24 < pixels[620 * 920 + 800] >> 24);
             if let Ok(dir) = std::env::var("SETTINGS_PREVIEW_DIR") {
                 let mut data = b"P6\n920 640\n255\n".to_vec();
                 for px in pixels {

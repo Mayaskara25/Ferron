@@ -2,5 +2,6 @@ pub mod components;
 pub mod global_menu;
 pub mod menu_popup;
 pub mod spawn_listener;
+pub mod preferences;
 pub mod topbar;
 pub mod tray;

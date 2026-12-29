@@ -1,5 +1,5 @@
 use super::*;
-use chrono::{DateTime, Local};
+use chrono::{DateTime, Datelike, Local};
 use ferron_notifications::center_text::{CenterText, Line};
 use ferron_services::services::notifications::model::HistoryItem;
 use std::{
@@ -209,6 +209,94 @@ impl Center {
         };
         let box_at = |x, y, w, h| Rect::new(px(x), px(y), px(w), px(h));
         self.hits.clear();
+        let expanded = |g: &Group| g.len() > 1 && Some(&g[0].sender) == self.expanded.as_ref();
+        let total: i32 = self
+            .groups
+            .iter()
+            .map(|g| {
+                if expanded(g) {
+                    ROW * g.len() as i32
+                } else {
+                    ROW + if g.len() > 1 { 12 } else { 0 }
+                }
+            })
+            .sum();
+        let h = if h >= 418 && width >= 236 {
+            let today = Local::now().date_naive();
+            let first = today.with_day(1).unwrap();
+            let offset = first.weekday().num_days_from_monday();
+            let days = (first.checked_add_months(chrono::Months::new(1)).unwrap() - first)
+                .num_days() as u32;
+            let rows = (offset + days).div_ceil(7) as i32;
+            let height = 76 + rows * 30;
+            let bottom = (HEADER + total.max(76)).min(h - height - 20);
+            let panel_width = width.min(264);
+            let left = x + width - panel_width;
+            let top = bottom + 12;
+            let rect = box_at(left, top, panel_width, height);
+            cv.add_blur_rounded_rect(rect, 24. * s);
+            cv.fill_rounded_rect(
+                rect,
+                24. * s,
+                if dark {
+                    Color::rgba(34, 34, 36, 228)
+                } else {
+                    Color::rgba(255, 255, 255, 224)
+                },
+            );
+            let red = Color::rgb(246, 55, 65);
+            let muted = if dark {
+                Color::rgb(174, 174, 182)
+            } else {
+                Color::rgb(96, 96, 106)
+            };
+            let month = today.format("%B").to_string().to_uppercase();
+            fonts.draw_styled(
+                cv,
+                px(left + 19),
+                px(top + 27),
+                true,
+                px(14) as u16,
+                red,
+                &month,
+            );
+            let center = |col: i32| left + 10 + (panel_width - 20) * (2 * col + 1) / 14;
+            let mut cell = |col: i32, y: i32, text: &str, active: bool| {
+                let cx = px(center(col));
+                if active {
+                    cv.fill_rounded_rect(
+                        Rect::new(cx - px(14), px(y - 14), px(28), px(28)),
+                        14. * s,
+                        red,
+                    );
+                }
+                let color = if active {
+                    Color::WHITE
+                } else if col >= 5 {
+                    muted
+                } else {
+                    fg
+                };
+                let size = px(15) as u16;
+                let tw = fonts.measure_styled(true, size, text).0;
+                fonts.draw_styled(cv, cx - tw / 2, px(y + 5), true, size, color, text);
+            };
+            for (col, name) in ["M", "T", "W", "T", "F", "S", "S"].iter().enumerate() {
+                cell(col as i32, top + 50, name, false);
+            }
+            for day in 1..=days {
+                let index = (offset + day - 1) as i32;
+                cell(
+                    index % 7,
+                    top + 80 + index / 7 * 30,
+                    &day.to_string(),
+                    day == today.day(),
+                );
+            }
+            bottom
+        } else {
+            h
+        };
         let empty = "No Recent Notifications";
         let empty_x = x
             + (width
@@ -297,18 +385,6 @@ impl Center {
             );
             return;
         }
-        let expanded = |g: &Group| g.len() > 1 && Some(&g[0].sender) == self.expanded.as_ref();
-        let total: i32 = self
-            .groups
-            .iter()
-            .map(|g| {
-                if expanded(g) {
-                    ROW * g.len() as i32
-                } else {
-                    ROW + if g.len() > 1 { 12 } else { 0 }
-                }
-            })
-            .sum();
         self.limit = (total + HEADER - h).max(0);
         self.scroll = self.scroll.min(self.limit);
         let mut top = HEADER - self.scroll;
@@ -437,7 +513,7 @@ impl Center {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ferron_services::services::notifications::{Notification, model::Store};
+    use ferron_services::services::notifications::{model::Store, Notification};
 
     fn push(store: &mut Store, id: u32, sender: &str, transient: bool) {
         store.replace(Notification {
@@ -467,6 +543,20 @@ mod tests {
         assert_eq!(store.history[1].id, 69);
         store.remove(70);
         assert_eq!(store.history.len(), 63);
+    }
+
+    #[test]
+    fn calendar_sits_below_notifications() {
+        let mut fonts = Fonts::new();
+        let mut center = Center::default();
+        let mut pixels = vec![0; 408 * 640];
+        let mut cv = Canvas::new(&mut pixels, 408, 640);
+        center.draw(&mut cv, &mut fonts, ThemeKind::Black);
+        assert!(cv
+            .blur_rects
+            .iter()
+            .any(|r| r.y > HEADER + 44 && r.w == 264 && r.h >= 148 && r.y + r.h <= 640));
+        assert!(cv.buf.iter().any(|&pixel| (pixel >> 16) & 255 > 230 && pixel & 255 < 90));
     }
 
     #[test]
@@ -504,8 +594,8 @@ mod tests {
         assert_eq!(center.groups.len(), 2);
         assert_eq!(center.groups[0][1].id, 1);
         let mut fonts = Fonts::new();
-        let mut pixels = vec![0; 408 * 500];
-        let mut cv = Canvas::new(&mut pixels, 408, 500);
+        let mut pixels = vec![0; 408 * 640];
+        let mut cv = Canvas::new(&mut pixels, 408, 640);
         for (expanded, count) in [(None, 2), (Some("Editor".into()), 3)] {
             center.expanded = expanded;
             center.draw(&mut cv, &mut fonts, ThemeKind::Black);
@@ -517,7 +607,7 @@ mod tests {
                     .count(),
                 count
             );
-            assert_eq!(cv.buf[490 * 408 + 150], 0);
+            assert_eq!(cv.buf[630 * 408 + 150], 0);
         }
     }
 }
