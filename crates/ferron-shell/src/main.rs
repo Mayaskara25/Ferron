@@ -89,3 +89,9 @@ fn main() {
 // sudo install -Dm755 target/release/ferron-shell /usr/local/bin/ferron-shell
 // systemctl --user restart ferron-shell.service
 // cd /home/jegan/aether && bash crates/ferron-shell/update.sh
+
+
+// rtk cargo build --release --locked -p ferron-shell --bin ferron-shell
+// install -m755 target/release/ferron-shell ~/.local/bin/ferron-shell
+// systemctl --user restart ferron-shell
+// du -h ~/.local/bin/ferron-shell

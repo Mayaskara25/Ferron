@@ -13,6 +13,7 @@ type Group = Vec<Arc<HistoryItem>>;
 
 #[derive(Default)]
 pub(super) struct Center {
+    pub(super) calendar_hidden: bool,
     groups: Vec<Group>,
     text: Option<CenterText>,
     expanded: Option<String>,
@@ -26,10 +27,98 @@ pub(super) struct Center {
 
 #[derive(Clone)]
 enum Action {
+    EditWidgets,
     Close,
     Clear,
     Toggle(String),
     Remove(u32),
+}
+
+pub(super) struct Calendar(pub super::widget_settings::Month);
+
+impl Calendar {
+    pub fn current() -> Self {
+        let today = Local::now().date_naive();
+        Self(super::widget_settings::Month::new(
+            today.year(),
+            today.month(),
+            today.day(),
+            today.weekday().num_days_from_monday(),
+        ))
+    }
+
+    pub fn height(&self) -> i32 {
+        62 + self.0.rows() * 24
+    }
+
+    pub fn draw(
+        &self,
+        cv: &mut Canvas<'_>,
+        fonts: &mut Fonts,
+        theme: ThemeKind,
+        left: i32,
+        top: i32,
+    ) {
+        let height = self.height();
+        let panel_width = 212;
+        let s = cv.scale;
+        let px = |n: i32| (n as f32 * s).round() as i32;
+        let dark = theme == ThemeKind::Black;
+        let fg = if dark {
+            Color::WHITE
+        } else {
+            Color::rgb(24, 26, 34)
+        };
+        let rect = Rect::new(px(left), px(top), px(panel_width), px(height));
+        cv.add_blur_rounded_rect(rect, 20. * s);
+        cv.fill_rounded_rect(
+            rect,
+            20. * s,
+            if dark {
+                Color::rgba(34, 34, 36, 228)
+            } else {
+                Color::rgba(255, 255, 255, 224)
+            },
+        );
+        let red = Color::rgb(246, 55, 65);
+        let muted = if dark {
+            Color::rgb(174, 174, 182)
+        } else {
+            Color::rgb(96, 96, 106)
+        };
+
+        fonts.draw_styled(
+            cv,
+            px(left + 16),
+            px(top + 23),
+            true,
+            px(12) as u16,
+            red,
+            self.0.title,
+        );
+        let center = |col: i32| left + 10 + (panel_width - 20) * (2 * col + 1) / 14;
+        self.0.cells(|col, row, text, active| {
+            let y = top + 42 + row * 24;
+            let cx = px(center(col));
+            if active {
+                cv.fill_rounded_rect(
+                    Rect::new(cx - px(11), px(y - 11), px(22), px(22)),
+                    11. * s,
+                    red,
+                );
+            }
+            let color = if active {
+                Color::WHITE
+            } else if col >= 5 {
+                muted
+            } else {
+                fg
+            };
+            let size = px(13) as u16;
+            let tw = fonts.measure_styled(true, size, text).0;
+            fonts.draw_styled(cv, cx - tw / 2, px(y + 4), true, size, color, text);
+        });
+    }
 }
 
 fn progress(start: Option<Instant>) -> f32 {
@@ -74,6 +163,7 @@ impl ShellApp {
         let x = bar.w - w;
         self.show_popup(id, 0, PopupKind::Center, (w, height), x, 1.);
         self.center = Center {
+            calendar_hidden: !self.widgets.center,
             slide: Some(Instant::now()),
             ..Default::default()
         };
@@ -149,6 +239,13 @@ impl Center {
                 };
                 match action.clone() {
                     Action::Close => self.close(),
+                    Action::EditWidgets => {
+                        self.close();
+                        global_menu::trigger_action(global_menu::MenuAction::IpcSpawn(vec![
+                            "ferron-settings".into(),
+                            "--widgets".into(),
+                        ]));
+                    }
                     Action::Toggle(name) => {
                         self.expanded = (self.expanded.as_ref() != Some(&name)).then_some(name);
                         self.drop_start = Some(Instant::now());
@@ -161,7 +258,7 @@ impl Center {
                                 .sum();
                         }
                     }
-                    action => {
+                    action @ (Action::Clear | Action::Remove(_)) => {
                         if let Some(shared) = ferron_notifications::center_store() {
                             shared
                                 .lock()
@@ -221,78 +318,48 @@ impl Center {
                 }
             })
             .sum();
-        let h = if h >= 418 && width >= 236 {
-            let today = Local::now().date_naive();
-            let first = today.with_day(1).unwrap();
-            let offset = first.weekday().num_days_from_monday();
-            let days = (first.checked_add_months(chrono::Months::new(1)).unwrap() - first)
-                .num_days() as u32;
-            let rows = (offset + days).div_ceil(7) as i32;
-            let height = 76 + rows * 30;
-            let bottom = (HEADER + total.max(76)).min(h - height - 20);
-            let panel_width = width.min(264);
+        let h = if h >= 418 && width >= 212 {
+            let calendar = Calendar::current();
+            let height = if self.calendar_hidden {
+                0
+            } else {
+                calendar.height()
+            };
+            let bottom = (HEADER + total.max(76)).min(h - height - 58);
+            let panel_width = 212;
             let left = x + width - panel_width;
             let top = bottom + 12;
-            let rect = box_at(left, top, panel_width, height);
-            cv.add_blur_rounded_rect(rect, 24. * s);
-            cv.fill_rounded_rect(
-                rect,
-                24. * s,
-                if dark {
-                    Color::rgba(34, 34, 36, 228)
-                } else {
-                    Color::rgba(255, 255, 255, 224)
-                },
-            );
-            let red = Color::rgb(246, 55, 65);
-            let muted = if dark {
-                Color::rgb(174, 174, 182)
-            } else {
-                Color::rgb(96, 96, 106)
-            };
-            let month = today.format("%B").to_string().to_uppercase();
-            fonts.draw_styled(
-                cv,
-                px(left + 19),
-                px(top + 27),
-                true,
-                px(14) as u16,
-                red,
-                &month,
-            );
-            let center = |col: i32| left + 10 + (panel_width - 20) * (2 * col + 1) / 14;
-            let mut cell = |col: i32, y: i32, text: &str, active: bool| {
-                let cx = px(center(col));
-                if active {
-                    cv.fill_rounded_rect(
-                        Rect::new(cx - px(14), px(y - 14), px(28), px(28)),
-                        14. * s,
-                        red,
-                    );
-                }
-                let color = if active {
-                    Color::WHITE
-                } else if col >= 5 {
-                    muted
-                } else {
-                    fg
-                };
-                let size = px(15) as u16;
-                let tw = fonts.measure_styled(true, size, text).0;
-                fonts.draw_styled(cv, cx - tw / 2, px(y + 5), true, size, color, text);
-            };
-            for (col, name) in ["M", "T", "W", "T", "F", "S", "S"].iter().enumerate() {
-                cell(col as i32, top + 50, name, false);
+            if !self.calendar_hidden {
+                calendar.draw(cv, fonts, theme, left, top);
             }
-            for day in 1..=days {
-                let index = (offset + day - 1) as i32;
-                cell(
-                    index % 7,
-                    top + 80 + index / 7 * 30,
-                    &day.to_string(),
-                    day == today.day(),
+            let y = top + height + 10;
+            let mut button = |left: i32, w: i32, title: &str, action: Action| {
+                let rect = box_at(left, y, w, 28);
+                cv.add_blur_rounded_rect(rect, 14. * s);
+                cv.fill_rounded_rect(
+                    rect,
+                    14. * s,
+                    if dark {
+                        Color::rgba(32, 32, 34, 220)
+                    } else {
+                        Color::rgba(255, 255, 255, 220)
+                    },
                 );
-            }
+                cv.stroke_rounded_rect(rect, 14. * s, s, border);
+                let size = px(12) as u16;
+                let tw = fonts.measure_styled(true, size, title).0;
+                fonts.draw_styled(
+                    cv,
+                    rect.x + (rect.w - tw) / 2,
+                    px(y + 18),
+                    true,
+                    size,
+                    fg,
+                    title,
+                );
+                self.hits.push((Rect::new(left, y, w, 28), action));
+            };
+            button(left + 48, 116, "Edit Widgets", Action::EditWidgets);
             bottom
         } else {
             h
@@ -555,8 +622,35 @@ mod tests {
         assert!(cv
             .blur_rects
             .iter()
-            .any(|r| r.y > HEADER + 44 && r.w == 264 && r.h >= 148 && r.y + r.h <= 640));
-        assert!(cv.buf.iter().any(|&pixel| (pixel >> 16) & 255 > 230 && pixel & 255 < 90));
+            .any(|r| r.y > HEADER + 44 && r.w == 212 && r.h >= 118 && r.y + r.h <= 640));
+        let button = center
+            .hits
+            .iter()
+            .find(|(_, a)| matches!(a, Action::EditWidgets))
+            .unwrap()
+            .0;
+        assert!(button.y > HEADER + 76 + 158 && button.y + button.h <= 640);
+        assert!(cv
+            .buf
+            .iter()
+            .any(|&pixel| (pixel >> 16) & 255 > 230 && pixel & 255 < 90));
+    }
+
+    #[test]
+    fn edit_button_stays_available_without_calendar() {
+        let mut fonts = Fonts::new();
+        let mut center = Center {
+            calendar_hidden: true,
+            ..Default::default()
+        };
+        let mut pixels = vec![0; 408 * 640];
+        let mut cv = Canvas::new(&mut pixels, 408, 640);
+        center.draw(&mut cv, &mut fonts, ThemeKind::White);
+        assert!(center
+            .hits
+            .iter()
+            .any(|(_, action)| matches!(action, Action::EditWidgets)));
+        assert!(!cv.blur_rects.iter().any(|r| r.w == 212));
     }
 
     #[test]

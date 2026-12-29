@@ -1,4 +1,7 @@
 mod center;
+mod desktop_widget;
+#[path = "../../ferron-settings/src/widget_settings.rs"]
+mod widget_settings;
 mod dock;
 #[path = "dock_settings.rs"]
 mod dock_settings;
@@ -134,6 +137,8 @@ enum SliderDrag {
 
 pub struct ShellApp {
     center: center::Center,
+    widgets: widget_settings::Widgets,
+    desktop_widget: Option<desktop_widget::DesktopWidget>,
     pub conn: Connection,
     pub qh: QueueHandle<Self>,
     pub registry: RegistryState,
@@ -1188,10 +1193,13 @@ pub fn run(
     let (dock_settings_tx, dock_settings_rx) = channel::channel();
     let (catalog_tx, catalog_rx) = channel::channel();
     let (status_tx, status_rx) = channel::channel();
-    dock::watch_settings(dock_settings_tx, catalog_tx, status_tx);
+    let (widgets_tx, widgets_rx) = channel::channel();
+    dock::watch_settings(dock_settings_tx, catalog_tx, status_tx, widgets_tx);
     let audio_state = AudioBackend::get().ok();
     let mut app = ShellApp {
         center: center::Center::default(),
+        widgets: widget_settings::Widgets::load().unwrap_or(widget_settings::Widgets { desktop: false, center: true }),
+        desktop_widget: None,
         conn: conn.clone(),
         qh,
         registry,
@@ -1247,10 +1255,19 @@ pub fn run(
         EventLoop::try_new().expect("failed to create calloop event loop");
     let loop_handle = event_loop.handle();
     osd::install(loop_handle.clone());
+    loop_handle.insert_source(widgets_rx, |event, _, app| {
+        if let ChannelEvent::Msg(widgets) = event {
+            app.widgets = widgets;
+            app.center.calendar_hidden = !widgets.center;
+            app.sync_widget();
+            app.mark_all_dirty();
+        }
+    }).expect("failed to register widget settings");
     use calloop::timer::{Timer, TimeoutAction};
     let interval = std::time::Duration::from_secs(2);
     loop_handle
         .insert_source(Timer::immediate(), move |_, _, app| {
+            app.sync_widget();
             if app.usage.update(&app.status_items) {
                 for bar in app.bars.values_mut().filter(|bar| bar.configured) {
                     bar.dirty = true;
@@ -1617,6 +1634,10 @@ impl OutputHandler for ShellApp {
 
 impl LayerShellHandler for ShellApp {
     fn closed(&mut self, _: &Connection, _: &QueueHandle<Self>, layer: &LayerSurface) {
+        if self.desktop_widget.as_ref().is_some_and(|w| &w.layer == layer) {
+            self.desktop_widget = None;
+            return;
+        }
         if self.osd.as_ref().is_some_and(|o| &o.layer == layer) {
             self.osd = None;
             return;
@@ -1647,6 +1668,11 @@ impl LayerShellHandler for ShellApp {
         configure: LayerSurfaceConfigure,
         _: u32,
     ) {
+        if let Some(widget) = self.desktop_widget.as_mut().filter(|w| &w.layer == layer) {
+            widget.configured = true;
+            self.sync_widget();
+            return;
+        }
         if let Some(bar) = self.bars.values_mut().find(|b| &b.dock.layer == layer) {
             bar.dock.handle_configure(configure.new_size);
             return;
@@ -1860,6 +1886,10 @@ impl PointerHandler for ShellApp {
         events: &[PointerEvent],
     ) {
         for event in events {
+            if let Some(widget) = self.desktop_widget.as_mut().filter(|w| w.layer.wl_surface() == &event.surface) {
+                widget.pointer(event);
+                continue;
+            }
             if matches!(
                 &event.kind,
                 PointerEventKind::Release {

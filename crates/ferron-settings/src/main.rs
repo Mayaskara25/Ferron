@@ -15,6 +15,7 @@ mod sidebar;
 mod sound;
 mod stasis_config;
 mod users;
+mod widgets;
 
 #[path = "../../ferron-themes/src/wallpaper.rs"]
 mod wallpaper;
@@ -30,6 +31,7 @@ struct Settings {
     page: Page,
     search: String,
     appearance: appearance::AppearanceSettings,
+    widgets: widgets::Gallery,
     topbar: topbar::TopBar,
     desktop_dock: desktop_dock::DesktopDock,
     display: display::Display,
@@ -62,6 +64,7 @@ impl Default for Settings {
             keybinds: Default::default(),
             animations: true,
             notifications: Default::default(),
+            widgets: Default::default(),
             topbar: Default::default(),
             desktop_dock: Default::default(),
             blur: Default::default(),
@@ -190,12 +193,7 @@ impl Settings {
                 self.keybinds.show(ui);
             }
             Page::TopBar => self.topbar.show(ui),
-            Page::Plugins => {
-                ui.card().w_fill().gap(8).children(|ui| {
-                    ui.heading("Plugins");
-                    ui.text("Plugin support is coming in a future release.").muted();
-                });
-            }
+            Page::Widgets => self.widgets.show(ui),
             Page::DesktopDock => {
                 self.desktop_dock.show(ui);
             }
@@ -239,7 +237,7 @@ fn main() -> Result<(), cpui::Error> {
         Some("--keybinds" | "--keyboard-shortcuts") => Page::KeyboardShortcuts,
         Some("--desktop-dock" | "--dock") => Page::DesktopDock,
         Some("--topbar" | "--menubar") => Page::TopBar,
-        Some("--plugins") => Page::Plugins,
+        Some("--widgets" | "--plugins") => Page::Widgets,
         _ => Page::Wifi,
     };
     cpui::run(

@@ -9,7 +9,7 @@ pub enum Page {
     Appearance,
     DesktopDock,
     TopBar,
-    Plugins,
+    Widgets,
     Wallpaper,
     Display,
     Wifi,
@@ -38,7 +38,7 @@ const PAGES: &[(Page, &str, IconName, u32)] = &[
         0x6865d9,
     ),
     (Page::TopBar, "Top Bar", IconName::GripVertical, 0x536be0),
-    (Page::Plugins, "Plugins", IconName::Settings, 0x9660cc),
+    (Page::Widgets, "Widgets", IconName::Calendar, 0x9660cc),
     (Page::Display, "Displays", IconName::Monitor, 0x3a9bdd),
     (Page::Wallpaper, "Wallpaper", IconName::Image, 0x4285ee),
     (
@@ -146,7 +146,7 @@ fn matches_search(page: Page, label: &str, query: &str) -> bool {
         Page::About => &["about", "system", "information"],
 
         Page::TopBar => &["topbar","menubar","panel","systemtray","statusbar","clock","icons"],
-        Page::Plugins => &["addons","extensions"],
+        Page::Widgets => &["calendar","desktop widgets","plugins"],
         Page::DesktopDock => &[
             "desktop",
             "dock",

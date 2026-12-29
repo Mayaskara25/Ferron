@@ -29,6 +29,7 @@ pub(super) fn watch_settings(
     tx: Sender<DockSettings>,
     catalog: Sender<Vec<ApplicationInfo>>,
     status: Sender<Vec<crate::bar::preferences::Item>>,
+    widgets: Sender<super::widget_settings::Widgets>,
 ) {
     let status_path = crate::bar::preferences::path();
     let path = dock_settings::config_path();
@@ -99,6 +100,11 @@ pub(super) fn watch_settings(
                     let Some(name) = event.name else {
                         continue;
                     };
+                    if name == "widgets.json" {
+                        if let Ok(config) = super::widget_settings::Widgets::load() {
+                            let _ = widgets.send(config);
+                        }
+                    }
                     if Some(name) == status_path.file_name() {
                         match crate::bar::preferences::load() {
                             Ok(items) => { let _ = status.send(items); }

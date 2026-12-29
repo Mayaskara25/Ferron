@@ -28,3 +28,6 @@ version = "0.1.0"
 edition = "2024"
 license = "Apache-2.0"
 authors = ["Jeganathan"]
+
+[profile.release.package.ferron-shell]
+strip = "symbols"
