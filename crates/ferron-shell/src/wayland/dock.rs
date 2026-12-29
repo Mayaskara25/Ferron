@@ -738,11 +738,13 @@ impl Dock {
             Some("ferron-dock"),
             Some(output),
         );
-        let visible = !settings.auto_hide;
+        let visible = settings.enabled && !settings.auto_hide;
         let size_factor = settings.scale();
         let initial_layout = (initial_output_width > 0)
             .then(|| Layout::new(apps_len, initial_output_width, size_factor));
-        let surface_height = if visible {
+        let surface_height = if !settings.enabled {
+            1
+        } else if visible {
             initial_layout.map_or_else(
                 || (HEIGHT as f32 * size_factor).round() as i32,
                 |l| l.height,
@@ -750,7 +752,9 @@ impl Dock {
         } else {
             EDGE_REVEAL_HEIGHT
         };
-        let (anchor, surface_width, committed_size) = if visible {
+        let (anchor, surface_width, committed_size) = if !settings.enabled {
+            (Anchor::BOTTOM, 1, Some((1, 1)))
+        } else if visible {
             if let Some(layout) = initial_layout {
                 (
                     Anchor::BOTTOM,
@@ -852,14 +856,30 @@ impl Dock {
         if self.settings == settings {
             return;
         }
-        let visible = !settings.auto_hide || self.pointer_inside;
+        let visible = settings.enabled && (!settings.auto_hide || self.pointer_inside);
         self.settings = settings;
         self.visible = visible;
+        if !self.settings.enabled {
+            self.pointer_inside = false;
+            self.hover = None;
+            self.menu = Menu::default();
+            self.pin_menu = None;
+            self.highlighted = None;
+            self.scroll = 0;
+            self.lift.fill(0.);
+        }
         self.hide_at = None;
         self.dirty = true;
     }
 
     pub fn pointer(&mut self, apps: &Apps, event: &PointerEvent) -> Option<Click> {
+        if !self.settings.enabled {
+            self.pointer_inside = false;
+            self.hover = None;
+            self.highlighted = None;
+            self.pin_menu = None;
+            return None;
+        }
         let hit = self
             .visible
             .then(|| self.layout.hit(event.position.0, event.position.1))
@@ -1034,14 +1054,28 @@ impl Dock {
             layout.height += extra;
         }
         let content_height = layout.height + bottom_gap;
-        let surface_height = if self.visible {
+        let surface_height = if !self.settings.enabled {
+            1
+        } else if self.visible {
             content_height
         } else {
             EDGE_REVEAL_HEIGHT
         };
-        let surface_width = if self.visible { layout.width } else { 0 };
-        let effective_width = if self.visible { layout.width } else { output };
-        let desired_anchor = if self.visible {
+        let surface_width = if !self.settings.enabled {
+            1
+        } else if self.visible {
+            layout.width
+        } else {
+            0
+        };
+        let effective_width = if !self.settings.enabled {
+            1
+        } else if self.visible {
+            layout.width
+        } else {
+            output
+        };
+        let desired_anchor = if !self.settings.enabled || self.visible {
             Anchor::BOTTOM
         } else {
             Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT
@@ -1125,15 +1159,19 @@ impl Dock {
             std::mem::take(&mut cv.blur_rects)
         };
         let hash = frame_hash(pixels, [effective_width, surface_height, w, h]);
-        let input_rects = compute_input_rects(
-            self.visible,
-            output,
-            layout,
-            surface_height,
-            self.pin_menu.as_ref(),
-            &self.menu,
-            &blur_rects,
-        );
+        let input_rects = if self.settings.enabled {
+            compute_input_rects(
+                self.visible,
+                output,
+                layout,
+                surface_height,
+                self.pin_menu.as_ref(),
+                &self.menu,
+                &blur_rects,
+            )
+        } else {
+            Vec::new()
+        };
         let needs_anchor = self.committed_anchor != Some(desired_anchor);
         let needs_size =
             self.surface_width != surface_width || self.surface_height != surface_height;
@@ -1322,6 +1360,9 @@ fn next_wakeup(moving: bool, hide_at: Option<Instant>, now: Instant) -> Option<D
 // Reserve only the panel and bottom margin, in logical pixels. The space
 // above the icons for hover labels and window menus must never resize tiles.
 fn exclusive_zone(settings: &DockSettings) -> i32 {
+    if !settings.enabled {
+        return 0;
+    }
     if settings.auto_hide {
         return -1;
     }
@@ -1823,6 +1864,10 @@ mod tests {
             assert_eq!(exclusive_zone(&settings), expected);
             settings.auto_hide = true;
             assert_eq!(exclusive_zone(&settings), -1);
+            settings.enabled = false;
+            assert_eq!(exclusive_zone(&settings), 0);
+            settings.auto_hide = false;
+            assert_eq!(exclusive_zone(&settings), 0);
         }
     }
 
