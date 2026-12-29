@@ -6,11 +6,12 @@ use preferences::Widgets;
 #[derive(Default)]
 pub struct Gallery {
     search: String,
+    weather: bool,
     draft: Option<Widgets>,
     error: Option<String>,
 }
 
-const PLACEMENT: &str = "calendar-placement";
+const PLACEMENT: &str = "widget-placement";
 
 fn preview(ui: &mut Ui) -> bool {
     // The preview uses the local calendar without a second time library or helper process.
@@ -71,17 +72,61 @@ fn preview(ui: &mut Ui) -> bool {
         || ui.key_pressed_on(&response, Key::Space)
 }
 
+fn weather_preview(ui: &mut Ui) -> bool {
+    let r = ui
+        .canvas(352, 140)
+        .focusable()
+        .keys(&[Key::Enter, Key::Space])
+        .aria_label("Choose where to show Weather")
+        .paint(|p| {
+            let white = Color::hex(0xffffff);
+            p.rounded(Rect::new(0., 0., 352., 140.), 18., Color::hex(0x265783));
+            p.rounded(Rect::new(274., 21., 49., 49.), 25., Color::hex(0xffd474));
+            p.rounded(Rect::new(245., 49., 62., 25.), 13., white);
+            p.rounded(Rect::new(258., 35., 37., 36.), 18., white);
+            p.text(Font::ui(14.), (17., 13.), "Weather preview", white);
+            p.text(Font::ui(36.), (16., 36.), "24°C", white);
+            p.text(Font::ui(13.), (17., 92.), "Partly cloudy", white);
+            p.text(Font::ui(12.), (17., 112.), "High 27°   Low 18°", white);
+            p.text(Font::ui(12.), (236., 112.), "Humidity  62%", white);
+        });
+    if r.hovered() {
+        ui.set_cursor(CursorIcon::Pointer);
+    }
+    r.clicked() || ui.key_pressed_on(&r, Key::Enter) || ui.key_pressed_on(&r, Key::Space)
+}
+
 impl Gallery {
     pub fn show(&mut self, ui: &mut Ui) {
         ui.text_input(&mut self.search)
             .icon(IconName::Search)
             .placeholder("Search widgets")
             .w_fill();
-        if !"calendar month date".contains(&self.search.trim().to_lowercase()) {
-            ui.text("No matching widgets").muted();
-            return;
+        let query = self.search.trim().to_lowercase();
+        let calendar = "calendar month date".contains(&query);
+        let weather = "weather forecast temperature".contains(&query);
+        let mut selected = None;
+        if calendar {
+            ui.column().w(176).items_center().gap(6).children(|ui| {
+                if preview(ui) {
+                    selected = Some(false);
+                }
+                ui.text("Calendar").font_medium().text_sm();
+            });
         }
-        if preview(ui) {
+        if weather {
+            ui.column().w(352).items_center().gap(6).children(|ui| {
+                if weather_preview(ui) {
+                    selected = Some(true);
+                }
+                ui.text("Weather").font_medium().text_sm();
+            });
+        }
+        if !calendar && !weather {
+            ui.text("No matching widgets").muted();
+        }
+        if let Some(is_weather) = selected {
+            self.weather = is_weather;
             match Widgets::load() {
                 Ok(current) => {
                     self.draft = Some(current);
@@ -93,16 +138,34 @@ impl Gallery {
         }
         if let Some(draft) = &mut self.draft {
             ui.dialog(PLACEMENT)
-                .title("Show Calendar on")
+                .title(if self.weather { "Weather" } else { "Calendar" })
                 .children(|ui| {
-                    ui.switch(&mut draft.desktop, "Desktop");
-                    ui.switch(&mut draft.center, "Notification Center");
+                    if self.weather {
+                        ui.text_input(&mut draft.city).placeholder("City").w_fill();
+                        ui.text("Weather in °C via Open-Meteo. Your city is sent when enabled.")
+                            .text_sm()
+                            .muted()
+                            .w_fill();
+                        ui.switch(&mut draft.weather_desktop, "Desktop");
+                        ui.switch(&mut draft.weather_center, "Notification Center");
+                    } else {
+                        ui.switch(&mut draft.desktop, "Desktop");
+                        ui.switch(&mut draft.center, "Notification Center");
+                    }
                     ui.row().w_fill().items_center().gap(8).children(|ui| {
                         ui.spacer();
                         if ui.button("Cancel").clicked() {
                             ui.close_dialog(PLACEMENT);
                         }
                         if ui.button("Done").primary().clicked() {
+                            draft.city = draft.city.trim().to_owned();
+                            if self.weather
+                                && (draft.weather_center || draft.weather_desktop)
+                                && !(2..=96).contains(&draft.city.chars().count())
+                            {
+                                self.error = Some("Enter a city name.".into());
+                                return;
+                            }
                             match draft.save() {
                                 Ok(()) => {
                                     self.error = None;
@@ -112,10 +175,13 @@ impl Gallery {
                             }
                         }
                     });
+                    if let Some(error) = &self.error {
+                        ui.text(error).muted();
+                    }
                 });
         }
         if let Some(error) = &self.error {
-            ui.text(format!("Calendar settings unavailable ({error})"));
+            ui.text(format!("Widget settings unavailable ({error})"));
         }
     }
 }

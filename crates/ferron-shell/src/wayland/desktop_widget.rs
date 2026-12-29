@@ -4,7 +4,28 @@ use center::Calendar;
 const WIDTH: i32 = 212;
 const HEIGHT: i32 = 206;
 
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) enum Kind {
+    Calendar,
+    Weather,
+}
+impl Kind {
+    fn size(self) -> (i32, i32) {
+        match self {
+            Self::Calendar => (WIDTH, HEIGHT),
+            Self::Weather => (weather::WIDTH, weather::HEIGHT),
+        }
+    }
+    fn name(self) -> &'static str {
+        match self {
+            Self::Calendar => "calendar",
+            Self::Weather => "weather",
+        }
+    }
+}
+
 pub(super) struct DesktopWidget {
+    kind: Kind,
     pub layer: LayerSurface,
     pub configured: bool,
     position_file: std::path::PathBuf,
@@ -15,10 +36,10 @@ pub(super) struct DesktopWidget {
     preview: wayland_client::protocol::wl_subsurface::WlSubsurface,
     image: wl_surface::WlSurface,
     viewport: Option<WpViewport>,
-    painted: Option<(widget_settings::Month, ThemeKind, i32)>,
+    painted: Option<(widget_settings::Month, ThemeKind, i32, u64)>,
 }
 
-fn position_file(name: &str) -> std::path::PathBuf {
+fn position_file(kind: Kind, name: &str) -> std::path::PathBuf {
     let key: String = name
         .chars()
         .map(|c| {
@@ -29,7 +50,7 @@ fn position_file(name: &str) -> std::path::PathBuf {
             }
         })
         .collect();
-    crate::bar::preferences::path().with_file_name(format!("calendar-position-{key}.json"))
+    crate::bar::preferences::path().with_file_name(format!("{}-position-{key}.json", kind.name()))
 }
 
 impl Drop for DesktopWidget {
@@ -103,9 +124,20 @@ impl DesktopWidget {
         theme: ThemeKind,
         scale: i32,
         compositor: &CompositorState,
+        weather: &weather::Weather,
     ) {
         let calendar = Calendar::current();
-        let key = (calendar.0, theme, scale);
+        let (width, height) = self.kind.size();
+        let key = (
+            calendar.0,
+            theme,
+            scale,
+            if self.kind == Kind::Weather {
+                weather.revision
+            } else {
+                0
+            },
+        );
         if !self.configured || self.painted == Some(key) {
             return;
         }
@@ -113,10 +145,10 @@ impl DesktopWidget {
         if self.painted.is_none() {
             // A transparent parent owns the grab. Only the child moves until drop.
             let (pw, ph) = if let Some(vp) = &self.viewport {
-                vp.set_destination(WIDTH, HEIGHT);
+                vp.set_destination(width, height);
                 (1, 1)
             } else {
-                (WIDTH, HEIGHT)
+                (width, height)
             };
             let Ok((blank, bytes)) =
                 self.pool
@@ -134,7 +166,7 @@ impl DesktopWidget {
             };
             self.image.set_input_region(Some(empty.wl_region()));
         }
-        let (w, h) = (WIDTH * scale, HEIGHT * scale);
+        let (w, h) = (width * scale, height * scale);
         let Ok((buffer, bytes)) = self
             .pool
             .create_buffer(w, h, w * 4, wl_shm::Format::Argb8888)
@@ -147,7 +179,14 @@ impl DesktopWidget {
         };
         let mut cv = Canvas::with_scale(pixels, w, h, scale as f32);
         cv.clear(Color::TRANSPARENT);
-        calendar.draw(&mut cv, fonts, theme, 0, 0);
+        match self.kind {
+            Kind::Calendar => calendar.draw(&mut cv, fonts, theme, 0, 0),
+            Kind::Weather => {
+                if let Some(card) = &weather.card {
+                    card.draw(&mut cv, fonts, 0, 0, width);
+                }
+            }
+        }
         let surface = &self.image;
         if let Ok(region) = Region::new(compositor) {
             for r in cv.blur_rects {
@@ -167,76 +206,117 @@ impl DesktopWidget {
 
 impl ShellApp {
     pub(super) fn sync_widget(&mut self) {
-        self.desktop_widgets
-            .retain(|id, _| self.widgets.desktop && self.bars.contains_key(id));
-        if !self.widgets.desktop {
-            return;
+        let changed = self.weather.update(&self.widgets);
+        let center_card = if self.widgets.weather_center {
+            self.weather.card.clone()
+        } else {
+            None
+        };
+        if changed || self.center.weather.is_some() != center_card.is_some() {
+            self.center.weather = center_card;
+            if let Some(p) = self.popup.as_mut().filter(|p| p.kind == PopupKind::Center) {
+                p.dirty = true;
+            }
         }
-        for (&id, bar) in self.bars.iter().filter(|(_, bar)| bar.configured) {
-            let Some(info) = self.outputs.info(&bar.output) else {
+        let enabled = |kind: Kind| match kind {
+            Kind::Calendar => self.widgets.desktop,
+            Kind::Weather => self.widgets.weather_desktop && self.weather.card.is_some(),
+        };
+        self.desktop_widgets
+            .retain(|(id, kind), _| enabled(*kind) && self.bars.contains_key(id));
+        for kind in [Kind::Calendar, Kind::Weather] {
+            if !enabled(kind) {
                 continue;
-            };
-            let Some((w, h)) = info.logical_size else {
-                continue;
-            };
-            let limit = ((w - WIDTH).max(0), (h - bar.h - HEIGHT - 90).max(0));
-            let scale = bar.scale.ceil().clamp(1., 4.) as i32;
-            if let std::collections::hash_map::Entry::Vacant(entry) = self.desktop_widgets.entry(id)
-            {
-                let Ok(pool) = SlotPool::new(
-                    (WIDTH * HEIGHT * scale * scale * 4) as usize + 64,
-                    &self.shm,
-                ) else {
+            }
+            let (width, height) = kind.size();
+            for (&id, bar) in self.bars.iter().filter(|(_, bar)| bar.configured) {
+                let Some(info) = self.outputs.info(&bar.output) else {
                     continue;
                 };
-                let layer = self.layer_shell.create_layer_surface(
-                    &self.qh,
-                    self.compositor.create_surface(&self.qh),
-                    Layer::Bottom,
-                    Some("ferron-calendar"),
-                    Some(&bar.output),
-                );
-                layer.set_anchor(Anchor::TOP | Anchor::LEFT);
-                layer.set_size(WIDTH as u32, HEIGHT as u32);
-                layer.set_keyboard_interactivity(KeyboardInteractivity::None);
-                let parent = layer.wl_surface();
-                let (preview, image) = self.subsurfaces.create_subsurface(parent.clone(), &self.qh);
-                let viewport = self
-                    .viewporter
-                    .as_ref()
-                    .map(|v| v.get_viewport(parent, &self.qh, ()));
-                let mut widget = DesktopWidget {
-                    preview,
-                    image,
-                    viewport,
-                    layer,
-                    configured: false,
-                    position_file: position_file(info.name.as_deref().unwrap_or("default")),
-                    pool,
-                    position: (0, 0),
-                    limit,
-                    grab: None,
-                    painted: None,
+                let Some((w, h)) = info.logical_size else {
+                    continue;
                 };
-                let (x, y) = std::fs::read(&widget.position_file)
-                    .or_else(|_| {
-                        std::fs::read(
-                            crate::bar::preferences::path()
-                                .with_file_name("calendar-position.json"),
-                        )
-                    })
-                    .ok()
-                    .and_then(|data| serde_json::from_slice(&data).ok())
-                    .unwrap_or((24, 24));
-                widget.move_to(x, y);
-                entry.insert(widget);
-            }
-            if let Some(widget) = self.desktop_widgets.get_mut(&id) {
-                if widget.limit != limit {
-                    widget.limit = limit;
-                    widget.move_to(widget.position.0, widget.position.1);
+                let limit = ((w - width).max(0), (h - bar.h - height - 90).max(0));
+                let scale = bar.scale.ceil().clamp(1., 4.) as i32;
+                if let std::collections::hash_map::Entry::Vacant(entry) =
+                    self.desktop_widgets.entry((id, kind))
+                {
+                    let Ok(pool) = SlotPool::new(
+                        (width * height * scale * scale * 4) as usize + 64,
+                        &self.shm,
+                    ) else {
+                        continue;
+                    };
+                    let layer = self.layer_shell.create_layer_surface(
+                        &self.qh,
+                        self.compositor.create_surface(&self.qh),
+                        Layer::Bottom,
+                        Some(match kind {
+                            Kind::Calendar => "ferron-calendar",
+                            Kind::Weather => "ferron-weather",
+                        }),
+                        Some(&bar.output),
+                    );
+                    layer.set_anchor(Anchor::TOP | Anchor::LEFT);
+                    layer.set_size(width as u32, height as u32);
+                    layer.set_keyboard_interactivity(KeyboardInteractivity::None);
+                    let parent = layer.wl_surface();
+                    let (preview, image) =
+                        self.subsurfaces.create_subsurface(parent.clone(), &self.qh);
+                    let viewport = self
+                        .viewporter
+                        .as_ref()
+                        .map(|v| v.get_viewport(parent, &self.qh, ()));
+                    let mut widget = DesktopWidget {
+                        kind,
+                        preview,
+                        image,
+                        viewport,
+                        layer,
+                        configured: false,
+                        position_file: position_file(
+                            kind,
+                            info.name.as_deref().unwrap_or("default"),
+                        ),
+                        pool,
+                        position: (0, 0),
+                        limit,
+                        grab: None,
+                        painted: None,
+                    };
+                    let (x, y) = std::fs::read(&widget.position_file)
+                        .or_else(|_| {
+                            std::fs::read(
+                                crate::bar::preferences::path()
+                                    .with_file_name(format!("{}-position.json", kind.name())),
+                            )
+                        })
+                        .ok()
+                        .and_then(|data| serde_json::from_slice(&data).ok())
+                        .unwrap_or((
+                            24,
+                            if kind == Kind::Weather && self.widgets.desktop {
+                                246
+                            } else {
+                                24
+                            },
+                        ));
+                    widget.move_to(x, y);
+                    entry.insert(widget);
                 }
-                widget.paint(&mut self.fonts, self.theme, scale, &self.compositor);
+                if let Some(widget) = self.desktop_widgets.get_mut(&(id, kind)) {
+                    if widget.limit != limit {
+                        widget.limit = limit;
+                        widget.move_to(widget.position.0, widget.position.1);
+                    }
+                    widget.paint(
+                        &mut self.fonts,
+                        self.theme,
+                        scale,
+                        &self.compositor,
+                        &self.weather,
+                    );
+                }
             }
         }
     }

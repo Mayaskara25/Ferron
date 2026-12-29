@@ -1,9 +1,15 @@
 use std::{env, fs, io, path::PathBuf};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Default, Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Widgets {
     pub desktop: bool,
     pub center: bool,
+    #[serde(default)]
+    pub weather_desktop: bool,
+    #[serde(default)]
+    pub weather_center: bool,
+    #[serde(default)]
+    pub city: String,
 }
 
 fn path() -> PathBuf {
@@ -20,11 +26,14 @@ impl Widgets {
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Self {
                 desktop: false,
                 center: !path().with_file_name("calendar-hidden").exists(),
+                weather_desktop: false,
+                weather_center: false,
+                city: String::new(),
             }),
             Err(e) => Err(e),
         }
     }
-    pub fn save(self) -> io::Result<()> {
+    pub fn save(&self) -> io::Result<()> {
         let file = path();
         fs::create_dir_all(file.parent().unwrap())?;
         let tmp = file.with_extension(format!("{}.tmp", std::process::id()));

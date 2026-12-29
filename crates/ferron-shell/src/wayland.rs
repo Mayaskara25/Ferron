@@ -1,5 +1,6 @@
 mod center;
 mod desktop_widget;
+mod weather;
 #[path = "../../ferron-settings/src/widget_settings.rs"]
 mod widget_settings;
 mod dock;
@@ -138,7 +139,8 @@ enum SliderDrag {
 pub struct ShellApp {
     center: center::Center,
     widgets: widget_settings::Widgets,
-    desktop_widgets: HashMap<u32, desktop_widget::DesktopWidget>,
+    weather: weather::Weather,
+    desktop_widgets: HashMap<(u32, desktop_widget::Kind), desktop_widget::DesktopWidget>,
     pub conn: Connection,
     pub qh: QueueHandle<Self>,
     pub registry: RegistryState,
@@ -204,7 +206,7 @@ impl ShellApp {
             if self.popup.as_ref().is_some_and(|p| p.bar_id == id) {
                 self.close_popup();
             }
-            self.desktop_widgets.remove(&id);
+            self.desktop_widgets.retain(|(output, _), _| *output != id);
             if let Some(b) = self.bars.remove(&id) {
                 if let Some(fx) = b.fx {
                     fx.destroy();
@@ -1200,7 +1202,8 @@ pub fn run(
     let audio_state = AudioBackend::get().ok();
     let mut app = ShellApp {
         center: center::Center::default(),
-        widgets: widget_settings::Widgets::load().unwrap_or(widget_settings::Widgets { desktop: false, center: true }),
+        widgets: widget_settings::Widgets::load().unwrap_or(widget_settings::Widgets { desktop: false, center: true, ..Default::default() }),
+        weather: Default::default(),
         desktop_widgets: HashMap::new(),
         conn: conn.clone(),
         qh: qh.clone(),
@@ -1262,8 +1265,8 @@ pub fn run(
     osd::install(loop_handle.clone());
     loop_handle.insert_source(widgets_rx, |event, _, app| {
         if let ChannelEvent::Msg(widgets) = event {
-            app.widgets = widgets;
             app.center.calendar_hidden = !widgets.center;
+            app.widgets = widgets;
             app.sync_widget();
             app.mark_all_dirty();
         }

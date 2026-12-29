@@ -45,6 +45,7 @@ impl Alignment {
 #[derive(Default)]
 pub(super) struct Center {
     pub(super) calendar_hidden: bool,
+    pub(super) weather: Option<Arc<weather::Card>>,
     editing: bool,
     lift: Option<Instant>,
     alignment: Alignment,
@@ -197,11 +198,16 @@ impl ShellApp {
             .and_then(|o| o.logical_size)
             .map_or(700, |(_, h)| h - bar.h - 84)
             .clamp(154, 1100);
-        let w = bar.w.min(408);
+        let w = bar.w.min(weather::WIDTH + 28);
         let x = bar.w - w;
         self.show_popup(id, 0, PopupKind::Center, (w, height), x, 1.);
         self.center = Center {
             calendar_hidden: !self.widgets.center,
+            weather: if self.widgets.weather_center {
+                self.weather.card.clone()
+            } else {
+                None
+            },
             alignment: std::fs::read(alignment_path())
                 .ok()
                 .and_then(|data| serde_json::from_slice(&data).ok())
@@ -259,7 +265,7 @@ impl Center {
     }
 
     pub(super) fn scrollable(&self) -> bool {
-        !self.calendar_hidden && self.limit > 0
+        (!self.calendar_hidden || self.weather.is_some()) && self.limit > 0
     }
 
     pub(super) fn handles(&self, event: &PointerEvent) -> bool {
@@ -406,9 +412,17 @@ impl Center {
             })
             .sum();
         let show_footer = h >= 320 && width >= 212;
-        let has_widgets = show_footer && !self.calendar_hidden;
+        let has_calendar = show_footer && !self.calendar_hidden;
+        let has_weather = show_footer && self.weather.is_some();
+        let has_widgets = has_calendar || has_weather;
         let calendar = Calendar::current();
-        let height = if has_widgets { calendar.height() } else { 0 };
+        let calendar_height = if has_calendar { calendar.height() } else { 0 };
+        let weather_offset = if has_calendar && has_weather {
+            calendar_height + 12
+        } else {
+            calendar_height
+        };
+        let height = weather_offset + if has_weather { weather::HEIGHT } else { 0 };
         let history_height = total.max(76);
         // With widgets, scroll the entire stack. Otherwise preserve the normal history viewport.
         let footer = if show_footer { 58 } else { 0 };
@@ -428,27 +442,36 @@ impl Center {
                 1. - progress(self.lift)
             };
             let top = bottom + 12 - (lift * 5.).round() as i32;
-            if has_widgets && top < h {
+            if has_calendar && top < h {
                 if self.editing {
                     let snapped = x + Alignment::snap(offset, self.room).offset(self.room);
                     cv.stroke_rounded_rect(
-                        box_at(snapped - 4, top - 4, 220, height + 8),
+                        box_at(snapped - 4, top - 4, 220, calendar_height + 8),
                         23. * s,
                         2. * s,
                         Color::rgba(92, 163, 255, 230),
                     );
                     cv.fill_rounded_rect(
-                        box_at(left - 2, top + 2, 216, height + 4),
+                        box_at(left - 2, top + 2, 216, calendar_height + 4),
                         22. * s,
                         Color::rgba(0, 0, 0, 80),
                     );
                     self.hits.push((
-                        Rect::new(left, top, 212, height),
+                        Rect::new(left, top, 212, calendar_height),
                         Action::MoveCalendar(offset),
                     ));
                 }
                 calendar.draw(cv, fonts, theme, left, top);
             }
+            let weather_top = bottom + 12 + weather_offset;
+            if let Some(card) = self.weather.as_ref().filter(|_| weather_top < h) {
+                card.draw(cv, fonts, x, weather_top, width);
+            }
+            let left = if has_weather {
+                x + (width - 212) / 2
+            } else {
+                left
+            };
             let y = bottom + height + 22;
             if y < h {
                 let mut button = |left: i32, w: i32, title: &str, action: Action| {
@@ -477,8 +500,17 @@ impl Center {
                     );
                     self.hits.push((Rect::new(left, y, w, 28), action));
                 };
-                if !has_widgets {
-                    button(x + width - 164, 164, "Add Widgets…", Action::Gallery);
+                if !has_calendar {
+                    button(
+                        left + 24,
+                        164,
+                        if has_weather {
+                            "Edit Widgets"
+                        } else {
+                            "Add Widgets…"
+                        },
+                        Action::Gallery,
+                    );
                 } else if self.editing {
                     button(left, 128, "Add Widgets…", Action::Gallery);
                     button(left + 136, 76, "Done", Action::EditWidgets);
