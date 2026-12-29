@@ -16,6 +16,7 @@ pub const DEFAULT_PINNED_APPS: &[&str] = &[
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DockSettings {
+    pub enabled: bool,
     pub show_desktop_files: bool,
     pub auto_hide: bool,
     pub size_percent: u32,
@@ -25,6 +26,7 @@ pub struct DockSettings {
 impl Default for DockSettings {
     fn default() -> Self {
         Self {
+            enabled: true,
             show_desktop_files: true,
             auto_hide: false,
             size_percent: 100,
@@ -85,6 +87,9 @@ impl DockSettings {
             let value = value.trim();
 
             match key.trim() {
+                "enabled" => {
+                    settings.enabled = value.parse().map_err(|_| invalid_setting(line))?;
+                }
                 "show_desktop_files" => {
                     settings.show_desktop_files = value.parse().map_err(|_| invalid_setting(line))?;
                 }
@@ -138,7 +143,8 @@ impl DockSettings {
         fs::create_dir_all(parent)?;
 
         let mut text = format!(
-            "show_desktop_files = {}\nauto_hide = {}\nsize_percent = {}\n",
+            "enabled = {}\nshow_desktop_files = {}\nauto_hide = {}\nsize_percent = {}\n",
+            self.enabled,
             self.show_desktop_files,
             self.auto_hide,
             self.size_percent.clamp(MIN_SIZE_PERCENT, MAX_SIZE_PERCENT)
@@ -247,6 +253,16 @@ fn atomic_write(path: &Path, contents: &[u8]) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn enabled_defaults_to_true_and_round_trips() {
+        assert!(DockSettings::parse("").unwrap().enabled);
+        let disabled = DockSettings::parse("enabled = false\n").unwrap();
+        assert!(!disabled.enabled);
+        let serialized = format!("enabled = {}\n", disabled.enabled);
+        assert_eq!(DockSettings::parse(&serialized).unwrap().enabled, false);
+        assert!(DockSettings::parse("enabled = maybe\n").is_err());
+    }
 
     #[test]
     fn desktop_visibility_defaults_to_on() {
