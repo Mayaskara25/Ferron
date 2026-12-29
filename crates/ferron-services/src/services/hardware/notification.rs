@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use zbus::{Connection, Proxy, zvariant::Value};
+use zbus::{Connection, Proxy, Variant};
 
 use super::model::{HardwareDevice, HardwareEvent};
 
@@ -46,13 +46,13 @@ pub async fn send(connection: &Connection, event: HardwareEvent) -> zbus::Result
 
     let actions: Vec<String> = Vec::new();
 
-    let mut hints: HashMap<&str, Value<'_>> = HashMap::new();
+    let mut hints: HashMap<&str, Variant<'_>> = HashMap::new();
 
-    hints.insert("urgency", Value::from(1u8));
+    hints.insert("urgency", Variant::from(1u8));
 
     hints.insert(
         "category",
-        Value::from(if connected {
+        Variant::from(if connected {
             "device.added"
         } else {
             "device.removed"
