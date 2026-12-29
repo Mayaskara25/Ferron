@@ -1,3 +1,4 @@
+mod about;
 mod app_icons;
 mod appearance;
 mod bluetooth;
@@ -8,6 +9,7 @@ mod topbar;
 mod display;
 mod ethernet;
 mod gallery;
+mod general;
 mod keybinds;
 mod notifications;
 mod power;
@@ -26,6 +28,8 @@ use cpui::{App, Appearance, Color, Options, Style, Theme, Ui};
 use sidebar::Page;
 
 struct Settings {
+    about: Option<about::About>,
+    general: Option<general::General>,
     sound: sound::Sound,
     credentials: credentials::Credentials,
     page: Page,
@@ -50,6 +54,8 @@ struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            about: None,
+            general: None,
             page: Page::Wifi,
             sound: Default::default(),
             credentials: Default::default(),
@@ -101,6 +107,8 @@ impl App for Settings {
 
             if old != self.page {
                 match old {
+                    Page::About => self.about = None,
+                    Page::General => self.general = None,
                     Page::Wifi => self.wifi.leave(),
                     Page::Bluetooth => self.bluetooth.leave(),
                     Page::Ethernet => self.ethernet.leave(),
@@ -197,12 +205,15 @@ impl Settings {
             Page::DesktopDock => {
                 self.desktop_dock.show(ui);
             }
-            Page::About => {
-                ui.heading("Ferron Desktop");
-                ui.text("Native Wayland desktop").muted();
-                ui.text("Built with Rust and CPUI");
+            Page::General => {
+                let general = self.general.get_or_insert_with(general::General::load);
+                if let Some(next) = general.show(ui) {
+                    self.general = None;
+                    self.page = next;
+                    ui.request_repaint();
+                }
             }
-
+            Page::About => self.about.get_or_insert_with(about::About::load).show(ui),
             Page::Sound => self.sound.show(ui),
         }
     }
@@ -223,7 +234,8 @@ fn main() -> Result<(), cpui::Error> {
         .themes(tune(Theme::light()), tune(Theme::dark()))
         .appearance(Appearance::System);
     let page = match std::env::args().nth(1).as_deref() {
-        Some("--about" | "--general") => Page::About,
+        Some("--about") => Page::About,
+        Some("--general") => Page::General,
         Some("--wifi") => Page::Wifi,
         Some("--bluetooth") => Page::Bluetooth,
         Some("--ethernet" | "--network") => Page::Ethernet,
