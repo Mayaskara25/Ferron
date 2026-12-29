@@ -7,7 +7,7 @@ use calloop::EventLoop;
 use calloop::channel::{self, Event as ChannelEvent, Sender};
 use calloop_wayland_source::WaylandSource;
 use dock_settings::DockSettings;
-use ferron_services::services::audio::volume::{AudioBackend, AudioState};
+use ferron_services::services::audio::volume::{AudioBackend, AudioDevices, AudioState};
 use ferron_services::services::battery::model::BatteryInfo;
 use ferron_services::services::display::brightness::BrightnessBackend;
 use ferron_services::services::media::model::MediaInfo;
@@ -170,6 +170,8 @@ pub struct ShellApp {
     pub keyboard: Option<wl_keyboard::WlKeyboard>,
     brightness_percent: Option<u8>,
     audio_state: Option<AudioState>,
+    audio_devices: Option<AudioDevices>,
+    audio_picker_open: bool,
     pub media_info: Option<MediaInfo>,
     media_artwork: Option<MediaArtwork>,
     media_control_tx: tokio::sync::mpsc::UnboundedSender<MediaRequest>,
@@ -563,12 +565,21 @@ impl ShellApp {
             generation: self.control_generation,
             change: ControlChange::ReadVolume,
         });
+        // Fetch audio devices on demand when the quick settings panel opens.
+        let _ = self.control_tx.send(ControlRequest {
+            generation: self.control_generation,
+            change: ControlChange::ReadAudioDevices,
+        });
         let media_available = self
             .media_info
             .as_ref()
             .is_some_and(|info| info.is_active());
 
-        let (width, height) = settings::popup_size(media_available);
+        let (width, height) = settings::popup_size_with_audio(
+            media_available,
+            self.audio_picker_open,
+            self.audio_devices.as_ref(),
+        );
         let Some(bar) = self.bars.get(&bar_id) else {
             return;
         };
@@ -736,7 +747,11 @@ impl ShellApp {
             .media_info
             .as_ref()
             .is_some_and(|info| info.is_active());
-        let (width, height) = settings::popup_size(media_available);
+        let (width, height) = settings::popup_size_with_audio(
+            media_available,
+            self.audio_picker_open,
+            self.audio_devices.as_ref(),
+        );
         if popup.w == width && popup.h == height {
             return;
         }
@@ -759,6 +774,7 @@ impl ShellApp {
             }
             if p.kind == PopupKind::Settings {
                 self.quick.state.record_options = false;
+                self.audio_picker_open = false;
             }
             if p.kind == PopupKind::Wifi {
                 self.wifi_menu.reset();
@@ -955,7 +971,7 @@ impl ShellApp {
                     self.theme,
                 ),
                 PopupKind::Settings => {
-                    settings::draw_popup(
+                    settings::draw_popup_with_audio(
                         &mut cv,
                         &mut self.fonts,
                         &mut self.svgs,
@@ -964,6 +980,8 @@ impl ShellApp {
                         self.wifi_enabled_override,
                         self.brightness_percent,
                         self.audio_state.as_ref(),
+                        self.audio_devices.as_ref(),
+                        self.audio_picker_open,
                         self.media_info.as_ref(),
                         self.media_artwork.as_ref(),
                         self.quick.state,
@@ -1183,6 +1201,8 @@ pub fn run(
         media_control_tx,
         brightness_percent,
         audio_state,
+        audio_devices: None,
+        audio_picker_open: false,
         control_tx,
         control_generation: 0,
         slider_drag: None,
@@ -1337,18 +1357,29 @@ pub fn run(
     loop_handle
         .insert_source(control_result_rx, |event, _, app| {
             if let ChannelEvent::Msg(result) = event {
-                if result.generation != app.control_generation {
-                    return;
-                }
-
                 match result.result {
+                    Ok(ControlValue::AudioDevices(devices)) => {
+                        app.audio_devices = Some(devices);
+                        app.resize_settings_popup_for_media();
+                        app.mark_all_dirty();
+                        return;
+                    }
                     Ok(ControlValue::Brightness(percent)) => {
+                        if result.generation != app.control_generation {
+                            return;
+                        }
                         app.brightness_percent = Some(percent);
                     }
                     Ok(ControlValue::Volume(state)) => {
+                        if result.generation != app.control_generation {
+                            return;
+                        }
                         app.audio_state = Some(state);
                     }
                     Err(error) => {
+                        if result.generation != app.control_generation {
+                            return;
+                        }
                         eprintln!("Ferron Settings: failed to update slider value: {error}");
                     }
                 }
@@ -2132,9 +2163,40 @@ impl PointerHandler for ShellApp {
                             {
                                 self.slider_drag = Some(SliderDrag::Volume);
                                 self.set_slider_value(SliderDrag::Volume, percent);
-                            } else if let Some(control) = settings::media_control_at(
+                            } else if settings::audio_picker_toggle_at(
                                 event.position.0,
                                 event.position.1,
+                            ) {
+                                self.audio_picker_open = !self.audio_picker_open;
+                                if self.audio_picker_open {
+                                    let _ = self.control_tx.send(ControlRequest {
+                                        generation: self.control_generation,
+                                        change: ControlChange::ReadAudioDevices,
+                                    });
+                                }
+                                self.resize_settings_popup_for_media();
+                                self.mark_all_dirty();
+                            } else if let Some(device_id) = settings::audio_device_at(
+                                event.position.0,
+                                event.position.1,
+                                self.audio_picker_open,
+                                self.audio_devices.as_ref(),
+                            ) {
+                                let _ = self.control_tx.send(ControlRequest {
+                                    generation: self.control_generation,
+                                    change: ControlChange::SetDefaultAudioDevice(device_id),
+                                });
+                                let _ = self.control_tx.send(ControlRequest {
+                                    generation: self.control_generation,
+                                    change: ControlChange::ReadVolume,
+                                });
+                            } else if let Some(control) = settings::media_control_at_offset(
+                                event.position.0,
+                                event.position.1,
+                                settings::audio_devices_extra_height(
+                                    self.audio_picker_open,
+                                    self.audio_devices.as_ref(),
+                                ),
                                 scale,
                             ) {
                                 if self

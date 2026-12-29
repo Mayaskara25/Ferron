@@ -1,5 +1,5 @@
 use ferron_services::services::{
-    audio::volume::{AudioBackend, AudioState},
+    audio::volume::{AudioBackend, AudioDevices, AudioState},
     display::brightness::BrightnessBackend,
 };
 use calloop::channel::Sender;
@@ -10,6 +10,8 @@ pub enum ControlChange {
     Brightness(u8),
     Volume(u8),
     ReadVolume,
+    ReadAudioDevices,
+    SetDefaultAudioDevice(u32),
 }
 
 #[derive(Debug)]
@@ -18,10 +20,11 @@ pub struct ControlRequest {
     pub change: ControlChange,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ControlValue {
     Brightness(u8),
     Volume(AudioState),
+    AudioDevices(AudioDevices),
 }
 
 #[derive(Debug)]
@@ -63,6 +66,12 @@ pub async fn control_service(
             ControlChange::ReadVolume => AudioBackend::get().map(ControlValue::Volume),
             ControlChange::Volume(percent) => {
                 AudioBackend::set_volume(percent).map(ControlValue::Volume)
+            }
+            ControlChange::ReadAudioDevices => {
+                AudioBackend::list_devices().map(ControlValue::AudioDevices)
+            }
+            ControlChange::SetDefaultAudioDevice(id) => {
+                AudioBackend::set_default_device(id).map(ControlValue::AudioDevices)
             }
         })
         .await

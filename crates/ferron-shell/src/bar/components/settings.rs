@@ -1,4 +1,4 @@
-use ferron_services::services::audio::volume::AudioState;
+use ferron_services::services::audio::volume::{AudioDevice, AudioDevices, AudioState};
 use ferron_themes::{ThemeKind, assets};
 use ferron_ui::{
     component::slider,
@@ -44,15 +44,101 @@ pub fn draw(cv: &mut Canvas<'_>, svgs: &mut SvgCache, right_x: i32, bar_h: i32, 
     }
 }
 
+const AUDIO_SECTION_H: i32 = 20;
+const AUDIO_ROW_H: i32 = 26;
+const MAX_AUDIO_DEVICES: usize = 4;
+const AUDIO_CHEVRON_RIGHT: &str = r#"<svg viewBox="0 0 12 12" xmlns="http://www.w3.org/2000/svg"><path d="M4.5 2.5 8 6l-3.5 3.5" fill="none" stroke="black" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>"#;
+const AUDIO_CHEVRON_DOWN: &str = r#"<svg viewBox="0 0 12 12" xmlns="http://www.w3.org/2000/svg"><path d="M2.5 4.5 6 8l3.5-3.5" fill="none" stroke="black" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>"#;
+const AUDIO_CHECK: &str = r#"<svg viewBox="0 0 12 12" xmlns="http://www.w3.org/2000/svg"><path d="M2 6.5 4.6 9 10 3" fill="none" stroke="black" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>"#;
+
+pub fn audio_devices_extra_height(
+    audio_picker_open: bool,
+    audio_devices: Option<&AudioDevices>,
+) -> i32 {
+    if !audio_picker_open {
+        return 0;
+    }
+    let Some(devices) = audio_devices else {
+        return AUDIO_ROW_H + 14;
+    };
+    let mut h = 10;
+    let sinks = devices.sinks.len().min(MAX_AUDIO_DEVICES);
+    let sources = devices.sources.len().min(MAX_AUDIO_DEVICES);
+    if sinks > 0 {
+        h += AUDIO_SECTION_H + sinks as i32 * AUDIO_ROW_H;
+    }
+    if sources > 0 {
+        if sinks > 0 {
+            h += 6;
+        }
+        h += AUDIO_SECTION_H + sources as i32 * AUDIO_ROW_H;
+    }
+    if sinks == 0 && sources == 0 {
+        h += AUDIO_ROW_H;
+    }
+    h + 10
+}
+
+pub fn audio_picker_toggle_at(x: f64, y: f64) -> bool {
+    hit(x, y, DISPLAY_X, SOUND_Y, DISPLAY_WIDTH, 32)
+}
+
+pub fn audio_device_at(
+    x: f64,
+    y: f64,
+    audio_picker_open: bool,
+    audio_devices: Option<&AudioDevices>,
+) -> Option<u32> {
+    if !audio_picker_open {
+        return None;
+    }
+    let devices = audio_devices?;
+    if x < (DISPLAY_X + 8) as f64 || x >= (DISPLAY_X + DISPLAY_WIDTH - 8) as f64 {
+        return None;
+    }
+    let mut cur_y = SOUND_Y + DISPLAY_HEIGHT + 10;
+    let sinks = &devices.sinks[..devices.sinks.len().min(MAX_AUDIO_DEVICES)];
+    if !sinks.is_empty() {
+        cur_y += AUDIO_SECTION_H;
+        for dev in sinks {
+            if (cur_y as f64..(cur_y + AUDIO_ROW_H) as f64).contains(&y) {
+                return Some(dev.id);
+            }
+            cur_y += AUDIO_ROW_H;
+        }
+    }
+    let sources = &devices.sources[..devices.sources.len().min(MAX_AUDIO_DEVICES)];
+    if !sources.is_empty() {
+        if !sinks.is_empty() {
+            cur_y += 6;
+        }
+        cur_y += AUDIO_SECTION_H;
+        for dev in sources {
+            if (cur_y as f64..(cur_y + AUDIO_ROW_H) as f64).contains(&y) {
+                return Some(dev.id);
+            }
+            cur_y += AUDIO_ROW_H;
+        }
+    }
+    None
+}
+
 pub fn popup_size(media_available: bool) -> (i32, i32) {
-    (
-        DISPLAY_WIDTH + 2 * DISPLAY_X,
-        if media_available {
-            MEDIA_Y + MEDIA_HEIGHT + DISPLAY_X
-        } else {
-            SOUND_Y + DISPLAY_HEIGHT + DISPLAY_X
-        },
-    )
+    popup_size_with_audio(media_available, false, None)
+}
+
+pub fn popup_size_with_audio(
+    media_available: bool,
+    audio_picker_open: bool,
+    audio_devices: Option<&AudioDevices>,
+) -> (i32, i32) {
+    let extra = audio_devices_extra_height(audio_picker_open, audio_devices);
+    let base_h = if media_available {
+        MEDIA_Y + MEDIA_HEIGHT + DISPLAY_X
+    } else {
+        SOUND_Y + DISPLAY_HEIGHT + DISPLAY_X
+    };
+    (DISPLAY_WIDTH + 2 * DISPLAY_X, base_h + extra)
 }
 
 fn hit(x: f64, y: f64, left: i32, top: i32, w: i32, h: i32) -> bool {
@@ -153,12 +239,21 @@ pub enum MediaControl {
 }
 
 pub fn media_control_at(x: f64, y: f64, scale: f32) -> Option<MediaControl> {
+    media_control_at_offset(x, y, 0, scale)
+}
+
+pub fn media_control_at_offset(
+    x: f64,
+    y: f64,
+    y_offset: i32,
+    scale: f32,
+) -> Option<MediaControl> {
     let scale = scale.max(1.0);
     let x = x * scale as f64;
     let y = y * scale as f64;
 
     let card_x = (MEDIA_X as f32 * scale).round() as f64;
-    let card_y = (MEDIA_Y as f32 * scale).round() as f64;
+    let card_y = ((MEDIA_Y + y_offset) as f32 * scale).round() as f64;
 
     let control_y = card_y + ((MEDIA_CONTROL_CENTER_Y - 20) as f32 * scale) as f64;
     let control_bottom = card_y + ((MEDIA_CONTROL_CENTER_Y + 20) as f32 * scale) as f64;
@@ -183,6 +278,7 @@ pub fn media_control_at(x: f64, y: f64, scale: f32) -> Option<MediaControl> {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn draw_popup(
     cv: &mut Canvas<'_>,
     fonts: &mut Fonts,
@@ -192,6 +288,41 @@ pub fn draw_popup(
     enabled_override: Option<bool>,
     brightness_percent: Option<u8>,
     audio_state: Option<&AudioState>,
+    media_info: Option<&MediaInfo>,
+    media_artwork: Option<&super::media::MediaArtwork>,
+    state: super::quick::State,
+    scale: f32,
+) {
+    draw_popup_with_audio(
+        cv,
+        fonts,
+        svgs,
+        theme,
+        wifi_info,
+        enabled_override,
+        brightness_percent,
+        audio_state,
+        None,
+        false,
+        media_info,
+        media_artwork,
+        state,
+        scale,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn draw_popup_with_audio(
+    cv: &mut Canvas<'_>,
+    fonts: &mut Fonts,
+    svgs: &mut SvgCache,
+    theme: ThemeKind,
+    wifi_info: Option<&WifiInfo>,
+    enabled_override: Option<bool>,
+    brightness_percent: Option<u8>,
+    audio_state: Option<&AudioState>,
+    audio_devices: Option<&AudioDevices>,
+    audio_picker_open: bool,
     media_info: Option<&MediaInfo>,
     media_artwork: Option<&super::media::MediaArtwork>,
     state: super::quick::State,
@@ -394,8 +525,25 @@ pub fn draw_popup(
             Some(n) => format!("{n}%"),
         };
         let font = px(12) as u16;
-        let left = card.x + card.w - px(14) - fonts.measure(font, &detail).0;
+        let chevron_reserve = if y == SOUND_Y { px(16) } else { 0 };
+        let left = card.x + card.w - px(14) - chevron_reserve - fonts.measure(font, &detail).0;
         fonts.draw(cv, left, card.y + px(23), font, muted, &detail);
+        if y == SOUND_Y {
+            let chevron = if audio_picker_open {
+                AUDIO_CHEVRON_DOWN
+            } else {
+                AUDIO_CHEVRON_RIGHT
+            };
+            draw_tinted_svg(
+                cv,
+                svgs,
+                chevron,
+                card.x + card.w - px(24),
+                card.y + px(13),
+                px(12),
+                muted,
+            );
+        }
         if let Some(n) = value {
             slider::draw(cv, svgs, slider_bounds, n, icon, theme, scale);
             if n > 100 && icon != assets::MUTE {
@@ -407,6 +555,21 @@ pub fn draw_popup(
             }
         }
     }
+    let audio_extra = audio_devices_extra_height(audio_picker_open, audio_devices);
+    if audio_picker_open {
+        draw_audio_device_list(
+            cv,
+            fonts,
+            svgs,
+            theme,
+            audio_devices,
+            audio_extra,
+            text,
+            muted,
+            blue,
+            scale,
+        );
+    }
     if media_info.is_some_and(MediaInfo::is_active) {
         draw_media_card(
             cv,
@@ -417,8 +580,99 @@ pub fn draw_popup(
             media_artwork,
             text,
             muted,
+            audio_extra,
             scale,
         );
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_audio_device_list(
+    cv: &mut Canvas<'_>,
+    fonts: &mut Fonts,
+    svgs: &mut SvgCache,
+    theme: ThemeKind,
+    audio_devices: Option<&AudioDevices>,
+    height: i32,
+    text: Color,
+    muted: Color,
+    blue: Color,
+    scale: f32,
+) {
+    let px = |v: i32| (v as f32 * scale).round() as i32;
+    let card = Rect::new(
+        px(DISPLAY_X),
+        px(SOUND_Y + DISPLAY_HEIGHT + 6),
+        px(DISPLAY_WIDTH),
+        px((height - 6).max(1)),
+    );
+    draw_control_card(cv, theme, card, scale);
+
+    let left = card.x + px(12);
+    let mut y = card.y + px(8);
+    let section_px = px(11).clamp(8, 36) as u16;
+    let row_px = px(12).clamp(9, 40) as u16;
+
+    let Some(devices) = audio_devices else {
+        fonts.draw(cv, left, y + px(16), row_px, muted, "Loading audio devices…");
+        return;
+    };
+
+    let draw_section = |cv: &mut Canvas<'_>,
+                        fonts: &mut Fonts,
+                        svgs: &mut SvgCache,
+                        y: &mut i32,
+                        title: &str,
+                        list: &[AudioDevice]| {
+        if list.is_empty() {
+            return;
+        }
+        fonts.draw_styled(cv, left, *y + px(13), true, section_px, muted, title);
+        *y += px(AUDIO_SECTION_H);
+        for dev in list.iter().take(MAX_AUDIO_DEVICES) {
+            if dev.is_default {
+                cv.fill_rounded_rect(
+                    Rect::new(card.x + px(6), *y + px(1), card.w - px(12), px(AUDIO_ROW_H - 2)),
+                    6.0 * scale,
+                    Color::rgba(35, 126, 250, 42),
+                );
+                draw_tinted_svg(
+                    cv,
+                    svgs,
+                    AUDIO_CHECK,
+                    card.x + card.w - px(24),
+                    *y + px(7),
+                    px(12),
+                    blue,
+                );
+            }
+            let label = fit(
+                fonts,
+                &dev.name,
+                dev.is_default,
+                row_px,
+                card.w - px(46),
+            );
+            fonts.draw_styled(
+                cv,
+                left,
+                *y + px(17),
+                dev.is_default,
+                row_px,
+                if dev.is_default { text } else { muted },
+                &label,
+            );
+            *y += px(AUDIO_ROW_H);
+        }
+    };
+
+    draw_section(cv, fonts, svgs, &mut y, "Output", &devices.sinks);
+    if !devices.sinks.is_empty() && !devices.sources.is_empty() {
+        y += px(6);
+    }
+    draw_section(cv, fonts, svgs, &mut y, "Input", &devices.sources);
+    if devices.sinks.is_empty() && devices.sources.is_empty() {
+        fonts.draw(cv, left, y + px(16), row_px, muted, "No audio devices found");
     }
 }
 
@@ -561,6 +815,7 @@ fn window_control(floating: Option<bool>) -> (&'static str, &'static str, &'stat
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_media_card(
     cv: &mut Canvas<'_>,
     fonts: &mut Fonts,
@@ -570,11 +825,12 @@ fn draw_media_card(
     artwork: Option<&super::media::MediaArtwork>,
     text: Color,
     muted: Color,
+    y_offset: i32,
     scale: f32,
 ) {
     let card = Rect::new(
         (MEDIA_X as f32 * scale).round() as i32,
-        (MEDIA_Y as f32 * scale).round() as i32,
+        ((MEDIA_Y + y_offset) as f32 * scale).round() as i32,
         (MEDIA_WIDTH as f32 * scale).round() as i32,
         (MEDIA_HEIGHT as f32 * scale).round() as i32,
     );
@@ -915,6 +1171,65 @@ mod tests {
     }
 
     #[test]
+    fn audio_picker_expands_size_and_maps_sink_and_source_clicks() {
+        let devices = AudioDevices {
+            sinks: vec![
+                AudioDevice {
+                    id: 59,
+                    name: "Built-in Audio".into(),
+                    is_default: true,
+                },
+                AudioDevice {
+                    id: 62,
+                    name: "Headphones".into(),
+                    is_default: false,
+                },
+            ],
+            sources: vec![AudioDevice {
+                id: 60,
+                name: "Microphone".into(),
+                is_default: true,
+            }],
+        };
+
+        assert_eq!(popup_size_with_audio(false, false, Some(&devices)), popup_size(false));
+        let (w, h) = popup_size_with_audio(false, true, Some(&devices));
+        assert!(h > popup_size(false).1);
+
+        let mut pixels = vec![0; (w * h) as usize];
+        draw_popup_with_audio(
+            &mut Canvas::new(&mut pixels, w, h),
+            &mut Fonts::new(),
+            &mut SvgCache::default(),
+            ThemeKind::Black,
+            None,
+            Some(true),
+            Some(50),
+            Some(&AudioState {
+                volume_percent: 42,
+                muted: false,
+            }),
+            Some(&devices),
+            true,
+            None,
+            None,
+            super::super::quick::State::default(),
+            1.0,
+        );
+
+        assert!(audio_picker_toggle_at(150.0, (SOUND_Y + 16) as f64));
+        assert!(!audio_picker_toggle_at(150.0, (SOUND_Y + 46) as f64));
+
+        let sink1_y = (SOUND_Y + DISPLAY_HEIGHT + 10 + AUDIO_SECTION_H + 10) as f64;
+        let sink2_y = sink1_y + AUDIO_ROW_H as f64;
+        let source1_y = sink2_y + AUDIO_ROW_H as f64 + 6.0 + AUDIO_SECTION_H as f64;
+        assert_eq!(audio_device_at(100.0, sink1_y, true, Some(&devices)), Some(59));
+        assert_eq!(audio_device_at(100.0, sink2_y, true, Some(&devices)), Some(62));
+        assert_eq!(audio_device_at(100.0, source1_y, true, Some(&devices)), Some(60));
+        assert_eq!(audio_device_at(100.0, sink1_y, false, Some(&devices)), None);
+    }
+
+    #[test]
     fn bluetooth_icons_render_non_empty_pixels() {
         let mut svgs = SvgCache::default();
         for icon in [assets::BLUETOOTH, assets::BLUETOOTH_OFF] {
@@ -1113,6 +1428,7 @@ mod tests {
             None,
             Color::WHITE,
             Color::rgba(255, 255, 255, 190),
+            0,
             1.0,
         );
 
