@@ -1,31 +1,61 @@
 {
-  "version": "v1.0.0",
+  "$schema": "https://fundingjson.org/schema/v1.1.0.json",
+  "version": "v1.1.0",
   "entity": {
     "type": "individual",
-    "role": "owner",
+    "role": "maintainer",
     "name": "Jeganathan",
     "email": "jegan4044@gmail.com",
-    "phone": "9952765981",
-    "description": "Ferron is an open-source Linux desktop environment written in Rust, focused on performance, low memory consumption and native Wayland integration.\n\nFerron uses a hybrid CPU and GPU rendering architecture with CPUI and GPUI. The project aims to provide a lightweight, modern and accessible Linux desktop experience.\n\nFerron is also expanding into Ferron OS, an Arch Linux-based distribution, while keeping its desktop environment independently available for other Linux distributions.\n\nThe project is actively developed with community contributions and AI-assisted development.",
+    "description": "Independent open-source developer and creator of Ferron, focused on Rust, Linux desktop environments, Wayland compositors and resource-efficient system software.",
     "webpageUrl": {
-      "url": "https://github.com/jeganxthan/Ferron",
-      "wellKnown": "https://jeganxthan.github.io/Ferron/.well-known/funding.json"
+      "url": "https://github.com/jeganxthan"
     }
   },
-  "projects": [],
+  "projects": [
+    {
+      "guid": "ferron",
+      "name": "Ferron Desktop and Ferron OS",
+      "description": "Ferron is an open-source Linux desktop environment written in Rust, focused on performance, low memory consumption and native Wayland integration. Ferron uses a hybrid CPU and GPU rendering architecture with CPUI and GPUI. The project is also expanding into Ferron OS, an Arch Linux-based distribution, while keeping its desktop environment independently available for other Linux distributions. The project is actively developed with community contributions and AI-assisted development.",
+      "webpageUrl": {
+        "url": "https://github.com/jeganxthan/Ferron"
+      },
+      "repositoryUrl": {
+        "url": "https://github.com/jeganxthan/Ferron"
+      },
+      "licenses": [
+        "spdx:MIT"
+      ],
+      "tags": [
+        "rust",
+        "linux",
+        "wayland",
+        "desktop-environment",
+        "compositor",
+        "operating-system",
+        "performance",
+        "open-source",
+        "arch-linux"
+      ]
+    }
+  ],
   "funding": {
     "channels": [
       {
         "guid": "github-sponsors",
-        "type": "other",
+        "type": "payment-provider",
         "address": "https://github.com/sponsors/jeganxthan",
         "description": "Support Ferron development through GitHub Sponsors."
       },
       {
         "guid": "buy-me-a-coffee",
-        "type": "other",
+        "type": "payment-provider",
         "address": "https://buymeacoffee.com/jegan4044x",
-        "description": "Support Ferron development through GitHub Sponsors."
+        "description": "Support Ferron development through one-time donations."
+      },
+      {
+        "guid": "bank-transfer",
+        "type": "bank",
+        "description": "Direct bank transfer for approved grants. Payment details will be provided privately upon request."
       }
     ],
     "plans": [
@@ -33,16 +63,16 @@
         "guid": "ferron-development",
         "status": "active",
         "name": "Ferron Desktop and OS Development",
-        "description": "Funding for six months of open-source development of Ferron Desktop and Ferron OS, focusing on Wayland compositor stability, memory optimization, hybrid CPU/GPU rendering, hardware compatibility, cross-distribution packaging, Arch-based ISO development and contributor documentation.\n\nBudget allocation:\n- Developer stipend: INR 180,000\n- Hardware testing: INR 60,000\n- Development and AI tools: INR 30,000\n- Hosting and build infrastructure: INR 15,000\n- Documentation and community development: INR 15,000\n\nTotal funding requested: INR 300,000.",
+        "description": "Funding for six months of open-source development of Ferron Desktop and Ferron OS.\n\nDevelopment goals:\n- Stabilize the Wayland compositor and desktop shell.\n- Improve memory efficiency and hybrid CPU/GPU rendering.\n- Improve hardware compatibility and accessibility.\n- Develop native Rust desktop applications and system services.\n- Create packages for Arch Linux, Fedora, Debian and Ubuntu.\n- Develop an initial bootable Ferron OS ISO using Archiso.\n- Improve automated testing, release infrastructure and contributor documentation.\n\nBudget allocation:\n- Developer stipend: INR 180,000\n- Hardware and compatibility testing: INR 60,000\n- Development and AI tools: INR 30,000\n- Hosting and build infrastructure: INR 15,000\n- Documentation and community development: INR 15,000\n\nTotal funding requested: INR 300,000.\n\nAll funded development will remain open source, with public source code, documentation, progress updates and releases.",
         "amount": 300000,
         "currency": "INR",
         "frequency": "one-time",
         "channels": [
           "github-sponsors",
-          "buy-me-a-coffee"
+          "buy-me-a-coffee",
+          "bank-transfer"
         ]
       }
-    ],
-    "history": []
+    ]
   }
 }
