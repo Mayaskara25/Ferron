@@ -225,6 +225,7 @@ fn main() -> Result<(), cpui::Error> {
         .themes(tune(Theme::light()), tune(Theme::dark()))
         .appearance(Appearance::System);
     let page = match std::env::args().nth(1).as_deref() {
+        Some("--about" | "--general") => Page::About,
         Some("--wifi") => Page::Wifi,
         Some("--bluetooth") => Page::Bluetooth,
         Some("--ethernet" | "--network") => Page::Ethernet,

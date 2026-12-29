@@ -13,6 +13,7 @@ pub const BAR_HEIGHT: u32 = 28;
 pub enum HoverTarget {
     #[default]
     None,
+    Logo,
     Menu(usize),
     Tray(usize),
     Battery,
@@ -182,7 +183,7 @@ pub fn battery_anchor_logical_x(
     layout: Layout<'_>,
     popup_width: i32,
     scale: f32,
-) -> i32 {
+) -> Option<i32> {
     let physical_width = (bar_width as f32 * scale).round() as i32;
     let physical_height = (bar_height as f32 * scale).round() as i32;
     let clock_width = clock::measure(fonts, scale);
@@ -196,8 +197,11 @@ pub fn battery_anchor_logical_x(
             scale,
         )
         .battery;
-    let right = (battery_bounds.x + battery_bounds.w) as f32 / scale.max(1.0);
-    (right.round() as i32 - popup_width + 4).clamp(4, (bar_width - popup_width).max(4))
+    if battery_bounds.w == 0 {
+        return None;
+    }
+    let center = (battery_bounds.x as f32 + battery::icon_size(scale) as f32 / 2.) / scale;
+    Some((center.round() as i32 - popup_width / 2).clamp(0, (bar_width - popup_width).max(0)))
 }
 
 pub fn settings_anchor_logical_x(
@@ -240,6 +244,10 @@ pub fn hover_target(
 ) -> HoverTarget {
     if x < 0.0 || x >= bar_width as f64 || y < 0.0 || y >= bar_height as f64 {
         return HoverTarget::None;
+    }
+
+    if x < (36. * scale).round() as f64 {
+        return HoverTarget::Logo;
     }
 
     for (idx, rect) in menu_item_bounds(
@@ -298,7 +306,7 @@ pub fn draw(
     menu: &GlobalMenuSnapshot,
     tray: &[super::tray::Item],
     items: &[Item],
-    open_menu: Option<usize>,
+    open_menu: HoverTarget,
     scale: f32,
     hovered: HoverTarget,
     recording: bool,
@@ -310,6 +318,28 @@ pub fn draw(
 
     // LEFT SECTION: Ferron logo + Global Menu
     let logo_right = padding + logo_sz;
+    if hovered == HoverTarget::Logo || open_menu == HoverTarget::Logo {
+        let inset = (3. * scale).round() as i32;
+        cv.fill_rounded_rect(
+            Rect::new(
+                (4. * scale).round() as i32,
+                inset,
+                (32. * scale).round() as i32,
+                cv.h - 2 * inset,
+            ),
+            7. * scale,
+            Color::rgba(
+                255,
+                255,
+                255,
+                if open_menu == HoverTarget::Logo {
+                    56
+                } else {
+                    30
+                },
+            ),
+        );
+    }
     ferron::draw(cv, svgs, logo_right, cv.h, scale);
 
     let layout = Layout {
@@ -325,7 +355,7 @@ pub fn draw(
     let pill_h = cv.h - pill_y * 2;
 
     for (idx, rect) in menu_bounds {
-        let is_open = open_menu == Some(idx);
+        let is_open = open_menu == HoverTarget::Menu(idx);
         let is_hover = hovered == HoverTarget::Menu(idx);
         if is_open || is_hover {
             let alpha = if is_open { 48 } else { 28 };
@@ -482,6 +512,28 @@ mod tests {
     }
 
     #[test]
+    fn logo_is_independent_of_application_menu() {
+        let mut fonts = Fonts::new();
+        for scale in [1., 1.25, 2.] {
+            let hit = |x: f32, fonts: &mut Fonts| {
+                hover_target(
+                    (x * scale) as f64,
+                    10.,
+                    1600,
+                    (28. * scale) as i32,
+                    fonts,
+                    None,
+                    &GlobalMenuSnapshot::default(),
+                    layout(0),
+                    scale,
+                )
+            };
+            assert_eq!(hit(20., &mut fonts), HoverTarget::Logo);
+            assert_eq!(hit(48., &mut fonts), HoverTarget::Menu(0));
+        }
+    }
+
+    #[test]
     fn clock_is_clickable_at_each_output_scale() {
         let mut fonts = Fonts::new();
         for scale in [1., 1.25, 2.] {
@@ -562,6 +614,36 @@ mod tests {
 
             // Unknown is not the same as missing.
             assert!(battery::content_width(&mut fonts, None, scale) > 0);
+        }
+    }
+
+    #[test]
+    fn battery_popup_tracks_svg_center_after_reordering() {
+        let mut fonts = Fonts::new();
+        let width = battery::status_popup_size().0;
+        for scale in [1., 1.25, 1.5, 2.] {
+            for layout in [
+                layout(2),
+                Layout {
+                    items: &[Item::Battery, Item::Tray, Item::Network],
+                    tray_count: 3,
+                },
+            ] {
+                let clock = clock::measure(&mut fonts, scale);
+                let battery_w = battery::content_width(&mut fonts, None, scale);
+                let slot = layout
+                    .bounds(
+                        (1200. * scale) as i32,
+                        (28. * scale) as i32,
+                        clock,
+                        battery_w,
+                        scale,
+                    )
+                    .battery;
+                let x = battery_anchor_logical_x(1200, 28, &mut fonts, None, layout, width, scale)
+                    .unwrap();
+                assert!(((x + width / 2) as f32 - slot.x as f32 / scale - 13.).abs() < 1.);
+            }
         }
     }
 

@@ -676,6 +676,55 @@ fn should_use_dbus_app_menu(app_id: Option<&str>) -> bool {
     !is_browser_pwa_app_id(app_id)
 }
 
+pub static SYSTEM_MENU: std::sync::LazyLock<Vec<MenuItem>> = std::sync::LazyLock::new(|| {
+    fn entry(label: &str, command: &[&str]) -> MenuItem {
+        MenuItem {
+            label: label.into(),
+            enabled: true,
+            separator: false,
+            action: Some(MenuAction::IpcSpawn(command.iter().map(|s| s.to_string()).collect())),
+            ..MenuItem::separator()
+        }
+    }
+
+    fn confirm(label: &str, operation: &str) -> MenuItem {
+        MenuItem {
+            label: format!("{label}…"),
+            enabled: true,
+            separator: false,
+            children: vec![
+                MenuItem {
+                    label: "Unsaved changes may be lost.".into(),
+                    separator: false,
+                    ..MenuItem::separator()
+                },
+                entry(&format!("{label} Now"), &["systemctl", operation]),
+            ],
+            ..MenuItem::separator()
+        }
+    }
+
+    vec![
+        entry("About This Ferron", &["ferron-settings", "--about"]),
+        MenuItem::separator(),
+        entry("System Settings…", &["ferron-settings"]),
+        MenuItem::separator(),
+        entry("Lock Screen", &["ferron-shell", "--lock"]),
+        confirm("Restart", "reboot"),
+        confirm("Shut Down", "poweroff"),
+    ]
+});
+
+#[test]
+fn power_commands_require_a_second_selection() {
+    for operation in ["reboot", "poweroff"] {
+        let action = Some(MenuAction::IpcSpawn(vec!["systemctl".into(), operation.into()]));
+        assert!(SYSTEM_MENU.iter().all(|item| item.action != action));
+        assert!(SYSTEM_MENU.iter().any(|item| item.action.is_none()
+            && item.children.iter().any(|child| child.enabled && child.action == action)));
+    }
+}
+
 fn desktop_fallback_menus() -> Vec<TopMenu> {
     vec![TopMenu {
         label: "Ferron".to_string(),

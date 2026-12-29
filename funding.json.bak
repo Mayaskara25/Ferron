@@ -1,0 +1,16 @@
+"plans": [
+  {
+    "guid": "ferron-development",
+    "status": "active",
+    "name": "Ferron Desktop and OS Development",
+    "description": "Six-month development of Ferron Desktop and Ferron OS. Goals: compositor stability, memory optimization, hybrid rendering, hardware compatibility, Linux packaging and Archiso integration. Budget: developer stipend INR 180000, hardware INR 60000, development and AI tools INR 30000, infrastructure INR 15000, documentation INR 15000. All development remains open source.",
+    "amount": 300000,
+    "currency": "INR",
+    "frequency": "one-time",
+    "channels": [
+      "github-sponsors",
+      "buy-me-a-coffee",
+      "bank-transfer"
+    ]
+  }
+]

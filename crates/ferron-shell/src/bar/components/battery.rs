@@ -1,14 +1,14 @@
 use std::time::Duration;
 
-use ferron_services::services::battery::model::{BatteryInfo, BatteryState};
 use crate::clients::battery::BatteryClient;
-use ferron_themes::ThemeKind;
+use calloop::channel::Sender;
+use ferron_services::services::battery::model::{BatteryInfo, BatteryState};
 use ferron_themes::assets;
+use ferron_themes::ThemeKind;
 use ferron_ui::font::Fonts;
 use ferron_ui::gfx::Rect;
 use ferron_ui::gfx::{Canvas, Color, SvgCache};
 use ferron_ui::white_blur;
-use calloop::channel::Sender;
 
 use crate::bar::components::utils::black_blur;
 
@@ -80,6 +80,10 @@ fn is_absent(info: Option<&BatteryInfo>) -> bool {
     info.is_some_and(|info| !info.present)
 }
 
+pub fn icon_size(scale: f32) -> i32 {
+    (26.0 * scale).round().max(1.0) as i32
+}
+
 /// Width of the battery item, or 0 if there is no battery to show.
 pub fn content_width(fonts: &mut Fonts, info: Option<&BatteryInfo>, scale: f32) -> i32 {
     if is_absent(info) {
@@ -90,7 +94,7 @@ pub fn content_width(fonts: &mut Fonts, info: Option<&BatteryInfo>, scale: f32) 
         Some(info) if info.present => format!("{:.0}%", info.percentage),
         _ => "--".to_string(),
     };
-    let icon_sz = (26.0 * scale).round().max(1.0) as i32;
+    let icon_sz = icon_size(scale);
     let gap = (5.0 * scale).round() as i32;
     let font_px = (14.0 * scale).round().clamp(8.0, 256.0) as u16;
     let (text_w, _) = fonts.measure(font_px, &percentage);
@@ -118,7 +122,7 @@ pub fn draw(
         _ => (assets::BATTERY_EMPTY, None, "--".to_string()),
     };
 
-    let icon_sz = (26.0 * scale).round().max(1.0) as i32;
+    let icon_sz = icon_size(scale);
     let gap = (5.0 * scale).round() as i32;
     let font_px = (14.0 * scale).round().clamp(8.0, 256.0) as u16;
 
@@ -158,11 +162,18 @@ pub fn draw(
 const STATUS_OUTER_PAD: f32 = 4.0;
 
 pub fn status_popup_size() -> (i32, i32) {
-    (240, 126 + STATUS_OUTER_PAD as i32 * 2)
+    (272, 140)
 }
 
 pub fn status_popup_top_margin() -> i32 {
     0
+}
+
+const SETTINGS_Y: i32 = 100;
+
+pub fn settings_at(x: f64, y: f64) -> bool {
+    let (w, h) = status_popup_size();
+    (9.0..(w - 9) as f64).contains(&x) && (SETTINGS_Y as f64..(h - 9) as f64).contains(&y)
 }
 
 pub fn draw_status(
@@ -171,70 +182,90 @@ pub fn draw_status(
     info: Option<&BatteryInfo>,
     scale: f32,
     theme: ThemeKind,
+    hovered: bool,
 ) {
+    let px = |n: i32| (n as f32 * scale).round() as i32;
     let pad = (STATUS_OUTER_PAD * scale).round() as i32;
-    let card = Rect::new(pad, pad, (cv.w - pad * 2).max(1), (cv.h - pad * 2).max(1));
-
-    let (text, muted, separator) = match theme {
+    let card = Rect::new(pad, pad, cv.w - pad * 2, cv.h - pad * 2);
+    let (text, muted, line, accent) = match theme {
         ThemeKind::Black => {
-            black_blur(cv, card, 10.0 * scale);
+            black_blur(cv, card, 15.0 * scale);
             (
                 Color::WHITE,
-                Color::rgba(255, 255, 255, 190),
-                Color::rgba(255, 255, 255, 80),
+                Color::rgba(255, 255, 255, 188),
+                Color::rgba(255, 255, 255, 46),
+                Color::rgb(62, 211, 105),
             )
         }
         ThemeKind::White => {
-            white_blur(cv, card, 10.0 * scale);
+            white_blur(cv, card, 15.0 * scale);
             (
                 Color::rgb(24, 27, 33),
-                Color::rgba(24, 27, 33, 155),
-                Color::rgba(24, 27, 33, 42),
+                Color::rgba(24, 27, 33, 175),
+                Color::rgba(24, 27, 33, 38),
+                Color::rgb(28, 163, 80),
             )
         }
     };
-
-    let pad_x = (16.0 * scale).round() as i32;
-    let title_px = (13.0 * scale).round().clamp(8.0, 256.0) as u16;
-    let value_px = (22.0 * scale).round().clamp(8.0, 256.0) as u16;
-    let detail_px = (12.0 * scale).round().clamp(8.0, 256.0) as u16;
-
-    let title_y = card.y + (20.0 * scale).round() as i32;
-    let value_y = card.y + (54.0 * scale).round() as i32;
-
-    fonts.draw_styled(cv, card.x + pad_x, title_y, true, title_px, text, "Battery");
-
+    let left = px(19);
+    let width = cv.w - 2 * left;
     let (percentage, status, detail) = battery_status_lines(info);
-
+    let title = px(14) as u16;
+    let body = px(13) as u16;
+    let percent_width = fonts.measure_styled(true, title, &percentage).0;
+    fonts.draw_styled(cv, left, px(29), true, title, text, "Battery");
     fonts.draw_styled(
         cv,
-        card.x + pad_x,
-        value_y,
+        left + width - percent_width,
+        px(29),
         true,
-        value_px,
+        title,
         text,
         &percentage,
     );
 
+    let track = Rect::new(left, px(40), width, px(6));
+    cv.fill_rounded_rect(track, 3.0 * scale, line);
+    if let Some(data) = info.filter(|data| data.present) {
+        let fill = (width as f64 * data.percentage.clamp(0., 100.) / 100.).round() as i32;
+        let low = data.percentage <= 20.
+            && matches!(data.state, BatteryState::Discharging | BatteryState::Empty);
+        if fill > 0 {
+            cv.fill_rounded_rect(
+                Rect::new(left, track.y, fill, track.h),
+                3.0 * scale,
+                if low { Color::rgb(248, 72, 68) } else { accent },
+            );
+        }
+    }
+    let source = match info.map(|data| &data.state) {
+        Some(BatteryState::Discharging | BatteryState::PendingDischarge) => "Power Source: Battery",
+        Some(BatteryState::Charging | BatteryState::PendingCharge) => "Power Adapter · Charging",
+        _ => status,
+    };
+    fonts.draw(cv, left, px(65), body, text, source);
+    fonts.draw(cv, left, px(84), body, muted, &detail);
+    cv.fill_rect(Rect::new(left, px(95), width, px(1)), line);
+    if hovered {
+        cv.fill_rounded_rect(
+            Rect::new(
+                px(9),
+                px(SETTINGS_Y),
+                cv.w - 2 * px(9),
+                cv.h - px(9 + SETTINGS_Y),
+            ),
+            8. * scale,
+            Color::rgb(40, 118, 236),
+        );
+    }
     fonts.draw(
         cv,
-        card.x + (105.0 * scale).round() as i32,
-        value_y,
-        title_px,
-        muted,
-        status,
+        left,
+        px(120),
+        body,
+        if hovered { Color::WHITE } else { text },
+        "Battery Settings…",
     );
-
-    let separator_y = card.y + (72.0 * scale).round() as i32;
-
-    cv.fill_rect(
-        Rect::new(card.x + pad_x, separator_y, card.w - pad_x * 2, 1),
-        separator,
-    );
-
-    let detail_y = card.y + (98.0 * scale).round() as i32;
-
-    fonts.draw(cv, card.x + pad_x, detail_y, detail_px, muted, &detail);
 }
 
 pub fn battery_status_lines(info: Option<&BatteryInfo>) -> (String, &'static str, String) {
@@ -283,6 +314,28 @@ fn format_duration(seconds: i64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn status_card_renders_charge_and_limits_settings_hit_area() {
+        let mut fonts = Fonts::new();
+        let (w, h) = status_popup_size();
+        let info = BatteryInfo {
+            present: true,
+            percentage: 15.,
+            state: BatteryState::Discharging,
+            ..Default::default()
+        };
+        for theme in [ThemeKind::Black, ThemeKind::White] {
+            let mut pixels = vec![0; (w * h) as usize];
+            let mut cv = Canvas::new(&mut pixels, w, h);
+            draw_status(&mut cv, &mut fonts, Some(&info), 1., theme, true);
+            assert_eq!(cv.buf[(43 * w + 30) as usize] & 0xffffff, 0xf84844);
+            assert_ne!(cv.buf[(43 * w + 100) as usize] & 0xffffff, 0xf84844);
+        }
+        assert!(settings_at(25., 117.));
+        assert!(!settings_at(25., 84.));
+        assert!(!settings_at(2., 117.));
+    }
 
     #[test]
     fn status_popup_shows_battery_details() {

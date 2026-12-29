@@ -117,6 +117,7 @@ pub struct MenuPopupSurface {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum PopupKind {
+    System,
     Center,
     GlobalMenu,
     Tray,
@@ -543,7 +544,7 @@ impl ShellApp {
         let Some(bar) = self.bars.get(&bar_id) else {
             return;
         };
-        let anchor_x = topbar::battery_anchor_logical_x(
+        let Some(anchor_x) = topbar::battery_anchor_logical_x(
             bar.w,
             bar.h,
             &mut self.fonts,
@@ -551,7 +552,7 @@ impl ShellApp {
             topbar::Layout { items: &self.status_items, tray_count: self.tray.len() },
             width,
             bar.scale as f32,
-        );
+        ) else { return };
         self.show_popup(
             bar_id,
             0,
@@ -708,7 +709,7 @@ impl ShellApp {
         let Some(popup) = self.popup.as_ref() else {
             return;
         };
-        if !matches!(popup.kind, PopupKind::GlobalMenu | PopupKind::Tray) {
+        if !matches!(popup.kind, PopupKind::GlobalMenu | PopupKind::Tray | PopupKind::System) {
             return;
         }
         let has_back = !popup.submenu_path.is_empty();
@@ -839,6 +840,21 @@ impl ShellApp {
         bar.dirty = false;
 
         let scale = bar.scale.max(1.0);
+        if let Some(popup) = self.popup.as_mut().filter(|p| p.bar_id == id && p.kind == PopupKind::Battery) {
+            match topbar::battery_anchor_logical_x(
+                bar.w, bar.h, &mut self.fonts, self.battery.as_ref(),
+                topbar::Layout { items: &self.status_items, tray_count: self.tray.len() },
+                popup.w, scale as f32,
+            ) {
+                Some(x) if x != popup.anchor_x => {
+                    popup.anchor_x = x;
+                    popup.layer.set_margin(battery::status_popup_top_margin(), 0, 0, x);
+                    popup.layer.commit();
+                }
+                None => self.close_popup(),
+                _ => {}
+            }
+        }
         let pw = ((bar.w as f64) * scale).round().max(1.0) as i32;
         let ph = ((bar.h as f64) * scale).round().max(1.0) as i32;
         let need = (pw * ph * 4) as usize;
@@ -864,8 +880,12 @@ impl ShellApp {
         let open_menu = self
             .popup
             .as_ref()
-            .filter(|p| p.bar_id == id && p.kind == PopupKind::GlobalMenu)
-            .map(|p| p.menu_index);
+            .filter(|p| p.bar_id == id)
+            .map_or(HoverTarget::None, |p| match p.kind {
+                PopupKind::System => HoverTarget::Logo,
+                PopupKind::GlobalMenu => HoverTarget::Menu(p.menu_index),
+                _ => HoverTarget::None,
+            });
 
         let blur_rects = {
             let mut cv = Canvas::with_scale(buf, pw, ph, scale as f32);
@@ -975,6 +995,7 @@ impl ShellApp {
                     self.battery.as_ref(),
                     scale as f32,
                     self.theme,
+                    popup.hovered.is_some(),
                 ),
                 PopupKind::Settings => {
                     settings::draw_popup_with_audio(
@@ -994,7 +1015,7 @@ impl ShellApp {
                         scale as f32,
                     );
                 }
-                PopupKind::GlobalMenu | PopupKind::Tray => {
+                PopupKind::GlobalMenu | PopupKind::Tray | PopupKind::System => {
                     let has_back = !popup.submenu_path.is_empty();
                     let items = active_popup_items(&self.menu, &self.tray, &popup);
                     menu_popup::draw(
@@ -1064,6 +1085,7 @@ fn active_popup_items<'a>(
     popup: &MenuPopupSurface,
 ) -> &'a [MenuItem] {
     let mut cur = match popup.kind {
+        PopupKind::System => Some(global_menu::SYSTEM_MENU.as_slice()),
         PopupKind::Tray => tray.get(popup.menu_index).map(|i| i.items.as_slice()),
         _ => menu.menus.get(popup.menu_index).map(|m| m.items.as_slice()),
     }
@@ -1898,6 +1920,7 @@ impl PointerHandler for ShellApp {
                         if let HoverTarget::Menu(idx) = next_hovered {
                             if self.popup.as_ref().is_some_and(|p| {
                                 p.bar_id == bar_id
+                                    && p.kind != PopupKind::System
                                     && (p.kind != PopupKind::GlobalMenu || p.menu_index != idx)
                             }) {
                                 self.open_or_switch_popup(bar_id, idx);
@@ -1950,6 +1973,19 @@ impl PointerHandler for ShellApp {
                             continue;
                         }
                         match target {
+                            HoverTarget::Logo => {
+                                if self.popup.as_ref().is_some_and(|p| {
+                                    p.bar_id == bar_id && p.kind == PopupKind::System
+                                }) {
+                                    self.close_popup();
+                                } else {
+                                    let size = menu_popup::logical_size(
+                                        &mut self.fonts, &global_menu::SYSTEM_MENU, false, 1.,
+                                    );
+                                    self.show_popup(bar_id, 0, PopupKind::System, size, 4, 1.);
+                                    self.resize_popup_for_current_items();
+                                }
+                            }
                             HoverTarget::Menu(idx) => {
                                 if self.popup.as_ref().is_some_and(|p| {
                                     p.bar_id == bar_id
@@ -2106,7 +2142,28 @@ impl PointerHandler for ShellApp {
                     }
                     continue;
                 }
-                Some(PopupKind::Battery) => continue,
+                Some(PopupKind::Battery) => {
+                    let hit = !matches!(event.kind, PointerEventKind::Leave { .. })
+                        && battery::settings_at(event.position.0, event.position.1);
+                    if hit && matches!(event.kind, PointerEventKind::Press { button: BTN_LEFT, .. }) {
+                        self.close_popup();
+                        std::thread::spawn(|| {
+                            for command in ["ferron-settings-cpui", "ferron-settings"] {
+                                if let Ok(mut child) = std::process::Command::new(command).arg("--battery").spawn() {
+                                    let _ = child.wait();
+                                    return;
+                                }
+                            }
+                            eprintln!("Ferron: could not open Battery Settings");
+                        });
+                    } else if let Some(popup) = self.popup.as_mut() {
+                        if popup.hovered.is_some() != hit {
+                            popup.hovered = hit.then_some(PopupHit::Item(0));
+                            popup.dirty = true;
+                        }
+                    }
+                    continue;
+                }
                 Some(PopupKind::Settings) => {
                     let scale = self.popup.as_ref().map_or(1.0, |popup| popup.scale as f32);
                     match &event.kind {
@@ -2252,7 +2309,7 @@ impl PointerHandler for ShellApp {
                     }
                     continue;
                 }
-                Some(PopupKind::GlobalMenu | PopupKind::Tray) => {}
+                Some(PopupKind::GlobalMenu | PopupKind::Tray | PopupKind::System) => {}
                 None => continue,
             }
 
