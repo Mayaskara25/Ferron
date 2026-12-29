@@ -1,78 +1,16 @@
-{
-  "$schema": "https://fundingjson.org/schema/v1.1.0.json",
-  "version": "v1.1.0",
-  "entity": {
-    "type": "individual",
-    "role": "maintainer",
-    "name": "Jeganathan",
-    "email": "jegan4044@gmail.com",
-    "description": "Independent open-source developer and creator of Ferron, focused on Rust, Linux desktop environments, Wayland compositors and resource-efficient system software.",
-    "webpageUrl": {
-      "url": "https://github.com/jeganxthan"
-    }
-  },
-  "projects": [
-    {
-      "guid": "ferron",
-      "name": "Ferron Desktop and Ferron OS",
-      "description": "Ferron is an open-source Linux desktop environment written in Rust, focused on performance, low memory consumption and native Wayland integration. Ferron uses a hybrid CPU and GPU rendering architecture with CPUI and GPUI. The project is also expanding into Ferron OS, an Arch Linux-based distribution, while keeping its desktop environment independently available for other Linux distributions. The project is actively developed with community contributions and AI-assisted development.",
-      "webpageUrl": {
-        "url": "https://github.com/jeganxthan/Ferron"
-      },
-      "repositoryUrl": {
-        "url": "https://github.com/jeganxthan/Ferron"
-      },
-      "licenses": [
-        "spdx:MIT"
-      ],
-      "tags": [
-        "rust",
-        "linux",
-        "wayland",
-        "desktop-environment",
-        "compositor",
-        "operating-system",
-        "performance",
-        "open-source",
-        "arch-linux"
-      ]
-    }
-  ],
-  "funding": {
+"plans": [
+  {
+    "guid": "ferron-development",
+    "status": "active",
+    "name": "Ferron Desktop and OS Development",
+    "description": "Six-month development of Ferron Desktop and Ferron OS. Goals: compositor stability, memory optimization, hybrid rendering, hardware compatibility, Linux packaging and Archiso integration. Budget: developer stipend INR 180000, hardware INR 60000, development and AI tools INR 30000, infrastructure INR 15000, documentation INR 15000. All development remains open source.",
+    "amount": 300000,
+    "currency": "INR",
+    "frequency": "one-time",
     "channels": [
-      {
-        "guid": "github-sponsors",
-        "type": "payment-provider",
-        "address": "https://github.com/sponsors/jeganxthan",
-        "description": "Support Ferron development through GitHub Sponsors."
-      },
-      {
-        "guid": "buy-me-a-coffee",
-        "type": "payment-provider",
-        "address": "https://buymeacoffee.com/jegan4044x",
-        "description": "Support Ferron development through one-time donations."
-      },
-      {
-        "guid": "bank-transfer",
-        "type": "bank",
-        "description": "Direct bank transfer for approved grants. Payment details will be provided privately upon request."
-      }
-    ],
-    "plans": [
-      {
-        "guid": "ferron-development",
-        "status": "active",
-        "name": "Ferron Desktop and OS Development",
-        "description": "description": "Six-month development of Ferron Desktop and Ferron OS: Wayland stability, memory optimization, hybrid CPU/GPU rendering, hardware compatibility, Linux packaging, Archiso integration, automated testing and documentation. Budget: developer stipend INR 180,000; hardware INR 60,000; development and AI tools INR 30,000; infrastructure INR 15,000; documentation INR 15,000. Total: INR 300,000. All funded development will remain open source.",
-        "amount": 300000,
-        "currency": "INR",
-        "frequency": "one-time",
-        "channels": [
-          "github-sponsors",
-          "buy-me-a-coffee",
-          "bank-transfer"
-        ]
-      }
+      "github-sponsors",
+      "buy-me-a-coffee",
+      "bank-transfer"
     ]
   }
-}
+]
