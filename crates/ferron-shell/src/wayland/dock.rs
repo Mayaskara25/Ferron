@@ -1,5 +1,5 @@
-use ferron_services::services::applications::canonical_app_id;
 //! One bottom layer per output, sharing the compositor window list and app icons.
+use ferron_services::services::applications::canonical_app_id;
 use super::dock_settings::{self, DockSettings};
 use super::*;
 use crate::{bar::global_menu::Windows, launcher::icons::AppIconCache};
@@ -31,6 +31,7 @@ pub(super) fn watch_settings(
     catalog: Sender<Vec<ApplicationInfo>>,
     status: Sender<Vec<crate::bar::preferences::Item>>,
     widgets: Sender<super::widget_settings::Widgets>,
+    files: Sender<Vec<super::desktop_files::Entry>>,
 ) {
     let status_path = crate::bar::preferences::path();
     let path = dock_settings::config_path();
@@ -85,6 +86,13 @@ pub(super) fn watch_settings(
                 }
             };
             watch_apps(&watcher);
+            let desktop = super::desktop_files::directory();
+            let desktop_watch = desktop.as_ref().and_then(|dir| {
+                let watch = watcher.watches().add(dir, WatchMask::CREATE | WatchMask::DELETE
+                    | WatchMask::MOVED_TO | WatchMask::MOVED_FROM | WatchMask::DELETE_SELF | WatchMask::MOVE_SELF).ok();
+                let _ = files.send(super::desktop_files::scan(dir));
+                watch
+            });
             let mut buffer = [0; 8192];
             loop {
                 let events = match watcher.read_events_blocking(&mut buffer) {
@@ -97,7 +105,12 @@ pub(super) fn watch_settings(
                 let mut changed = false;
                 let mut refresh = false;
                 let mut rewatch = false;
+                let mut desktop_changed = false;
                 for event in events {
+                    if Some(&event.wd) == desktop_watch.as_ref() {
+                        desktop_changed = true;
+                        continue;
+                    }
                     let Some(name) = event.name else {
                         continue;
                     };
@@ -116,6 +129,11 @@ pub(super) fn watch_settings(
                     rewatch |= name == "applications";
                     refresh |= name == "icon-theme.cache"
                         || name.as_encoded_bytes().ends_with(b".desktop");
+                }
+                if desktop_changed {
+                    if let Some(dir) = &desktop {
+                        let _ = files.send(super::desktop_files::scan(dir));
+                    }
                 }
                 if rewatch {
                     watch_apps(&watcher);

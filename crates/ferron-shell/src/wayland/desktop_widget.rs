@@ -29,7 +29,6 @@ pub(super) struct DesktopWidget {
     pub layer: LayerSurface,
     pub configured: bool,
     position_file: std::path::PathBuf,
-    pool: SlotPool,
     position: (i32, i32),
     limit: (i32, i32),
     grab: Option<(f64, f64)>,
@@ -124,6 +123,7 @@ impl DesktopWidget {
         theme: ThemeKind,
         scale: i32,
         compositor: &CompositorState,
+        shm: &Shm,
         weather: &weather::Weather,
     ) {
         let calendar = Calendar::current();
@@ -141,6 +141,18 @@ impl DesktopWidget {
         if !self.configured || self.painted == Some(key) {
             return;
         }
+        // Static widgets only change on a new day, theme or forecast. Release
+        // the client mapping after commit instead of keeping a second frame.
+        let extra = if self.viewport.is_some() {
+            64
+        } else {
+            width * height * 4
+        };
+        let Ok(mut pool) =
+            SlotPool::new((width * height * scale * scale * 4 + extra) as usize, shm)
+        else {
+            return;
+        };
         let parent = self.layer.wl_surface();
         if self.painted.is_none() {
             // A transparent parent owns the grab. Only the child moves until drop.
@@ -150,9 +162,7 @@ impl DesktopWidget {
             } else {
                 (width, height)
             };
-            let Ok((blank, bytes)) =
-                self.pool
-                    .create_buffer(pw, ph, pw * 4, wl_shm::Format::Argb8888)
+            let Ok((blank, bytes)) = pool.create_buffer(pw, ph, pw * 4, wl_shm::Format::Argb8888)
             else {
                 return;
             };
@@ -167,10 +177,7 @@ impl DesktopWidget {
             self.image.set_input_region(Some(empty.wl_region()));
         }
         let (w, h) = (width * scale, height * scale);
-        let Ok((buffer, bytes)) = self
-            .pool
-            .create_buffer(w, h, w * 4, wl_shm::Format::Argb8888)
-        else {
+        let Ok((buffer, bytes)) = pool.create_buffer(w, h, w * 4, wl_shm::Format::Argb8888) else {
             return;
         };
         // SlotPool returns aligned ARGB8888 pixels, just like the top bar.
@@ -241,12 +248,6 @@ impl ShellApp {
                 if let std::collections::hash_map::Entry::Vacant(entry) =
                     self.desktop_widgets.entry((id, kind))
                 {
-                    let Ok(pool) = SlotPool::new(
-                        (width * height * scale * scale * 4) as usize + 64,
-                        &self.shm,
-                    ) else {
-                        continue;
-                    };
                     let layer = self.layer_shell.create_layer_surface(
                         &self.qh,
                         self.compositor.create_surface(&self.qh),
@@ -278,7 +279,6 @@ impl ShellApp {
                             kind,
                             info.name.as_deref().unwrap_or("default"),
                         ),
-                        pool,
                         position: (0, 0),
                         limit,
                         grab: None,
@@ -314,6 +314,7 @@ impl ShellApp {
                         self.theme,
                         scale,
                         &self.compositor,
+                        &self.shm,
                         &self.weather,
                     );
                 }

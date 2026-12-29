@@ -16,6 +16,7 @@ pub const DEFAULT_PINNED_APPS: &[&str] = &[
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DockSettings {
+    pub show_desktop_files: bool,
     pub auto_hide: bool,
     pub size_percent: u32,
     pub pinned_apps: Vec<String>,
@@ -24,6 +25,7 @@ pub struct DockSettings {
 impl Default for DockSettings {
     fn default() -> Self {
         Self {
+            show_desktop_files: true,
             auto_hide: false,
             size_percent: 100,
             pinned_apps: DEFAULT_PINNED_APPS
@@ -83,6 +85,9 @@ impl DockSettings {
             let value = value.trim();
 
             match key.trim() {
+                "show_desktop_files" => {
+                    settings.show_desktop_files = value.parse().map_err(|_| invalid_setting(line))?;
+                }
                 "auto_hide" => {
                     settings.auto_hide = value.parse().map_err(|_| invalid_setting(line))?;
                 }
@@ -133,7 +138,8 @@ impl DockSettings {
         fs::create_dir_all(parent)?;
 
         let mut text = format!(
-            "auto_hide = {}\nsize_percent = {}\n",
+            "show_desktop_files = {}\nauto_hide = {}\nsize_percent = {}\n",
+            self.show_desktop_files,
             self.auto_hide,
             self.size_percent.clamp(MIN_SIZE_PERCENT, MAX_SIZE_PERCENT)
         );
@@ -241,6 +247,12 @@ fn atomic_write(path: &Path, contents: &[u8]) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn desktop_visibility_defaults_to_on() {
+        assert!(DockSettings::parse("").unwrap().show_desktop_files);
+        assert!(!DockSettings::parse("show_desktop_files = false").unwrap().show_desktop_files);
+    }
 
     #[test]
     fn missing_fields_use_default_preferences() {

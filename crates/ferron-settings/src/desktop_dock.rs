@@ -109,6 +109,12 @@ impl DesktopDock {
         }
 
         let previous = self.settings.clone();
+        ui.card().w_fill().gap(6).children(|ui| {
+            ui.switch(&mut self.settings.show_desktop_files, "Show files and folders on the desktop");
+            ui.text("Drag icons to rearrange them. Hiding them keeps your files and layout.")
+                .text_sm()
+                .muted();
+        });
 
         ui.card().w_fill().gap(10).children(|ui| {
             ui.switch(&mut self.settings.auto_hide, "Automatically hide the dock");

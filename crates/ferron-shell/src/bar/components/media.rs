@@ -39,7 +39,7 @@ pub struct MediaRequest {
 pub async fn media_service(tx: Sender<MediaUpdate>, mut requests: UnboundedReceiver<MediaRequest>) {
     let mut last_info: Option<MediaInfo> = None;
     let mut last_error: Option<String> = None;
-    let artwork_client = reqwest::Client::new();
+    let artwork_client = std::sync::Arc::new(std::sync::OnceLock::new());
 
     loop {
         let client = match MediaClient::connect().await {
@@ -166,7 +166,7 @@ fn clear_media_info(tx: &Sender<MediaUpdate>, last_info: &mut Option<MediaInfo>)
 }
 
 async fn load_artwork(
-    client: &reqwest::Client,
+    client: &std::sync::OnceLock<reqwest::Client>,
     artwork_url: &str,
 ) -> Result<Option<MediaArtwork>, String> {
     if artwork_url.is_empty() {
@@ -187,6 +187,7 @@ async fn load_artwork(
         }
         Ok(url) if matches!(url.scheme(), "http" | "https") => {
             let mut response = client
+                .get_or_init(reqwest::Client::new)
                 .get(url)
                 .timeout(ARTWORK_REQUEST_TIMEOUT)
                 .send()

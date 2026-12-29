@@ -1,5 +1,6 @@
 mod center;
 mod desktop_widget;
+mod desktop_files;
 mod weather;
 #[path = "../../ferron-settings/src/widget_settings.rs"]
 mod widget_settings;
@@ -122,6 +123,7 @@ pub struct MenuPopupSurface {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum PopupKind {
     System,
+    Desktop,
     Center,
     GlobalMenu,
     Tray,
@@ -141,6 +143,9 @@ pub struct ShellApp {
     widgets: widget_settings::Widgets,
     weather: weather::Weather,
     desktop_widgets: HashMap<(u32, desktop_widget::Kind), desktop_widget::DesktopWidget>,
+    desktop_entries: Vec<desktop_files::Entry>,
+    file_layers: HashMap<u32, desktop_files::Icons>,
+    selected_file: Option<(std::path::PathBuf, i32)>,
     pub conn: Connection,
     pub qh: QueueHandle<Self>,
     pub registry: RegistryState,
@@ -207,6 +212,7 @@ impl ShellApp {
                 self.close_popup();
             }
             self.desktop_widgets.retain(|(output, _), _| *output != id);
+            self.file_layers.remove(&id);
             if let Some(b) = self.bars.remove(&id) {
                 if let Some(fx) = b.fx {
                     fx.destroy();
@@ -629,7 +635,9 @@ impl ShellApp {
         let Some(bar) = self.bars.get(&bar_id) else {
             return;
         };
-        let top_margin = if kind == PopupKind::Battery {
+        let top_margin = if kind == PopupKind::Desktop {
+            self.selected_file.as_ref().map_or(0, |(_, top)| *top)
+        } else if kind == PopupKind::Battery {
             battery::status_popup_top_margin()
         } else {
             menu_popup::top_margin_for_bar()
@@ -719,7 +727,7 @@ impl ShellApp {
         let Some(popup) = self.popup.as_ref() else {
             return;
         };
-        if !matches!(popup.kind, PopupKind::GlobalMenu | PopupKind::Tray | PopupKind::System) {
+        if !matches!(popup.kind, PopupKind::GlobalMenu | PopupKind::Tray | PopupKind::System | PopupKind::Desktop) {
             return;
         }
         let has_back = !popup.submenu_path.is_empty();
@@ -1026,7 +1034,7 @@ impl ShellApp {
                         scale as f32,
                     );
                 }
-                PopupKind::GlobalMenu | PopupKind::Tray | PopupKind::System => {
+                PopupKind::GlobalMenu | PopupKind::Tray | PopupKind::System | PopupKind::Desktop => {
                     let has_back = !popup.submenu_path.is_empty();
                     let items = active_popup_items(&self.menu, &self.tray, &popup);
                     menu_popup::draw(
@@ -1097,6 +1105,7 @@ fn active_popup_items<'a>(
 ) -> &'a [MenuItem] {
     let mut cur = match popup.kind {
         PopupKind::System => Some(global_menu::SYSTEM_MENU.as_slice()),
+        PopupKind::Desktop => Some(desktop_files::MENU.as_slice()),
         PopupKind::Tray => tray.get(popup.menu_index).map(|i| i.items.as_slice()),
         _ => menu.menus.get(popup.menu_index).map(|m| m.items.as_slice()),
     }
@@ -1198,13 +1207,17 @@ pub fn run(
     let (catalog_tx, catalog_rx) = channel::channel();
     let (status_tx, status_rx) = channel::channel();
     let (widgets_tx, widgets_rx) = channel::channel();
-    dock::watch_settings(dock_settings_tx, catalog_tx, status_tx, widgets_tx);
+    let (files_tx, files_rx) = channel::channel();
+    dock::watch_settings(dock_settings_tx, catalog_tx, status_tx, widgets_tx, files_tx);
     let audio_state = AudioBackend::get().ok();
     let mut app = ShellApp {
         center: center::Center::default(),
         widgets: widget_settings::Widgets::load().unwrap_or(widget_settings::Widgets { desktop: false, center: true, ..Default::default() }),
         weather: Default::default(),
         desktop_widgets: HashMap::new(),
+        desktop_entries: Vec::new(),
+        file_layers: HashMap::new(),
+        selected_file: None,
         conn: conn.clone(),
         qh: qh.clone(),
         registry,
@@ -1263,6 +1276,16 @@ pub fn run(
         EventLoop::try_new().expect("failed to create calloop event loop");
     let loop_handle = event_loop.handle();
     osd::install(loop_handle.clone());
+    loop_handle.insert_source(files_rx, |event, _, app| {
+        if let ChannelEvent::Msg(entries) = event {
+            if app.popup.as_ref().is_some_and(|p| p.kind == PopupKind::Desktop) {
+                app.close_popup();
+            }
+            app.desktop_entries = entries;
+            for icons in app.file_layers.values_mut() { icons.dirty = true; }
+            app.sync_files();
+        }
+    }).expect("failed to register desktop directory watcher");
     loop_handle.insert_source(widgets_rx, |event, _, app| {
         if let ChannelEvent::Msg(widgets) = event {
             app.center.calendar_hidden = !widgets.center;
@@ -1272,10 +1295,23 @@ pub fn run(
         }
     }).expect("failed to register widget settings");
     use calloop::timer::{Timer, TimeoutAction};
+    // Return unused pages after startup icon and application discovery settles.
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    loop_handle
+        .insert_source(Timer::from_duration(std::time::Duration::from_secs(10)), |_, _, _| {
+            unsafe extern "C" {
+                fn malloc_trim(pad: usize) -> std::ffi::c_int;
+            }
+            // SAFETY: glibc accepts any pad value and synchronizes its arenas.
+            unsafe { malloc_trim(0); }
+            TimeoutAction::Drop
+        })
+        .expect("failed to register startup memory cleanup");
     let interval = std::time::Duration::from_secs(2);
     loop_handle
         .insert_source(Timer::immediate(), move |_, _, app| {
             app.sync_widget();
+            app.sync_files();
             if app.usage.update(&app.status_items) {
                 for bar in app.bars.values_mut().filter(|bar| bar.configured) {
                     bar.dirty = true;
@@ -1320,6 +1356,7 @@ pub fn run(
         .insert_source(dock_settings_rx, |event, _, app| {
             if let ChannelEvent::Msg(settings) = event {
                 app.dock_settings = settings.clone();
+                app.sync_files();
                 app.dock_apps.set_pinned_apps(&settings.pinned_apps);
                 for bar in app.bars.values_mut() {
                     bar.dock.set_settings(settings.clone());
@@ -1642,6 +1679,10 @@ impl OutputHandler for ShellApp {
 
 impl LayerShellHandler for ShellApp {
     fn closed(&mut self, _: &Connection, _: &QueueHandle<Self>, layer: &LayerSurface) {
+        if let Some((&id, _)) = self.file_layers.iter().find(|(_, icons)| &icons.layer == layer) {
+            self.file_layers.remove(&id);
+            return;
+        }
         if let Some((&id, _)) = self.desktop_widgets.iter().find(|(_, w)| &w.layer == layer) {
             self.desktop_widgets.remove(&id);
             return;
@@ -1676,6 +1717,11 @@ impl LayerShellHandler for ShellApp {
         configure: LayerSurfaceConfigure,
         _: u32,
     ) {
+        if let Some(icons) = self.file_layers.values_mut().find(|i| &i.layer == layer) {
+            icons.configured = true;
+            self.sync_files();
+            return;
+        }
         if let Some(widget) = self.desktop_widgets.values_mut().find(|w| &w.layer == layer) {
             widget.configured = true;
             self.sync_widget();
@@ -1894,6 +1940,7 @@ impl PointerHandler for ShellApp {
         events: &[PointerEvent],
     ) {
         for event in events {
+            if self.file_pointer(event) { continue; }
             if let Some(widget) = self.desktop_widgets.values_mut().find(|w| w.layer.wl_surface() == &event.surface) {
                 widget.pointer(event);
                 continue;
@@ -2363,7 +2410,7 @@ impl PointerHandler for ShellApp {
                     }
                     continue;
                 }
-                Some(PopupKind::GlobalMenu | PopupKind::Tray | PopupKind::System) => {}
+                Some(PopupKind::GlobalMenu | PopupKind::Tray | PopupKind::System | PopupKind::Desktop) => {}
                 None => continue,
             }
 
@@ -2421,6 +2468,13 @@ impl PointerHandler for ShellApp {
                             self.resize_popup_for_current_items();
                         }
                         Some(PopupHit::Item(idx)) => {
+                            if popup.kind == PopupKind::Desktop {
+                                self.close_popup();
+                                if let Some((path, _)) = self.selected_file.take() {
+                                    desktop_files::run(path, idx);
+                                }
+                                continue;
+                            }
                             if let Some(item) = items.get(idx).cloned() {
                                 if !item.enabled {
                                     continue;

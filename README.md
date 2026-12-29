@@ -96,7 +96,7 @@ workload.
 | --- | ---: | --- |
 | Wallpaper | ~4.5 MB | Wallpaper component process |
 | Launcher | 16 MB | Starts when opened; not kept running in the background |
-| Top bar, dock, notification center, and widgets | ~40 MB combined | Approximate combined footprint of the persistent shell surfaces, notification center, and widgets |
+| Top bar, dock, notification center, and widgets | 30 MB combined | Approximate combined footprint of the persistent shell surfaces, notification center, and widgets |
 
 These are approximate process-memory observations from a running session, not
 guaranteed limits or the total memory use of a Ferron session. Usage varies
