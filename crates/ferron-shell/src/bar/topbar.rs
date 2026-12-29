@@ -19,6 +19,7 @@ pub enum HoverTarget {
     Battery,
     Wifi,
     Settings,
+    Usage,
     Clock,
 }
 
@@ -238,6 +239,40 @@ pub fn settings_anchor_logical_x(
 }
 
 #[allow(clippy::too_many_arguments)]
+pub fn usage_anchor_logical_x(
+    bar_width: i32,
+    bar_height: i32,
+    fonts: &mut Fonts,
+    battery_info: Option<&BatteryInfo>,
+    layout: Layout<'_>,
+    popup_width: i32,
+    scale: f32,
+) -> Option<i32> {
+    let physical_width = (bar_width as f32 * scale).round() as i32;
+    let physical_height = (bar_height as f32 * scale).round() as i32;
+    let clock_width = clock::measure(fonts, scale);
+    let battery_width = battery::content_width(fonts, battery_info, scale);
+    let slots = layout.bounds(
+        physical_width,
+        physical_height,
+        clock_width,
+        battery_width,
+        scale,
+    );
+    let (left, right) = match (slots.cpu.w > 0, slots.ram.w > 0) {
+        (true, true) => (
+            slots.cpu.x.min(slots.ram.x),
+            (slots.cpu.x + slots.cpu.w).max(slots.ram.x + slots.ram.w),
+        ),
+        (true, false) => (slots.cpu.x, slots.cpu.x + slots.cpu.w),
+        (false, true) => (slots.ram.x, slots.ram.x + slots.ram.w),
+        (false, false) => return None,
+    };
+    let center = ((left + right) as f32 * 0.5) / scale.max(1.0);
+    Some((center.round() as i32 - popup_width / 2).clamp(4, (bar_width - popup_width).max(4)))
+}
+
+#[allow(clippy::too_many_arguments)]
 pub fn hover_target(
     x: f64,
     y: f64,
@@ -275,6 +310,8 @@ pub fn hover_target(
     let battery_width = battery::content_width(fonts, battery_info, scale);
 
     let Slots {
+        cpu: cpu_bounds,
+        ram: ram_bounds,
         wifi: wifi_bounds,
         battery: battery_bounds,
         settings: settings_bounds,
@@ -284,6 +321,13 @@ pub fn hover_target(
 
     if x >= (bar_width - clock_width - (20.0 * scale).round() as i32) as f64 {
         return HoverTarget::Clock;
+    }
+    if (cpu_bounds.w > 0 && x >= cpu_bounds.x as f64 && x < (cpu_bounds.x + cpu_bounds.w) as f64)
+        || (ram_bounds.w > 0
+            && x >= ram_bounds.x as f64
+            && x < (ram_bounds.x + ram_bounds.w) as f64)
+    {
+        return HoverTarget::Usage;
     }
     if let Some(index) = icons
         .iter()
@@ -407,6 +451,29 @@ pub fn draw(
         ram,
         ..
     } = layout.bounds(cv.w, cv.h, clock_width, battery_width, scale);
+
+    if hovered == HoverTarget::Usage || open_menu == HoverTarget::Usage {
+        let alpha = if open_menu == HoverTarget::Usage {
+            48
+        } else {
+            28
+        };
+        let inset = (4.0 * scale).round() as i32;
+        for rect in [cpu, ram] {
+            if rect.w > 0 {
+                cv.fill_rounded_rect(
+                    Rect::new(
+                        rect.x - inset,
+                        pill_y,
+                        rect.w + inset * 2,
+                        pill_h,
+                    ),
+                    6.0 * scale,
+                    Color::rgba(255, 255, 255, alpha),
+                );
+            }
+        }
+    }
 
     usage.cpu.draw(cv, fonts, cpu, "CPU");
     usage.ram.draw(cv, fonts, ram, "RAM");

@@ -131,6 +131,7 @@ enum PopupKind {
     Wifi,
     Battery,
     Settings,
+    Usage,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -580,6 +581,36 @@ impl ShellApp {
         );
     }
 
+    fn open_usage_popup(&mut self, bar_id: u32) {
+        self.usage.refresh_snapshot();
+        let (width, height) = crate::bar::usage::popup_size(self.usage.snapshot());
+        let Some(bar) = self.bars.get(&bar_id) else {
+            return;
+        };
+        let Some(anchor_x) = topbar::usage_anchor_logical_x(
+            bar.w,
+            bar.h,
+            &mut self.fonts,
+            self.battery.as_ref(),
+            topbar::Layout {
+                items: &self.status_items,
+                tray_count: self.tray.len(),
+            },
+            width,
+            bar.scale as f32,
+        ) else {
+            return;
+        };
+        self.show_popup(
+            bar_id,
+            0,
+            PopupKind::Usage,
+            (width, height),
+            anchor_x,
+            1.0,
+        );
+    }
+
     fn open_settings_popup(&mut self, bar_id: u32) {
         self.quick.refresh();
         // Recover from a missing sink during login or a device reconnect.
@@ -903,6 +934,7 @@ impl ShellApp {
             .map_or(HoverTarget::None, |p| match p.kind {
                 PopupKind::System => HoverTarget::Logo,
                 PopupKind::GlobalMenu => HoverTarget::Menu(p.menu_index),
+                PopupKind::Usage => HoverTarget::Usage,
                 _ => HoverTarget::None,
             });
 
@@ -1016,6 +1048,13 @@ impl ShellApp {
                     scale as f32,
                     self.theme,
                     popup.hovered.is_some(),
+                ),
+                PopupKind::Usage => crate::bar::usage::draw_popup(
+                    &mut cv,
+                    &mut self.fonts,
+                    self.usage.snapshot(),
+                    scale as f32,
+                    self.theme,
                 ),
                 PopupKind::Settings => {
                     settings::draw_popup_with_audio(
@@ -1318,6 +1357,12 @@ pub fn run(
             if app.usage.update(&app.status_items) {
                 for bar in app.bars.values_mut().filter(|bar| bar.configured) {
                     bar.dirty = true;
+                }
+            }
+            if app.popup.as_ref().is_some_and(|p| p.kind == PopupKind::Usage) {
+                app.usage.refresh_snapshot();
+                if let Some(popup) = app.popup.as_mut() {
+                    popup.dirty = true;
                 }
             }
             TimeoutAction::ToDuration(interval)
@@ -2129,6 +2174,15 @@ impl PointerHandler for ShellApp {
                                     self.open_settings_popup(bar_id);
                                 }
                             }
+                            HoverTarget::Usage => {
+                                if self.popup.as_ref().is_some_and(|p| {
+                                    p.bar_id == bar_id && p.kind == PopupKind::Usage
+                                }) {
+                                    self.close_popup();
+                                } else {
+                                    self.open_usage_popup(bar_id);
+                                }
+                            }
                             _ => self.close_popup(),
                         }
                     }
@@ -2414,6 +2468,7 @@ impl PointerHandler for ShellApp {
                     continue;
                 }
                 Some(PopupKind::GlobalMenu | PopupKind::Tray | PopupKind::System | PopupKind::Desktop) => {}
+                Some(PopupKind::Usage) => continue,
                 None => continue,
             }
 
