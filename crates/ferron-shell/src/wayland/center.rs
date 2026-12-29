@@ -736,7 +736,7 @@ impl Center {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ferron_services::services::notifications::{model::Store, Notification};
+    use ferron_services::services::notifications::{Notification, model::Store};
 
     fn push(store: &mut Store, id: u32, sender: &str, transient: bool) {
         store.replace(Notification {
@@ -775,10 +775,11 @@ mod tests {
         let mut pixels = vec![0; 408 * 640];
         let mut cv = Canvas::new(&mut pixels, 408, 640);
         center.draw(&mut cv, &mut fonts, ThemeKind::Black);
-        assert!(cv
-            .blur_rects
-            .iter()
-            .any(|r| r.y > HEADER + 44 && r.w == 212 && r.h >= 118 && r.y + r.h <= 640));
+        assert!(
+            cv.blur_rects
+                .iter()
+                .any(|r| r.y > HEADER + 44 && r.w == 212 && r.h >= 118 && r.y + r.h <= 640)
+        );
         let button = center
             .hits
             .iter()
@@ -786,10 +787,11 @@ mod tests {
             .unwrap()
             .0;
         assert!(button.y > HEADER + 76 + 158 && button.y + button.h <= 640);
-        assert!(cv
-            .buf
-            .iter()
-            .any(|&pixel| (pixel >> 16) & 255 > 230 && pixel & 255 < 90));
+        assert!(
+            cv.buf
+                .iter()
+                .any(|&pixel| (pixel >> 16) & 255 > 230 && pixel & 255 < 90)
+        );
     }
 
     #[test]
@@ -813,12 +815,14 @@ mod tests {
         for (offset, expected) in [(10, 14), (82, 98), (160, 182)] {
             center.alignment = Alignment::snap(offset, 168);
             center.draw(&mut cv, &mut fonts, ThemeKind::Black);
-            assert!(center
-                .hits
-                .iter()
-                .any(|(r, a)| matches!(a, Action::MoveCalendar(_))
-                    && r.x == expected
-                    && r.y + r.h < 500));
+            assert!(
+                center
+                    .hits
+                    .iter()
+                    .any(|(r, a)| matches!(a, Action::MoveCalendar(_))
+                        && r.x == expected
+                        && r.y + r.h < 500)
+            );
         }
         center.calendar_hidden = true;
         center.draw(&mut cv, &mut fonts, ThemeKind::Black);
@@ -836,10 +840,12 @@ mod tests {
         let mut pixels = vec![0; 408 * 640];
         let mut cv = Canvas::new(&mut pixels, 408, 640);
         center.draw(&mut cv, &mut fonts, ThemeKind::White);
-        assert!(center
-            .hits
-            .iter()
-            .any(|(_, action)| matches!(action, Action::Gallery)));
+        assert!(
+            center
+                .hits
+                .iter()
+                .any(|(_, action)| matches!(action, Action::Gallery))
+        );
         assert!(!center.scrollable());
         assert!(!cv.blur_rects.iter().any(|r| r.w == 212));
     }

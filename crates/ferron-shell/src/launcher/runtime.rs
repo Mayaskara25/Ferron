@@ -8,13 +8,13 @@ use super::{
     search::LauncherEntryKind as Kind,
 };
 use crate::clipboard::{ClipboardClient, ClipboardKind, ClipboardSummary, store::unix_time};
+use calloop::EventLoop;
+use calloop_wayland_source::WaylandSource;
 use ferron_themes::ThemeKind;
 use ferron_ui::{
     font::Fonts,
     gfx::{Canvas, Color, Rect, SvgCache},
 };
-use calloop::EventLoop;
-use calloop_wayland_source::WaylandSource;
 use smithay_client_toolkit::{
     compositor::{CompositorHandler, CompositorState, Region},
     delegate_compositor, delegate_keyboard, delegate_layer, delegate_output, delegate_pointer,
@@ -1432,7 +1432,10 @@ mod tests {
         assert_eq!(filter_clipboard_indices(&entries, "ferron"), vec![0, 2]);
         assert_eq!(filter_clipboard_indices(&entries, "image png"), vec![1]);
         assert_eq!(filter_clipboard_indices(&entries, "1920x1080"), vec![1]);
-        assert_eq!(filter_clipboard_indices(&entries, "missing"), Vec::<usize>::new());
+        assert_eq!(
+            filter_clipboard_indices(&entries, "missing"),
+            Vec::<usize>::new()
+        );
     }
 
     #[test]

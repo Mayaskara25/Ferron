@@ -149,7 +149,10 @@ mod tests {
     #[test]
     fn single_powered_on_and_off_adapters() {
         let mut on = ManagedObjects::new();
-        on.insert("/org/bluez/hci0".to_owned(), adapter(Some(Variant::Bool(true))));
+        on.insert(
+            "/org/bluez/hci0".to_owned(),
+            adapter(Some(Variant::Bool(true))),
+        );
         assert_eq!(select_adapter_state(&on), Ok(BluetoothAdapterState::On));
 
         let mut off = ManagedObjects::new();
@@ -170,7 +173,10 @@ mod tests {
         let mut device_only = ManagedObjects::new();
         let mut interfaces = HashMap::new();
         interfaces.insert("org.bluez.Device1".to_owned(), HashMap::new());
-        device_only.insert("/org/bluez/hci0/dev_AA_BB_CC_DD_EE_FF".to_owned(), interfaces);
+        device_only.insert(
+            "/org/bluez/hci0/dev_AA_BB_CC_DD_EE_FF".to_owned(),
+            interfaces,
+        );
 
         assert_eq!(
             select_adapter_state(&device_only),
@@ -197,7 +203,10 @@ mod tests {
                 BluetoothAdapterState::Off
             )))
         );
-        assert_eq!(select_adapter_state(&objects), Ok(BluetoothAdapterState::Off));
+        assert_eq!(
+            select_adapter_state(&objects),
+            Ok(BluetoothAdapterState::Off)
+        );
     }
 
     #[test]
@@ -208,7 +217,10 @@ mod tests {
             adapter(Some(Variant::Variant(Box::new(Variant::Bool(true))))),
         );
 
-        assert_eq!(select_adapter_state(&objects), Ok(BluetoothAdapterState::On));
+        assert_eq!(
+            select_adapter_state(&objects),
+            Ok(BluetoothAdapterState::On)
+        );
     }
 
     #[test]

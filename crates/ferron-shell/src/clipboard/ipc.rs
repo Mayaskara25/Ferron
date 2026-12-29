@@ -42,7 +42,10 @@ pub fn default_socket_path() -> PathBuf {
     if let Some(dir) = std::env::var_os("XDG_RUNTIME_DIR").filter(|v| !v.is_empty()) {
         PathBuf::from(dir).join("ferron-clipboard.sock")
     } else {
-        PathBuf::from(format!("/tmp/ferron-clipboard-{}.sock", users::get_current_uid()))
+        PathBuf::from(format!(
+            "/tmp/ferron-clipboard-{}.sock",
+            users::get_current_uid()
+        ))
     }
 }
 
@@ -81,8 +84,8 @@ pub fn read_request(stream: &mut UnixStream) -> io::Result<Option<Request>> {
 
 pub fn write_response(stream: &mut UnixStream, response: &Response) -> io::Result<()> {
     stream.set_write_timeout(Some(SERVER_WRITE_TIMEOUT))?;
-    let mut payload = serde_json::to_vec(response)
-        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+    let mut payload =
+        serde_json::to_vec(response).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
     payload.push(b'\n');
     stream.write_all(&payload)?;
     stream.flush()
@@ -220,8 +223,8 @@ impl ClipboardClient {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use super::super::store::ClipboardKind;
+    use super::*;
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::thread;
 
@@ -305,7 +308,10 @@ mod tests {
         ));
         let _ = fs::remove_dir_all(&dir);
         let mut store = ClipboardStore::load_or_new(dir.clone());
-        let id = store.insert_text("offline item", "text/plain").unwrap().unwrap();
+        let id = store
+            .insert_text("offline item", "text/plain")
+            .unwrap()
+            .unwrap();
 
         let client = ClipboardClient::with_paths(sock, Some(dir.clone()));
         let entries = client.list().unwrap();

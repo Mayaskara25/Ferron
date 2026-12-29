@@ -149,10 +149,7 @@ fn partition_networks(wifi: Option<&WifiInfo>) -> (Vec<MenuRow>, Vec<MenuRow>) {
     let connected_ssid = info.connected.as_ref().map(|c| c.ssid.as_str());
 
     if let Some(connected) = &info.connected {
-        let matching = info
-            .networks
-            .iter()
-            .find(|n| n.ssid == connected.ssid);
+        let matching = info.networks.iter().find(|n| n.ssid == connected.ssid);
         seen.push(MenuRow {
             ssid: connected.ssid.clone(),
             uuid: matching.and_then(|n| n.uuid.clone()),
@@ -328,17 +325,15 @@ pub fn draw_popup(
         Color::WHITE,
     );
     state.hits.push((
-        Rect::new(
-            OUTER_PAD + WIDTH - 64,
-            OUTER_PAD,
-            64,
-            HEADER_H,
-        ),
+        Rect::new(OUTER_PAD + WIDTH - 64, OUTER_PAD, 64, HEADER_H),
         Hit::ToggleWifi,
     ));
 
     y += px(HEADER_H);
-    cv.fill_rect(Rect::new(left_x, y, card.w - px(INNER_PAD_X * 2), 1), divider);
+    cv.fill_rect(
+        Rect::new(left_x, y, card.w - px(INNER_PAD_X * 2), 1),
+        divider,
+    );
     y += 1;
 
     let mut logical_y = OUTER_PAD + HEADER_H + 1;
@@ -393,7 +388,14 @@ pub fn draw_popup(
 
         if let Some(error) = &prompt.error {
             let err_text = fit(fonts, error, false, px(11).clamp(8, 36) as u16, field.w);
-            fonts.draw(cv, left_x, y + px(73), px(11).clamp(8, 36) as u16, red, &err_text);
+            fonts.draw(
+                cv,
+                left_x,
+                y + px(73),
+                px(11).clamp(8, 36) as u16,
+                red,
+                &err_text,
+            );
         }
 
         let btn_w = px(74);
@@ -402,7 +404,11 @@ pub fn draw_popup(
         let cancel_x = right_x - btn_w * 2 - px(8);
         let connect_x = right_x - btn_w;
 
-        cv.fill_rounded_rect(Rect::new(cancel_x, btn_y, btn_w, btn_h), 7.0 * scale, circle_off);
+        cv.fill_rounded_rect(
+            Rect::new(cancel_x, btn_y, btn_w, btn_h),
+            7.0 * scale,
+            circle_off,
+        );
         let cancel_tw = fonts.measure(label_px, "Cancel").0;
         fonts.draw(
             cv,
@@ -438,7 +444,10 @@ pub fn draw_popup(
         ));
 
         y += px(PROMPT_H);
-        cv.fill_rect(Rect::new(left_x, y, card.w - px(INNER_PAD_X * 2), 1), divider);
+        cv.fill_rect(
+            Rect::new(left_x, y, card.w - px(INNER_PAD_X * 2), 1),
+            divider,
+        );
         y += 1;
     } else if !wifi_on {
         fonts.draw(
@@ -450,7 +459,10 @@ pub fn draw_popup(
             "Wi-Fi is turned off",
         );
         y += px(STATUS_H);
-        cv.fill_rect(Rect::new(left_x, y, card.w - px(INNER_PAD_X * 2), 1), divider);
+        cv.fill_rect(
+            Rect::new(left_x, y, card.w - px(INNER_PAD_X * 2), 1),
+            divider,
+        );
         y += 1;
     } else {
         let (known, other) = partition_networks(wifi);
@@ -470,19 +482,8 @@ pub fn draw_popup(
 
             for row in known_slice {
                 draw_network_row(
-                    cv,
-                    fonts,
-                    svgs,
-                    left_x,
-                    right_x,
-                    y,
-                    row,
-                    text,
-                    muted,
-                    blue,
-                    circle_off,
-                    row_px,
-                    scale,
+                    cv, fonts, svgs, left_x, right_x, y, row, text, muted, blue, circle_off,
+                    row_px, scale,
                 );
                 let hit = if row.connected {
                     Hit::Disconnect {
@@ -497,15 +498,19 @@ pub fn draw_popup(
                         requires_password: row.requires_password,
                     }
                 };
-                state
-                    .hits
-                    .push((Rect::new(OUTER_PAD, logical_y, WIDTH - OUTER_PAD * 2, ROW_H), hit));
+                state.hits.push((
+                    Rect::new(OUTER_PAD, logical_y, WIDTH - OUTER_PAD * 2, ROW_H),
+                    hit,
+                ));
                 y += px(ROW_H);
                 logical_y += ROW_H;
             }
             y += px(6);
             logical_y += 6;
-            cv.fill_rect(Rect::new(left_x, y, card.w - px(INNER_PAD_X * 2), 1), divider);
+            cv.fill_rect(
+                Rect::new(left_x, y, card.w - px(INNER_PAD_X * 2), 1),
+                divider,
+            );
             y += 1;
             logical_y += 1;
         }
@@ -525,7 +530,15 @@ pub fn draw_popup(
             } else {
                 CHEVRON_RIGHT
             };
-            draw_tinted_svg(cv, svgs, chevron, right_x - px(12), y + px(12), px(12), muted);
+            draw_tinted_svg(
+                cv,
+                svgs,
+                chevron,
+                right_x - px(12),
+                y + px(12),
+                px(12),
+                muted,
+            );
             state.hits.push((
                 Rect::new(OUTER_PAD, logical_y, WIDTH - OUTER_PAD * 2, OTHER_HEADER_H),
                 Hit::ToggleOther,
@@ -536,19 +549,8 @@ pub fn draw_popup(
             if state.other_expanded {
                 for row in other.iter().take(MAX_OTHER) {
                     draw_network_row(
-                        cv,
-                        fonts,
-                        svgs,
-                        left_x,
-                        right_x,
-                        y,
-                        row,
-                        text,
-                        muted,
-                        blue,
-                        circle_off,
-                        row_px,
-                        scale,
+                        cv, fonts, svgs, left_x, right_x, y, row, text, muted, blue, circle_off,
+                        row_px, scale,
                     );
                     state.hits.push((
                         Rect::new(OUTER_PAD, logical_y, WIDTH - OUTER_PAD * 2, ROW_H),
@@ -564,7 +566,10 @@ pub fn draw_popup(
                 }
                 y += px(4);
             }
-            cv.fill_rect(Rect::new(left_x, y, card.w - px(INNER_PAD_X * 2), 1), divider);
+            cv.fill_rect(
+                Rect::new(left_x, y, card.w - px(INNER_PAD_X * 2), 1),
+                divider,
+            );
             y += 1;
         } else if known_slice.is_empty() {
             fonts.draw(
@@ -576,7 +581,10 @@ pub fn draw_popup(
                 "No networks found",
             );
             y += px(STATUS_H);
-            cv.fill_rect(Rect::new(left_x, y, card.w - px(INNER_PAD_X * 2), 1), divider);
+            cv.fill_rect(
+                Rect::new(left_x, y, card.w - px(INNER_PAD_X * 2), 1),
+                divider,
+            );
             y += 1;
         }
 
@@ -588,7 +596,14 @@ pub fn draw_popup(
                 px(11).clamp(8, 36) as u16,
                 card.w - px(INNER_PAD_X * 2),
             );
-            fonts.draw(cv, left_x, y + px(16), px(11).clamp(8, 36) as u16, muted, &line);
+            fonts.draw(
+                cv,
+                left_x,
+                y + px(16),
+                px(11).clamp(8, 36) as u16,
+                muted,
+                &line,
+            );
             y += px(24);
         }
     }
@@ -650,15 +665,7 @@ fn draw_network_row(
     let name_x = left_x + circle_sz + px(10);
     let max_name_w = (right_x - name_x - lock_reserve - px(6)).max(40);
     let label = fit(fonts, &row.ssid, row.connected, font_px, max_name_w);
-    fonts.draw_styled(
-        cv,
-        name_x,
-        cy + px(5),
-        row.connected,
-        font_px,
-        text,
-        &label,
-    );
+    fonts.draw_styled(cv, name_x, cy + px(5), row.connected, font_px, text, &label);
 
     if row.requires_password {
         let lock_sz = px(14);
@@ -749,9 +756,25 @@ mod tests {
         );
 
         assert!(pixels.iter().any(|&p| p != 0));
-        assert!(matches!(state.hit_at((WIDTH - 30) as f64, 24.0), Some(Hit::ToggleWifi)));
-        assert!(matches!(state.hit_at(100.0, (h - 20) as f64), Some(Hit::OpenSettings)));
-        assert!(state.hits.iter().any(|(_, h)| matches!(h, Hit::Disconnect { ssid, .. } if ssid == "HomeNet")));
-        assert!(state.hits.iter().any(|(_, h)| matches!(h, Hit::ToggleOther)));
+        assert!(matches!(
+            state.hit_at((WIDTH - 30) as f64, 24.0),
+            Some(Hit::ToggleWifi)
+        ));
+        assert!(matches!(
+            state.hit_at(100.0, (h - 20) as f64),
+            Some(Hit::OpenSettings)
+        ));
+        assert!(
+            state
+                .hits
+                .iter()
+                .any(|(_, h)| matches!(h, Hit::Disconnect { ssid, .. } if ssid == "HomeNet"))
+        );
+        assert!(
+            state
+                .hits
+                .iter()
+                .any(|(_, h)| matches!(h, Hit::ToggleOther))
+        );
     }
 }

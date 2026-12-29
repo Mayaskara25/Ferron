@@ -86,7 +86,8 @@ impl DockSettings {
 
             match key.trim() {
                 "show_desktop_files" => {
-                    settings.show_desktop_files = value.parse().map_err(|_| invalid_setting(line))?;
+                    settings.show_desktop_files =
+                        value.parse().map_err(|_| invalid_setting(line))?;
                 }
                 "auto_hide" => {
                     settings.auto_hide = value.parse().map_err(|_| invalid_setting(line))?;
@@ -251,7 +252,11 @@ mod tests {
     #[test]
     fn desktop_visibility_defaults_to_on() {
         assert!(DockSettings::parse("").unwrap().show_desktop_files);
-        assert!(!DockSettings::parse("show_desktop_files = false").unwrap().show_desktop_files);
+        assert!(
+            !DockSettings::parse("show_desktop_files = false")
+                .unwrap()
+                .show_desktop_files
+        );
     }
 
     #[test]

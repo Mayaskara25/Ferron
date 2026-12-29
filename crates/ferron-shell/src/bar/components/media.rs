@@ -1,7 +1,7 @@
 use std::{fs, io::Cursor, path::Path, sync::Arc, time::Duration};
 
-use ferron_services::services::media::model::MediaInfo;
 use calloop::channel::Sender;
+use ferron_services::services::media::model::MediaInfo;
 use image::{ImageReader, imageops::FilterType};
 use tokio::sync::mpsc::UnboundedReceiver;
 

@@ -1,6 +1,6 @@
 pub mod dbus;
-pub mod manager;
 mod focus;
+pub mod manager;
 
 pub use dbus::ApplicationsService;
 pub use manager::{ApplicationInfo, ApplicationManager};
