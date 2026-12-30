@@ -1,3 +1,6 @@
+#[path = "../../ferron-shell/src/agent_config.rs"]
+mod agent_config;
+
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
@@ -289,6 +292,7 @@ pub struct Ferron {
     /// Libinput guarantees that the lid switch starts in open state, and if it was closed during
     /// startup, libinput will immediately send a closed event.
     pub is_lid_closed: bool,
+    pub(crate) agent_displays_off: bool,
 
     /// Runtime toggle for touchpad disabled state (combined with config.touchpad.off).
     pub touchpad_disabled_by_toggle: bool,
@@ -863,6 +867,14 @@ impl State {
         debug!("laptop lid {}", if is_closed { "closed" } else { "opened" });
         self.ferron.is_lid_closed = is_closed;
         self.backend.on_output_config_changed(&mut self.ferron);
+        // Keep input events from waking external monitors while the lid is shut.
+        if is_closed && agent_config::path().is_file() {
+            self.ferron.agent_displays_off = true;
+            self.ferron.deactivate_monitors(&mut self.backend);
+        } else if self.ferron.agent_displays_off {
+            self.ferron.agent_displays_off = false;
+            self.ferron.activate_monitors(&mut self.backend);
+        }
     }
 
     fn refresh(&mut self) {
@@ -2896,6 +2908,7 @@ impl Ferron {
             blocker_cleared_rx,
             monitors_active: true,
             is_lid_closed: false,
+            agent_displays_off: false,
             touchpad_disabled_by_toggle: false,
 
             devices: HashSet::new(),
@@ -3444,7 +3457,7 @@ impl Ferron {
     }
 
     pub fn activate_monitors(&mut self, backend: &mut Backend) {
-        if self.monitors_active {
+        if self.monitors_active || self.agent_displays_off {
             return;
         }
 

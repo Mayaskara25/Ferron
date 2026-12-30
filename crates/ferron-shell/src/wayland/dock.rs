@@ -27,6 +27,7 @@ const PIN_MENU_WIDTH: i32 = 160;
 const PIN_MENU_HEIGHT: i32 = 36;
 
 pub(super) fn watch_settings(
+    agent: futures::channel::mpsc::UnboundedSender<bool>,
     tx: Sender<DockSettings>,
     catalog: Sender<Vec<ApplicationInfo>>,
     status: Sender<Vec<crate::bar::preferences::Item>>,
@@ -69,6 +70,8 @@ pub(super) fn watch_settings(
                 eprintln!("Ferron dock: could not watch settings directory: {error}");
                 return;
             }
+
+            let _ = agent.unbounded_send(crate::agent_config::path().is_file());
 
             // Listen for package-manager and per-user installs on the same
             // thread as the dock preferences. A fresh helper avoids stale GIO caches.
@@ -128,6 +131,9 @@ pub(super) fn watch_settings(
                     let Some(name) = event.name else {
                         continue;
                     };
+                    if name == crate::agent_config::FILE {
+                        let _ = agent.unbounded_send(crate::agent_config::path().is_file());
+                    }
                     if name == "widgets.json" {
                         if let Ok(config) = super::widget_settings::Widgets::load() {
                             let _ = widgets.send(config);

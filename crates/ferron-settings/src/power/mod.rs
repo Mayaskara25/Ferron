@@ -391,6 +391,12 @@ impl Power {
             }
         });
 
+        if is_laptop && crate::agent_config::path().is_file() {
+            ui.text("AI agent mode in Displays overrides lid suspend while the eye is visible.")
+                .text_sm()
+                .muted();
+        }
+
         if ui.button("Apply changes").disabled(custom).clicked() {
             match stasis_config::save_power(
                 self.suspend_minutes,

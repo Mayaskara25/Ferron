@@ -9,4 +9,5 @@ authors = ["Jeganathan"]
 
 [dependencies]
 cpui = "=0.4.3"
+image = { version = "0.25.10", default-features = false, features = ["png"] }
 resvg = { version = "0.45", default-features = false }

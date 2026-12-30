@@ -1,3 +1,5 @@
+use crate::agent_config;
+
 mod monitors;
 use crate::stasis_config;
 use cpui::{Style, Ui};
@@ -18,6 +20,7 @@ pub struct Display {
     screen: u32,
     media: bool,
     custom: bool,
+    agent: bool,
     message: String,
 }
 
@@ -29,6 +32,7 @@ impl Default for Display {
             screen: 10,
             media: true,
             custom: false,
+            agent: false,
             message: String::new(),
         };
         d.reload();
@@ -38,6 +42,7 @@ impl Default for Display {
 
 impl Display {
     pub fn reload(&mut self) {
+        self.agent = agent_config::path().is_file();
         self.monitors = Default::default();
         let loaded = stasis_config::load();
         self.custom = loaded.is_custom;
@@ -110,9 +115,7 @@ impl Display {
                         self.custom = true;
                         self.message = e.clone();
                     }
-                    ui.toast("Unable to apply settings")
-                        .description(e)
-                        .danger();
+                    ui.toast("Unable to apply settings").description(e).danger();
                 }
             }
         }
@@ -122,6 +125,44 @@ impl Display {
         if !self.message.is_empty() {
             ui.text(&self.message);
         }
+        ui.card().w_fill().gap(6).children(|ui| {
+            let before = self.agent;
+            ui.switch(&mut self.agent, "AI agent mode");
+            ui.text("Close the lid to turn off displays while agents and terminals keep running.")
+                .muted()
+                .text_sm();
+            ui.text(
+                "Ferron requests power saver and retries saved Wi-Fi networks with auto-connect.",
+            )
+            .muted()
+            .text_sm();
+            ui.text(
+                "Heavy tasks still drain the battery. Keep vents clear and use AC for long runs.",
+            )
+            .muted()
+            .text_sm();
+            ui.text("Applies immediately. Wait for the eye in the top bar before closing the lid.")
+                .muted()
+                .text_sm();
+            if custom && self.agent {
+                ui.text("Custom Stasis rules may still suspend this laptop.").text_sm();
+            }
+            if before != self.agent {
+                let path = agent_config::path();
+                let result = if self.agent {
+                    std::fs::create_dir_all(path.parent().unwrap())
+                        .and_then(|_| std::fs::write(path, b""))
+                } else {
+                    std::fs::remove_file(path)
+                };
+                if let Err(error) = result {
+                    self.agent = before;
+                    ui.toast("Could not change AI agent mode")
+                        .description(error.to_string())
+                        .danger();
+                }
+            }
+        });
     }
 }
 
@@ -141,6 +182,7 @@ fn sequential_timers() {
         screen: 1,
         media: true,
         custom: false,
+        agent: false,
         message: String::new(),
     };
     let text = settings.config();

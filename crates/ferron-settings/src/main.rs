@@ -1,3 +1,5 @@
+#[path = "../../ferron-shell/src/agent_config.rs"]
+mod agent_config;
 #[path="../../ferron-shell/src/extension.rs"]
 mod extension;
 mod market;

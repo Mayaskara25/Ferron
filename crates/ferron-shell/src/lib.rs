@@ -1,3 +1,5 @@
+mod agent;
+mod agent_config;
 mod extension;
 pub mod bar;
 pub mod clients;

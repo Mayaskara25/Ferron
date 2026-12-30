@@ -32,7 +32,10 @@ pub struct Layout<'a> {
     pub tray_count: usize,
 }
 
+pub(crate) static AGENT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 struct Slots {
+    eye: Rect,
     cpu: Rect,
     ram: Rect,
     codex: Rect,
@@ -48,6 +51,7 @@ impl Layout<'_> {
         let px = |n: i32| (n as f32 * scale).round() as i32;
         let hidden = Rect::new(0, 0, 0, h);
         let mut slots = Slots {
+            eye: hidden,
             cpu: hidden,
             ram: hidden,
             codex: hidden,
@@ -57,6 +61,10 @@ impl Layout<'_> {
             tray: vec![],
             left: w - px(12) - clock,
         };
+        if AGENT.load(std::sync::atomic::Ordering::Relaxed) {
+            slots.left -= px(34);
+            slots.eye = Rect::new(slots.left, (h - px(18)) / 2, px(18), px(18));
+        }
         let mut next = None;
         for &item in self.items.iter().rev() {
             let gap = match (item, next) {
@@ -439,6 +447,7 @@ pub fn draw(
         cpu,
         ram,
         codex,
+        eye,
         ..
     } = layout.bounds(cv.w, cv.h, clock_width, battery_width, scale);
 
@@ -460,6 +469,14 @@ pub fn draw(
         }
     }
 
+    const EYE: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+        <path d="M1.5 12Q12 -4 22.5 12Q12 28 1.5 12Z" fill="none" stroke="white" stroke-width="2"/>
+        <circle cx="12" cy="12" r="3.5" fill="white"/></svg>"#;
+    if eye.w > 0 {
+        if let Some(pixels) = svgs.get_or_render("agent-eye", EYE, eye.w as u32, eye.h as u32) {
+            cv.blit_premul(eye.x, eye.y, eye.w, eye.h, pixels);
+        }
+    }
     usage.cpu.draw(cv, fonts, cpu, "CPU");
     usage.ram.draw(cv, fonts, ram, "RAM");
     ferron_codex_topbar::draw_bar(&usage.codex.card, cv, svgs, codex);

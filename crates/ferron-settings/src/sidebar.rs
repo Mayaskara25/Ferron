@@ -96,7 +96,7 @@ fn matches_search(page: Page, label: &str, query: &str) -> bool {
             "secrets",
         ],
 
-        Page::Display => &["stasis", "monitor", "resolution", "brightness", "mirror", "rotation", "scale", "refresh rate", "arrange"],
+        Page::Display => &["aiagentmode", "lid", "stasis", "monitor", "resolution", "brightness", "mirror", "rotation", "scale", "refresh rate", "arrange"],
 
         Page::Bluetooth => &[
             "bluetooth",

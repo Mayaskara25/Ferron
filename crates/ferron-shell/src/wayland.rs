@@ -1276,7 +1276,9 @@ pub fn run(
     let (status_tx, status_rx) = channel::channel();
     let (widgets_tx, widgets_rx) = channel::channel();
     let (files_tx, files_rx) = channel::channel();
+    let (agent_tx, agent_rx) = channel::channel();
     dock::watch_settings(
+        crate::agent::start(agent_tx),
         dock_settings_tx,
         catalog_tx,
         status_tx,
@@ -1447,6 +1449,15 @@ pub fn run(
             }
         })
         .expect("failed to insert application catalog channel");
+
+    loop_handle
+        .insert_source(agent_rx, |event, _, app| {
+            if let ChannelEvent::Msg(active) = event {
+                topbar::AGENT.store(active, std::sync::atomic::Ordering::Relaxed);
+                app.mark_all_dirty();
+            }
+        })
+        .expect("failed to insert agent status channel");
 
     loop_handle
         .insert_source(status_rx, |event, _, app| {

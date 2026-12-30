@@ -5,16 +5,14 @@ use resvg::{
 };
 
 pub fn logo() -> Bitmap {
-    let svg = include_bytes!("../../../crates/ferron-themes/assets/icons/ferron.svg");
-    let tree = usvg::Tree::from_data(svg, &Default::default()).expect("Ferron logo");
-    let mut image = Pixmap::new(240, 240).unwrap();
-    resvg::render(&tree, Transform::from_scale(10., 10.), &mut image.as_mut());
-    let mut pixels = image.take();
-    // CPUI expects straight alpha. The Ferron glyph is white.
-    for pixel in pixels.chunks_exact_mut(4) {
-        pixel[..3].fill(255);
-    }
-    Bitmap::from_rgba(240, 240, pixels).unwrap()
+    let png = include_bytes!("../../../crates/ferron-themes/assets/icons/ferron.png");
+
+    let image = image::load_from_memory(png)
+        .expect("Failed to load Ferron logo")
+        .resize_exact(240, 240, image::imageops::FilterType::Lanczos3)
+        .to_rgba8();
+
+    Bitmap::from_rgba(240, 240, image.into_raw()).expect("Failed to create Ferron logo bitmap")
 }
 
 // Cache a single opaque background. The curves stay below the central controls.

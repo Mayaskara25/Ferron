@@ -756,8 +756,8 @@ impl Tty {
                 self.refresh_ipc_outputs(ferron);
 
                 ferron.notify_activity();
-                ferron.monitors_active = true;
-                self.set_monitors_active(true);
+                ferron.monitors_active = !ferron.agent_displays_off;
+                self.set_monitors_active(ferron.monitors_active);
                 ferron.queue_redraw_all();
             }
         }
