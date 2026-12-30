@@ -171,6 +171,12 @@ pub fn region_record_at(x: f64, y: f64) -> bool {
 pub fn cancel_record_at(x: f64, y: f64) -> bool {
     hit(x, y, 112, 146, 120, 36)
 }
+pub fn setup_copy_command_at(x: f64, y: f64) -> bool {
+    hit(x, y, 16, 72, 152, 68)
+}
+pub fn setup_recheck_at(x: f64, y: f64) -> bool {
+    hit(x, y, 176, 72, 152, 68)
+}
 
 /// Returns the brightness slider bounds in popup coordinates.
 pub fn brightness_slider_bounds(scale: f32) -> Rect {
@@ -352,30 +358,6 @@ pub fn draw_popup_with_audio(
         Color::rgba(24, 27, 33, 22)
     };
     let card = |x, y, w, h| Rect::new(px(x), px(y), px(w), px(h));
-    if state.record_options {
-        let title = "Screen Recording";
-        let font = px(16) as u16;
-        let left = (cv.w - fonts.measure_styled(true, font, title).0) / 2;
-        fonts.draw_styled(cv, left, px(34), true, font, text, title);
-        for (x, icon, label) in [
-            (16, FULL_SCREEN, "Full Screen"),
-            (176, SELECT_REGION, "Select Region"),
-        ] {
-            let rect = card(x, 50, 152, 94);
-            draw_control_card(cv, theme, rect, scale);
-            draw_tinted_svg(cv, svgs, icon, px(x + 59), px(63), px(34), text);
-            let font = px(14) as u16;
-            let left = rect.x + (rect.w - fonts.measure_styled(true, font, label).0) / 2;
-            fonts.draw_styled(cv, left, px(125), true, font, text, label);
-        }
-        let font = px(13) as u16;
-        let left = (cv.w - fonts.measure(font, "Cancel").0) / 2;
-        fonts.draw(cv, left, px(171), font, text, "Cancel");
-        return;
-    }
-    draw_control_card(cv, theme, card(12, 12, 156, 156), scale);
-    draw_control_card(cv, theme, card(176, 12, 156, 74), scale);
-    let bt = bluetooth_tile(state.bluetooth);
     let dim_icon = if dark {
         Color::rgba(255, 255, 255, 110)
     } else {
@@ -386,6 +368,82 @@ pub fn draw_popup_with_audio(
     } else {
         Color::rgba(24, 27, 33, 105)
     };
+    if state.record_options {
+        if state.recorder.is_none() {
+            let title = "Screen Recording Setup";
+            let font = px(16) as u16;
+            let left = (cv.w - fonts.measure_styled(true, font, title).0) / 2;
+            fonts.draw_styled(cv, left, px(32), true, font, text, title);
+
+            let subtitle = "Install wf-recorder or wl-screenrec.";
+            let sub_font = px(12) as u16;
+            let sub_left = (cv.w - fonts.measure(sub_font, subtitle).0) / 2;
+            fonts.draw(cv, sub_left, px(55), sub_font, muted, subtitle);
+
+            for (x, label, detail) in [
+                (16, "Copy Command", "wl-screenrec"),
+                (176, "Check Again", "After installing"),
+            ] {
+                let rect = card(x, 72, 152, 68);
+                draw_control_card(cv, theme, rect, scale);
+                let label_font = px(13) as u16;
+                let label_left =
+                    rect.x + (rect.w - fonts.measure_styled(true, label_font, label).0) / 2;
+                fonts.draw_styled(cv, label_left, px(102), true, label_font, text, label);
+
+                let detail_font = px(11) as u16;
+                let detail_left = rect.x + (rect.w - fonts.measure(detail_font, detail).0) / 2;
+                fonts.draw(cv, detail_left, px(122), detail_font, muted, detail);
+            }
+            let font = px(13) as u16;
+            let left = (cv.w - fonts.measure(font, "Cancel").0) / 2;
+            fonts.draw(cv, left, px(171), font, text, "Cancel");
+            return;
+        }
+        let title = "Screen Recording";
+        let font = px(16) as u16;
+        let left = (cv.w - fonts.measure_styled(true, font, title).0) / 2;
+        fonts.draw_styled(cv, left, px(34), true, font, text, title);
+        for (x, icon, label, dimmed, hint) in [
+            (16, FULL_SCREEN, "Full Screen", false, None),
+            (
+                176,
+                SELECT_REGION,
+                "Select Region",
+                !state.has_slurp,
+                (!state.has_slurp).then_some("Needs slurp"),
+            ),
+        ] {
+            let rect = card(x, 50, 152, 94);
+            draw_control_card(cv, theme, rect, scale);
+            let fg = if dimmed { dim_icon } else { text };
+            draw_tinted_svg(cv, svgs, icon, px(x + 59), px(61), px(34), fg);
+            let font = px(14) as u16;
+            let left = rect.x + (rect.w - fonts.measure_styled(true, font, label).0) / 2;
+            fonts.draw_styled(
+                cv,
+                left,
+                px(if hint.is_some() { 119 } else { 125 }),
+                true,
+                font,
+                fg,
+                label,
+            );
+            if let Some(hint) = hint {
+                let hint_font = px(11) as u16;
+                let hint_left = rect.x + (rect.w - fonts.measure(hint_font, hint).0) / 2;
+                fonts.draw(cv, hint_left, px(136), hint_font, dim_detail, hint);
+            }
+        }
+        let font = px(13) as u16;
+        let left = (cv.w - fonts.measure(font, "Cancel").0) / 2;
+        fonts.draw(cv, left, px(171), font, text, "Cancel");
+        return;
+    }
+    draw_control_card(cv, theme, card(12, 12, 156, 156), scale);
+    draw_control_card(cv, theme, card(176, 12, 156, 74), scale);
+    let bt = bluetooth_tile(state.bluetooth);
+    let recorder_missing = !state.recording && !state.stopping && state.recorder.is_none();
     let rows = [
         (
             12,
@@ -414,11 +472,13 @@ pub fn draw_popup_with_audio(
                 "Saving…"
             } else if state.recording {
                 "Stop recording"
+            } else if recorder_missing {
+                "Set up"
             } else {
                 "Choose area"
             },
             state.recording.then_some(red),
-            false,
+            recorder_missing,
         ),
         (
             176,
@@ -1117,6 +1177,44 @@ mod tests {
         assert!(cancel_record_at(172., 162.));
         assert!(!region_record_at(172., 97.));
         assert!(!full_screen_record_at(172., 97.));
+    }
+
+    #[test]
+    fn setup_prompt_buttons_are_separate() {
+        assert!(setup_copy_command_at(92., 106.));
+        assert!(setup_recheck_at(252., 106.));
+        assert!(cancel_record_at(172., 162.));
+        assert!(!setup_copy_command_at(172., 106.));
+        assert!(!setup_recheck_at(172., 106.));
+        assert!(!setup_copy_command_at(92., 162.));
+    }
+
+    #[test]
+    fn setup_prompt_renders_when_recorder_missing() {
+        let (w, h) = PICKER_SIZE;
+        for theme in ThemeKind::ALL {
+            let mut pixels = vec![0xff777777; (w * h) as usize];
+            let state = super::super::quick::State {
+                record_options: true,
+                recorder: None,
+                ..Default::default()
+            };
+            draw_popup(
+                &mut Canvas::new(&mut pixels, w, h),
+                &mut Fonts::new(),
+                &mut SvgCache::default(),
+                theme,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                state,
+                1.,
+            );
+            assert_ne!(pixels[(h * w / 2 + w / 2) as usize], 0xff777777);
+        }
     }
 
     #[test]

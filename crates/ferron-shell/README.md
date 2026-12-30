@@ -42,14 +42,22 @@ from the repository root on a session bus.
 
 ## Screen recording
 
-Install [wl-screenrec](https://github.com/rosalyntg/wl-screenrec) and `slurp`
-on the shell service's PATH. The tested recorder revision is
-`cd5d5a9f75369c48f22cc17f7f531f5ebf9a634c`. Building from source requires Rust,
-Clang, pkg-config and the FFmpeg development libraries.
+Ferron automatically detects either [wl-screenrec](https://github.com/rosalyntg/wl-screenrec)
+(preferred) or `wf-recorder` on `~/.local/bin` or `PATH`, and uses `slurp` for
+region selection. If neither recorder is installed, the Control Center tile
+displays **Set up** and opens a setup prompt with **Copy Command** and **Check
+Again** so recording can be configured without restarting the shell.
+
+The tested `wl-screenrec` revision is `cd5d5a9f75369c48f22cc17f7f531f5ebf9a634c`
+(building from source requires Rust, Clang, pkg-config and the FFmpeg
+development libraries):
 
 ```sh
 cargo install --locked --git https://github.com/rosalyntg/wl-screenrec.git --rev cd5d5a9f75369c48f22cc17f7f531f5ebf9a634c --root "$HOME/.local" wl-screenrec
 ```
+
+Alternatively, install `wf-recorder` and `slurp` from your distribution's
+package manager.
 
 Select **Screen Record** to open the centered picker. Choose **Full Screen** to record that display or
 **Select Region** to drag a capture area with `slurp`. Press Escape to cancel

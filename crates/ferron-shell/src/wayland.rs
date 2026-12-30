@@ -2465,6 +2465,18 @@ impl PointerHandler for ShellApp {
                         } => {
                             let (x, y) = event.position;
                             if self.quick.state.record_options {
+                                if self.quick.state.recorder.is_none() {
+                                    if settings::setup_copy_command_at(x, y) {
+                                        self.quick.copy_setup_command();
+                                        self.close_popup();
+                                    } else if settings::setup_recheck_at(x, y) {
+                                        self.quick.refresh_recorder();
+                                        self.mark_all_dirty();
+                                    } else if settings::cancel_record_at(x, y) {
+                                        self.close_popup();
+                                    }
+                                    continue;
+                                }
                                 let target = if settings::full_screen_record_at(x, y) {
                                     let output = self
                                         .popup
