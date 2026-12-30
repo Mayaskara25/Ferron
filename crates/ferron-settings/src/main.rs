@@ -121,6 +121,7 @@ impl App for Settings {
                     Page::Bluetooth => self.bluetooth.leave(),
                     Page::Ethernet => self.ethernet.leave(),
                     Page::Power => self.power.leave(),
+                    Page::Sound => self.sound.leave(),
                     Page::Credentials => self.credentials.leave(),
                     Page::KeyboardShortcuts => self.keybinds.leave(),
                     _ => {}
@@ -252,6 +253,7 @@ fn main() -> Result<(), cpui::Error> {
         Some("--credentials") => Page::Credentials,
         Some("--wallpaper") => Page::Wallpaper,
         Some("--display") => Page::Display,
+        Some("--sound" | "--audio") => Page::Sound,
         Some("--appearance") => Page::Appearance,
         Some("--users" | "--accounts") => Page::Users,
         Some("--keybinds" | "--keyboard-shortcuts") => Page::KeyboardShortcuts,
