@@ -239,7 +239,7 @@ impl ShellApp {
             .and_then(|o| o.logical_size)
             .map_or(700, |(_, h)| h - bar.h - 84)
             .clamp(154, 1100);
-        let w = bar.w.min(weather::WIDTH + 28);
+        let w = bar.w.min(weather::WIDTH + 28 + SCRIM_FADE_LEFT);
         let x = bar.w - w;
         self.show_popup(id, 0, PopupKind::Center, (w, height), x, 1.);
         self.center = Center {
@@ -422,9 +422,12 @@ impl Center {
         let px = |n: i32| (n as f32 * s).round() as i32;
         let w = (cv.w as f32 / s).round() as i32;
         let h = (cv.h as f32 / s).round() as i32;
+        let pad_left = (w - (weather::WIDTH + 28)).max(0);
         let slide = progress(self.slide);
-        let x = 14 + ((if self.closing { slide } else { 1. - slide }) * w as f32).round() as i32;
-        let width = w - 28;
+        let x = pad_left
+            + 14
+            + ((if self.closing { slide } else { 1. - slide }) * w as f32).round() as i32;
+        let width = w - pad_left - 28;
         let dark = theme == ThemeKind::Black;
         let fg = if dark {
             Color::WHITE
@@ -520,13 +523,21 @@ impl Center {
         let bottom = HEADER + history_height - self.scroll;
         if cv.glass_backdrop == ferron_ui::GlassBackdrop::Window {
             let content_bottom = (bottom + height + footer).clamp(HEADER + 76, h);
+            let scrim_tint = if dark {
+                Color::rgba(14, 16, 22, 130)
+            } else {
+                Color::rgba(244, 247, 253, 164)
+            };
+            let scrim_left = (x - SCRIM_FADE_LEFT - 14).max(0);
+            let scrim_bottom = (content_bottom + 44).min(h);
             draw_feathered_scrim(
                 cv,
-                px((x - 28).max(0)),
-                px((content_bottom + 28).min(h)),
-                px(48),
-                if content_bottom + 28 < h { px(64) } else { 0 },
-                panel,
+                px(scrim_left),
+                px(scrim_bottom),
+                px(12),
+                px(SCRIM_FADE_LEFT),
+                if scrim_bottom < h { px(80) } else { 0 },
+                scrim_tint,
             );
         }
         if show_footer {
@@ -879,18 +890,21 @@ impl Center {
     }
 }
 
+const SCRIM_FADE_LEFT: i32 = 64;
+
 fn smoothstep(t: f32) -> f32 {
     let t = t.clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
 }
 
 /// Draws a borderless, content-sized frosted scrim that feathers smoothly to
-/// transparent along its left edge and (when not reaching the screen bottom)
-/// along its bottom edge.
+/// transparent along its top, left, and (when not reaching the screen bottom)
+/// bottom edges.
 fn draw_feathered_scrim(
     cv: &mut Canvas<'_>,
     left: i32,
     bottom: i32,
+    fade_top: i32,
     fade_left: i32,
     fade_bottom: i32,
     tint: Color,
@@ -902,10 +916,14 @@ fn draw_feathered_scrim(
     }
 
     let blur_x = (x0 + fade_left / 2).min(cv.w);
-    let blur_y1 = (y1 - fade_bottom / 2).max(0);
-    if blur_x < cv.w && blur_y1 > 0 {
-        let radius = (24.0 * cv.scale.max(1.0)).round();
-        cv.add_blur_rounded_rect(Rect::new(blur_x, 0, cv.w - blur_x, blur_y1), radius);
+    let blur_y0 = (fade_top / 2).min(y1);
+    let blur_y1 = (y1 - fade_bottom / 2).max(blur_y0);
+    if blur_x < cv.w && blur_y1 > blur_y0 {
+        let radius = (32.0 * cv.scale.max(1.0)).round();
+        cv.add_blur_rounded_rect(
+            Rect::new(blur_x, blur_y0, cv.w - blur_x, blur_y1 - blur_y0),
+            radius,
+        );
     }
 
     let r = tint.r() as f32;
@@ -915,12 +933,18 @@ fn draw_feathered_scrim(
     let w = cv.w as usize;
 
     for y in 0..y1 {
+        let ft = if fade_top > 0 && y < fade_top {
+            smoothstep(y as f32 / fade_top as f32)
+        } else {
+            1.0
+        };
         let fy = if fade_bottom > 0 && y > y1 - fade_bottom {
             smoothstep((y1 - y) as f32 / fade_bottom as f32)
         } else {
             1.0
         };
-        if fy <= 0.0 {
+        let v = ft * fy;
+        if v <= 0.0 {
             continue;
         }
         let row = y as usize * w;
@@ -930,7 +954,7 @@ fn draw_feathered_scrim(
             } else {
                 1.0
             };
-            let a = (peak_a * fx * fy).round() as u32;
+            let a = (peak_a * fx * v).round() as u32;
             if a == 0 {
                 continue;
             }
@@ -1205,17 +1229,17 @@ mod tests {
         let (w, h) = (320, 400);
         let mut buf = vec![0u32; (w * h) as usize];
         let mut cv = Canvas::new(&mut buf, w, h);
-        draw_feathered_scrim(&mut cv, 40, 260, 48, 64, Color::rgba(12, 14, 18, 200));
+        draw_feathered_scrim(&mut cv, 40, 260, 12, 64, 80, Color::rgba(14, 16, 22, 130));
         assert!(!cv.blur_rects.is_empty());
 
         assert_eq!(cv.buf[(100 * w + 10) as usize] >> 24, 0);
         assert_eq!(cv.buf[(320 * w + 280) as usize] >> 24, 0);
 
         let interior_a = cv.buf[(100 * w + 280) as usize] >> 24;
-        assert_eq!(interior_a, 200);
+        assert_eq!(interior_a, 130);
 
-        let left_mid_a = cv.buf[(100 * w + 64) as usize] >> 24;
-        let bottom_mid_a = cv.buf[(228 * w + 280) as usize] >> 24;
+        let left_mid_a = cv.buf[(100 * w + 72) as usize] >> 24;
+        let bottom_mid_a = cv.buf[(220 * w + 280) as usize] >> 24;
         assert!(left_mid_a > 0 && left_mid_a < interior_a);
         assert!(bottom_mid_a > 0 && bottom_mid_a < interior_a);
     }
