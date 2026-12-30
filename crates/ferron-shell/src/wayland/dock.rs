@@ -27,6 +27,7 @@ const PIN_MENU_WIDTH: i32 = 160;
 const PIN_MENU_HEIGHT: i32 = 36;
 
 pub(super) fn watch_settings(
+    wallpaper: std::sync::mpsc::Sender<super::wallpaper::Request>,
     agent: futures::channel::mpsc::UnboundedSender<bool>,
     tx: Sender<DockSettings>,
     catalog: Sender<Vec<ApplicationInfo>>,
@@ -71,6 +72,7 @@ pub(super) fn watch_settings(
                 return;
             }
 
+            let _ = wallpaper.send(super::wallpaper::Request::Reload);
             let _ = agent.unbounded_send(crate::agent_config::path().is_file());
 
             // Listen for package-manager and per-user installs on the same
@@ -131,6 +133,9 @@ pub(super) fn watch_settings(
                     let Some(name) = event.name else {
                         continue;
                     };
+                    if name == "settings.toml" {
+                        let _ = wallpaper.send(super::wallpaper::Request::Reload);
+                    }
                     if name == crate::agent_config::FILE {
                         let _ = agent.unbounded_send(crate::agent_config::path().is_file());
                     }

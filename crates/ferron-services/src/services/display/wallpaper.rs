@@ -361,6 +361,7 @@ pub fn cover_crop_rect(src_w: u32, src_h: u32, dst_w: u32, dst_h: u32) -> (u32, 
 
 /// Renders `image` (or a subtle theme fallback color when `None`) directly into an opaque
 /// ARGB8888 `wl_shm` buffer using bilinear cover sampling without intermediate image copies.
+/// A shorter buffer renders just the top rows using the full output crop.
 pub fn render_into_argb(
     buf: &mut [u32],
     dst_w: i32,
@@ -391,6 +392,7 @@ pub fn render_into_argb(
     let sx_scale = cw as f64 / w as f64;
     let sy_scale = ch as f64 / h as f64;
 
+    let h = (buf.len() / w as usize).min(h as usize) as u32;
     if let Some(rgb) = img.as_rgb8() {
         let raw = rgb.as_raw();
         let stride = src_w as usize * 3;

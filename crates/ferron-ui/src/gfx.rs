@@ -92,10 +92,16 @@ impl Rect {
 
 #[derive(Default)]
 pub struct SvgCache {
+    mask: bool,
     entries: HashMap<(&'static str, u32, u32), Vec<u32>>,
 }
 
 impl SvgCache {
+    /// Cache smooth white alpha masks for small monochrome icons.
+    pub fn icon_masks() -> Self {
+        Self { mask: true, ..Self::default() }
+    }
+
     pub fn get_or_render(
         &mut self,
         key: &'static str,
@@ -108,7 +114,23 @@ impl SvgCache {
         }
         let cache_key = (key, w, h);
         if !self.entries.contains_key(&cache_key) {
-            let pixels = render_svg_argb_premul(svg, w, h)?;
+            let pixels = if self.mask {
+                let width = w.checked_mul(4)?;
+                let large = render_svg_argb_premul(svg, width, h.checked_mul(4)?)?;
+                let mut mask = Vec::with_capacity(large.len() / 16);
+                for rows in large.chunks_exact(width as usize * 4) {
+                    for x in (0..width as usize).step_by(4) {
+                        let mut alpha = 0;
+                        for row in rows.chunks_exact(width as usize) {
+                            alpha += row[x..x+4].iter().map(|p| p >> 24).sum::<u32>();
+                        }
+                        mask.push(((alpha + 8) / 16) * 0x01010101);
+                    }
+                }
+                mask
+            } else {
+                render_svg_argb_premul(svg, w, h)?
+            };
             self.entries.insert(cache_key, pixels);
         }
         self.entries.get(&cache_key).map(|v| v.as_slice())

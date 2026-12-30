@@ -6,6 +6,7 @@ mod dock;
 mod dock_settings;
 mod mirror;
 mod osd;
+mod wallpaper;
 mod weather;
 #[path = "../../ferron-settings/src/widget_settings.rs"]
 mod widget_settings;
@@ -83,6 +84,8 @@ enum ScaleTarget {
 }
 
 pub struct BarSurface {
+    sampled: Option<wallpaper::Size>,
+    black_icons: bool,
     dock: dock::Dock,
     pub output: wl_output::WlOutput,
     pub layer: LayerSurface,
@@ -142,6 +145,8 @@ enum SliderDrag {
 }
 
 pub struct ShellApp {
+    wallpaper: std::sync::mpsc::Sender<wallpaper::Request>,
+    bar_icons: SvgCache,
     center: center::Center,
     widgets: widget_settings::Widgets,
     weather: weather::Weather,
@@ -216,6 +221,7 @@ impl ShellApp {
             }
             self.desktop_widgets.retain(|(output, _), _| *output != id);
             self.file_layers.remove(&id);
+            let _ = self.wallpaper.send(wallpaper::Request::Remove(id));
             if let Some(b) = self.bars.remove(&id) {
                 if let Some(fx) = b.fx {
                     fx.destroy();
@@ -282,6 +288,8 @@ impl ShellApp {
             self.bars.insert(
                 id,
                 BarSurface {
+                    sampled: None,
+                    black_icons: false,
                     dock,
                     output,
                     layer,
@@ -923,6 +931,14 @@ impl ShellApp {
         }
         let pw = ((bar.w as f64) * scale).round().max(1.0) as i32;
         let ph = ((bar.h as f64) * scale).round().max(1.0) as i32;
+        if let Some((_, height)) = self.outputs.info(&bar.output).and_then(|o| o.logical_size) {
+            let height = (height as f64 * scale).round() as i32;
+            let size = wallpaper::Size { width: pw, height, rows: ph };
+            if height >= ph && bar.sampled != Some(size) {
+                bar.sampled = Some(size);
+                let _ = self.wallpaper.send(wallpaper::Request::Resize(id, size));
+            }
+        }
         let need = (pw * ph * 4) as usize;
 
         if bar.pool.as_ref().is_none_or(|p| p.len() < need) {
@@ -961,7 +977,7 @@ impl ShellApp {
             topbar::draw(
                 &mut cv,
                 &mut self.fonts,
-                &mut self.svgs,
+                &mut self.bar_icons,
                 self.wifi.as_ref(),
                 self.ethernet,
                 self.battery.as_ref(),
@@ -973,6 +989,7 @@ impl ShellApp {
                 scale as f32,
                 self.bar_hovered,
                 self.quick.state.recording,
+                bar.black_icons,
             );
             std::mem::take(&mut cv.blur_rects)
         };
@@ -1277,7 +1294,10 @@ pub fn run(
     let (widgets_tx, widgets_rx) = channel::channel();
     let (files_tx, files_rx) = channel::channel();
     let (agent_tx, agent_rx) = channel::channel();
+    let (contrast_tx, contrast_rx) = channel::channel();
+    let wallpaper = wallpaper::start(contrast_tx);
     dock::watch_settings(
+        wallpaper.clone(),
         crate::agent::start(agent_tx),
         dock_settings_tx,
         catalog_tx,
@@ -1287,6 +1307,8 @@ pub fn run(
     );
     let audio_state = AudioBackend::get().ok();
     let mut app = ShellApp {
+        wallpaper,
+        bar_icons: SvgCache::icon_masks(),
         center: center::Center::default(),
         widgets: widget_settings::Widgets::load().unwrap_or_default(),
         weather: Default::default(),
@@ -1449,6 +1471,19 @@ pub fn run(
             }
         })
         .expect("failed to insert application catalog channel");
+
+    loop_handle
+        .insert_source(contrast_rx, |event, _, app| {
+            if let ChannelEvent::Msg((id, size, black)) = event
+                && let Some(bar) = app.bars.get_mut(&id)
+                && bar.sampled == Some(size)
+                && bar.black_icons != black
+            {
+                bar.black_icons = black;
+                bar.dirty = true;
+            }
+        })
+        .expect("failed to insert wallpaper contrast channel");
 
     loop_handle
         .insert_source(agent_rx, |event, _, app| {
@@ -1790,6 +1825,7 @@ impl OutputHandler for ShellApp {
     }
     fn update_output(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_output::WlOutput) {
         self.sync_outputs();
+        self.mark_all_dirty();
     }
     fn output_destroyed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_output::WlOutput) {
         self.sync_outputs();

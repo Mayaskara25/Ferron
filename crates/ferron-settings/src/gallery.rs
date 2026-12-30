@@ -12,8 +12,37 @@ pub struct Gallery {
     config: Option<WallpaperConfig>,
     thumbnails: HashMap<PathBuf, Option<Bitmap>>,
     loading: Vec<Receiver<Thumbnail>>,
+    bundled: Vec<PathBuf>,
     system: Vec<PathBuf>,
     error: String,
+}
+
+// Wallpaper and lock-screen services consume persistent paths, including
+// when the installed settings binary has no access to its source tree.
+const BUNDLED: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/wallpapers.rs"));
+
+fn bundled_wallpapers() -> std::io::Result<Vec<PathBuf>> {
+    let root = std::env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))
+        .ok_or_else(|| std::io::Error::other("No user data directory"))?;
+    install_wallpapers(&root.join("ferron/wallpapers/bundled"))
+}
+
+fn install_wallpapers(dir: &Path) -> std::io::Result<Vec<PathBuf>> {
+    std::fs::create_dir_all(dir)?;
+    let dir = dir.canonicalize()?;
+    let mut paths = Vec::new();
+    for &(name, bytes) in BUNDLED {
+        let path = dir.join(name);
+        if std::fs::read(&path).as_deref().ok() != Some(bytes) {
+            let tmp = dir.join(format!(".wallpaper-{}.tmp", std::process::id()));
+            std::fs::write(&tmp, bytes)?;
+            std::fs::rename(tmp, &path)?;
+        }
+        paths.push(path);
+    }
+    Ok(paths)
 }
 
 // Each installed wallpaper pack can ship a light and dark version at
@@ -70,7 +99,8 @@ fn label(path: &Path) -> String {
     path.file_stem()
         .unwrap_or_default()
         .to_string_lossy()
-        .into_owned()
+        .trim()
+        .to_owned()
 }
 
 fn thumbnail(path: &Path) -> Option<Bitmap> {
@@ -128,8 +158,18 @@ impl Gallery {
                     return;
                 }
             };
+            self.bundled = bundled_wallpapers().unwrap_or_else(|err| {
+                self.error = format!("Could not load Ferron wallpapers ({err})");
+                Vec::new()
+            });
             self.system = system_wallpapers();
-            let mut paths = cfg.wallpapers.clone();
+            let mut paths = self.bundled.clone();
+            paths.extend(
+                cfg.wallpapers
+                    .iter()
+                    .filter(|p| !self.bundled.contains(p) && !self.system.contains(p))
+                    .cloned(),
+            );
             paths.extend(self.system.iter().cloned());
             self.load(ui, paths);
             self.config = Some(cfg);
@@ -209,18 +249,19 @@ impl Gallery {
         let mut apply = None;
         let mut remove = None;
         for (title, paths) in [
-            ("Wallpapers", self.system.clone()),
+            ("Ferron wallpapers", self.bundled.clone()),
+            ("System wallpapers", self.system.clone()),
             (
                 "Your Photos",
                 config
                     .wallpapers
                     .iter()
-                    .filter(|p| !self.system.contains(p))
+                    .filter(|p| !self.bundled.contains(p) && !self.system.contains(p))
                     .cloned()
                     .collect(),
             ),
         ] {
-            if paths.is_empty() && title == "Wallpapers" {
+            if paths.is_empty() && title != "Your Photos" {
                 continue;
             }
             ui.container(Style::row().w_fill().items_center())
@@ -309,6 +350,20 @@ mod tests {
     use super::*;
     use cpui::{Context, Offscreen, Theme};
     #[test]
+    fn bundled_images_are_available_after_install() {
+        let dir = std::env::temp_dir().join(format!("ferron-wallpapers-{}", std::process::id()));
+        let paths = install_wallpapers(&dir).unwrap();
+        assert!(!paths.is_empty());
+        assert_eq!(paths, install_wallpapers(&dir).unwrap());
+        for path in paths {
+            assert!(image::image_dimensions(&path).is_ok());
+            assert_eq!(label(&path), label(&path).trim());
+            std::fs::remove_file(path).unwrap();
+        }
+        std::fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
     fn settings_pages() {
         let mut app = crate::Settings::default();
         let sample = PathBuf::from("Example.jpg");
@@ -334,7 +389,13 @@ mod tests {
         }
         let mut renderer = Offscreen::new_transparent(920., 640., 1.).unwrap();
         let mut ctx = Context::new(Theme::dark());
-        for page in [Page::Wallpaper, Page::Display, Page::Credentials, Page::TopBar, Page::Widgets] {
+        for page in [
+            Page::Wallpaper,
+            Page::Display,
+            Page::Credentials,
+            Page::TopBar,
+            Page::Widgets,
+        ] {
             app.page = page;
             for _ in 0..3 {
                 ctx.frame(&mut renderer, &mut app);

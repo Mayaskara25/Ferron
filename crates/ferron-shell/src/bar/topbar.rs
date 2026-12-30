@@ -359,8 +359,9 @@ pub fn draw(
     scale: f32,
     hovered: HoverTarget,
     recording: bool,
+    black: bool,
 ) {
-    cv.transparent_blur(Rect::new(0, 0, cv.w, cv.h), 0.0, Color::rgba(0, 0, 0, 18));
+    cv.transparent_blur(Rect::new(0, 0, cv.w, cv.h), 0.0, Color::TRANSPARENT);
 
     let padding = (12.0 * scale).round() as i32;
     let logo_sz = (16.0 * scale).round().max(1.0) as i32;
@@ -543,6 +544,9 @@ pub fn draw(
     if settings_bounds.w > 0 {
         settings::draw(cv, svgs, settings_right, cv.h, scale);
     }
+    // Extensions may draw their own colors directly. Tint only the bar frame,
+    // leaving shared SVGs, popup buffers and the recording indicator intact.
+    tint_foreground(cv.buf, black);
     if recording {
         let settings_right = if settings_bounds.w > 0 {
             settings_right
@@ -563,6 +567,16 @@ pub fn draw(
     }
 }
 
+fn tint_foreground(pixels: &mut [u32], black: bool) {
+    let ink = if black { 0 } else { 0x010101 };
+    for pixel in pixels {
+        // Premultiplied foreground over the original translucent black bar tint.
+        let coverage = *pixel >> 24;
+        let alpha = coverage + 18 * (255 - coverage) / 255;
+        *pixel = (alpha << 24) | (coverage * ink);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -570,6 +584,31 @@ mod tests {
         Layout {
             items: &super::super::preferences::DEFAULT,
             tray_count,
+        }
+    }
+
+    #[test]
+    fn icons_and_extensions_share_coverage_in_both_colors() {
+        let mut pixels = [0, 0xff000000, 0xff00ff00, 0x80008000, 0xffffffff];
+        let mut dark = pixels;
+        tint_foreground(&mut dark, true);
+        assert_eq!(dark, [0x12000000, 0xff000000, 0xff000000, 0x88000000, 0xff000000]);
+        tint_foreground(&mut pixels, false);
+        assert_eq!(pixels, [0x12000000, 0xffffffff, 0xffffffff, 0x88808080, 0xffffffff]);
+    }
+
+    #[test]
+    fn small_svg_preserves_partial_edge_coverage() {
+        let mut cache = SvgCache::icon_masks();
+        let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><circle cx="4" cy="4" r="3.4"/></svg>"#;
+        let mut pixels = cache.get_or_render("circle",svg,8,8).unwrap().to_vec();
+        let mut white = pixels.clone();
+        tint_foreground(&mut pixels, true);
+        tint_foreground(&mut white, false);
+        assert!(pixels.iter().any(|p| (19..255).contains(&(p >> 24))));
+        for (black, light) in pixels.iter().zip(white) {
+            assert_eq!(black >> 24, light >> 24);
+            assert_eq!(black & 0xffffff, 0);
         }
     }
 

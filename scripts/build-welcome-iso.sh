@@ -15,6 +15,14 @@ if ! command -v magick >/dev/null; then
     echo "Install ImageMagick to prepare the BIOS boot splash." >&2
     exit 1
 fi
+output="${FERRON_ISO_OUT:-$HOME/Ferron-ISO}"
+mkdir -p "$output"
+output=$(realpath "$output")
+if [[ ! -w "$output" || ! -x "$output" ]]; then
+    echo "Choose a writable directory with FERRON_ISO_OUT." >&2
+    exit 1
+fi
+
 project=os/ferron-installer
 cargo_cmd=(cargo)
 if command -v rtk >/dev/null; then cargo_cmd=(rtk cargo); fi
@@ -27,22 +35,32 @@ splash=os/archiso/syslinux/splash.png
 install -m644 "$splash" "$stage/profile/grub/splash.png"
 magick "$splash" -resize '640x480!' -strip "PNG24:$stage/profile/syslinux/splash.png"
 install -Dm755 "$project/target/release/ferron-installer" "$stage/profile/airootfs/usr/local/bin/ferron-installer"
-output="${FERRON_ISO_OUT:-$HOME/Ferron-ISO}"
-mkdir -p "$output"
-output=$(realpath "$output")
+mkdir "$stage/out"
 if command -v mkarchiso >/dev/null; then
     work=$(sudo mktemp -d /var/tmp/ferron-iso.XXXXXXXX)
-    sudo mkarchiso -v -r -w "$work" -o "$output" "$stage/profile"
+    sudo mkarchiso -v -r -w "$work" -o "$stage/out" "$stage/profile"
 else
     # Only mount temporary copies. The privileged Arch container runs mkarchiso,
     # never Cargo, and does not need a bind mount of the checkout or home directory.
-    mkdir "$stage/out"
+
     sudo podman run --rm --privileged \
         -v "$stage/profile:/profile:ro" -v "$stage/out:/out:rw" \
         docker.io/library/archlinux:base bash -euc '
             pacman -Syu --needed --noconfirm archiso grub
             mkarchiso -v -w /work -o /out /profile
         '
-    cp "$stage"/out/*.iso "$output/"
 fi
+
+# Keep the completed build if publishing fails. Rename on the destination
+# filesystem so a previous ISO stays intact until the new copy is ready.
+trap 'echo "ISO retained in $stage/out" >&2' EXIT
+pending=$(mktemp -d "$output/.ferron-iso.XXXXXXXX")
+trap 'rm -rf -- "$pending"; echo "ISO retained in $stage/out" >&2' EXIT
+for iso in "$stage"/out/*.iso; do
+    name=${iso##*/}
+    install -m644 -- "$iso" "$pending/$name"
+    mv -fT -- "$pending/$name" "$output/$name"
+done
+rmdir -- "$pending"
+trap 'rm -rf -- "$stage"' EXIT
 printf 'Open the ISO in virt-manager from %s\n' "$output"
