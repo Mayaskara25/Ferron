@@ -8,14 +8,14 @@ Run these commands from the Ferron repository root. This standalone CPUI workspa
 rtk cargo run --locked --manifest-path os/ferron-installer/Cargo.toml
 ```
 
-Add `-- --fullscreen` for kiosk sizing. The language selector updates the welcome text. Both choices show a preview notice. No installer backend or live Ferron desktop is started.
+Add `-- --fullscreen` for kiosk sizing. Select **Install Ferron OS** to preview English keyboard layouts. The choice stays in memory and does not change the system keyboard or write to disk.
 
 ## Create an x86_64 ISO
 
-Use an Arch builder with archiso, or a Fedora builder with Podman. Install Rust, a C compiler, pkg-config and the fontconfig, Wayland and xkbcommon development packages. On Fedora:
+Use an Arch builder with archiso and grub, or a Fedora builder with Podman. Install ImageMagick 7, Rust, a C compiler, pkg-config and the fontconfig, Wayland and xkbcommon development packages. On Fedora:
 
 ```sh
-sudo dnf install podman gcc pkgconf-pkg-config fontconfig-devel wayland-devel libxkbcommon-devel
+sudo dnf install ImageMagick podman gcc pkgconf-pkg-config fontconfig-devel wayland-devel libxkbcommon-devel
 ./scripts/build-welcome-iso.sh
 ```
 
@@ -26,7 +26,7 @@ Run the script as a normal user. Cargo builds on the host. On Fedora the packagi
 1. Connect to QEMU/KVM and choose **Create a new virtual machine → Local install media (ISO image or CDROM)**.
 2. Browse to the generated ISO. If the system connection cannot read your home directory, import the ISO into the default libvirt storage pool. Select Arch Linux manually if detection fails.
 3. Allocate 2 CPUs and 4096 MiB of memory. Disable VM storage for this preview. Select **Customize configuration before install**.
-4. Use **Video → Virtio** with 3D disabled. Keep the CD-ROM first in Boot Options. BIOS or UEFI without Secure Boot works with the profile. Start the VM and select **Ferron OS Welcome**.
-5. Change language, open each preview notice, then go back. Power off the VM when finished.
+4. Use **Video → Virtio** with 3D disabled. Keep the CD-ROM first in Boot Options. BIOS or UEFI without Secure Boot works with the profile. Start the VM and select **Ferron OS**.
+5. Check the splash in both UEFI (GRUB) and BIOS (Syslinux). Choose **Install Ferron OS**, select a layout, then go back and verify that reopening the page preserves the selection. Power off the VM when finished.
 
 The default boot entry selects `ferron.welcome`. A systemd service opens Cage on tty1 as the live user with software rendering. The speech entry retains the Arch rescue console. For a black screen, use the virt-manager Send Key menu for Ctrl+Alt+F2 and inspect `journalctl -b -u ferron-welcome.service` from the live console. Check that the selected boot entry has `ferron.welcome` in `/proc/cmdline`. No disk is needed.

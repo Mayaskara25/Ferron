@@ -1,0 +1,22 @@
+title-text: ""
+desktop-image: "splash.png"
+desktop-color: "#080b18"
+
++ boot_menu {
+    left = 6%
+    top = 30%
+    width = 88%
+    height = 54%
+    item_height = 26
+    item_spacing = 5
+    item_color = "#e4e8f3"
+    selected_item_color = "#65caff"
+}
+
++ label {
+    id = "__timeout__"
+    left = 6%
+    top = 89%
+    color = "#bfcde4"
+    text = "Starting Ferron OS in %d seconds"
+}

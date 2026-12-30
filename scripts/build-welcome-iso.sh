@@ -11,6 +11,10 @@ if ! command -v mkarchiso >/dev/null && ! command -v podman >/dev/null; then
     exit 1
 fi
 
+if ! command -v magick >/dev/null; then
+    echo "Install ImageMagick to prepare the BIOS boot splash." >&2
+    exit 1
+fi
 project=os/ferron-installer
 cargo_cmd=(cargo)
 if command -v rtk >/dev/null; then cargo_cmd=(rtk cargo); fi
@@ -18,6 +22,10 @@ if command -v rtk >/dev/null; then cargo_cmd=(rtk cargo); fi
 stage=$(mktemp -d)
 trap 'rm -rf -- "$stage"' EXIT
 cp -a os/archiso "$stage/profile"
+# GRUB scales the full artwork. Vesamenu needs a PNG matching its video mode.
+splash=os/archiso/syslinux/splash.png
+install -m644 "$splash" "$stage/profile/grub/splash.png"
+magick "$splash" -resize '640x480!' -strip "PNG24:$stage/profile/syslinux/splash.png"
 install -Dm755 "$project/target/release/ferron-installer" "$stage/profile/airootfs/usr/local/bin/ferron-installer"
 output="${FERRON_ISO_OUT:-$HOME/Ferron-ISO}"
 mkdir -p "$output"
@@ -32,7 +40,7 @@ else
     sudo podman run --rm --privileged \
         -v "$stage/profile:/profile:ro" -v "$stage/out:/out:rw" \
         docker.io/library/archlinux:base bash -euc '
-            pacman -Syu --needed --noconfirm archiso
+            pacman -Syu --needed --noconfirm archiso grub
             mkarchiso -v -w /work -o /out /profile
         '
     cp "$stage"/out/*.iso "$output/"

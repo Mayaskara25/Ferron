@@ -3,78 +3,96 @@ mod artwork;
 
 use cpui::{Align, App, Appearance, Bitmap, Color, IconName, Options, Sizing, Style, Theme, Ui};
 
-struct Copy {
-    welcome: &'static str,
-    subtitle: &'static str,
-    install: &'static str,
-    live: &'static str,
-    preview: &'static str,
-    install_note: &'static str,
-    live_note: &'static str,
-    back: &'static str,
+#[derive(Clone, Copy, PartialEq)]
+enum Layout {
+    Us,
+    Uk,
+    Dvorak,
+    Colemak,
 }
 
-const LANGUAGES: &[(usize, &str)] = &[
-    (0, "English"),
-    (1, "Español"),
-    (2, "Français"),
-    (3, "Deutsch"),
-];
-const TEXT: [Copy; 4] = [
-    Copy {
-        welcome: "Welcome to Ferron OS",
-        subtitle: "Try Ferron without installing, or set it up on this computer.",
-        install: "Install Ferron OS",
-        live: "Try Ferron OS",
-        preview: "Welcome preview",
-        install_note: "This preview only shows the welcome screen. Installation is unavailable and your disks remain unchanged.",
-        live_note: "The live desktop isn’t included in this preview. You can change the language and explore the welcome screen.",
-        back: "Back",
-    },
-    Copy {
-        welcome: "Te damos la bienvenida a Ferron OS",
-        subtitle: "Prueba Ferron o instálalo en tu equipo.",
-        install: "Instalar Ferron OS",
-        live: "Probar Ferron OS",
-        preview: "Vista previa",
-        install_note: "Esta vista previa solo muestra la bienvenida. La instalación no está disponible. Tus discos no se modificarán.",
-        live_note: "El escritorio en vivo no está incluido. Puedes cambiar el idioma de la pantalla de bienvenida.",
-        back: "Volver",
-    },
-    Copy {
-        welcome: "Bienvenue dans Ferron OS",
-        subtitle: "Essayez Ferron ou installez-le sur votre ordinateur.",
-        install: "Installer Ferron OS",
-        live: "Essayer Ferron OS",
-        preview: "Aperçu",
-        install_note: "Cet aperçu présente uniquement l’accueil. L’installation est indisponible. Vos disques restent inchangés.",
-        live_note: "Le bureau en direct n’est pas inclus. Vous pouvez changer la langue de l’écran d’accueil.",
-        back: "Retour",
-    },
-    Copy {
-        welcome: "Willkommen bei Ferron OS",
-        subtitle: "Ferron ausprobieren oder auf diesem Computer installieren.",
-        install: "Ferron OS installieren",
-        live: "Ferron OS testen",
-        preview: "Vorschau",
-        install_note: "Diese Vorschau zeigt nur den Startbildschirm. Eine Installation ist nicht möglich. Ihre Laufwerke bleiben unverändert.",
-        live_note: "Der Live-Desktop ist in dieser Vorschau nicht enthalten. Sie können die Sprache des Startbildschirms ändern.",
-        back: "Zurück",
-    },
+const LAYOUTS: &[(Layout, &str)] = &[
+    (Layout::Us, "English (US)"),
+    (Layout::Uk, "English (UK)"),
+    (Layout::Dvorak, "English (US, Dvorak)"),
+    (Layout::Colemak, "English (US, Colemak)"),
 ];
 
+impl Layout {
+    fn rows(self) -> [&'static str; 3] {
+        match self {
+            Self::Us => ["QWERTYUIOP[]\\", "ASDFGHJKL;'", "ZXCVBNM,./"],
+            Self::Uk => ["QWERTYUIOP[]", "ASDFGHJKL;'#", "\\ZXCVBNM,./"],
+            Self::Dvorak => ["',.PYFGCRL/=\\", "AOEUIDHTNS-", ";QJKXBMWVZ"],
+            Self::Colemak => ["QWFPGJLUY;[]\\", "ARSTDHNEIO'", "ZXCVBKM,./"],
+        }
+    }
+}
+
+enum Page {
+    Welcome,
+    Keyboard,
+}
+
 struct Welcome {
-    language: usize,
+    page: Page,
+    layout: Layout,
     background: Bitmap,
     logo: Bitmap,
-    install: bool,
+}
+
+impl Welcome {
+    fn keyboard(&mut self, ui: &mut Ui<'_>, compact: bool) {
+        ui.select(&mut self.layout, LAYOUTS).large().w(320);
+        let key = if compact { 24 } else { 34 };
+        ui.container(
+            Style::column()
+                .items_center()
+                .gap(5)
+                .p(12)
+                .rounded(16)
+                .bg(Color::hex(0x080d21).alpha(0.76))
+                .border(1, Color::hex(0xffffff).alpha(0.14)),
+        )
+        .children(|ui| {
+            for row in self.layout.rows() {
+                ui.row().gap(5).children(|ui| {
+                    for letter in row.chars() {
+                        let home = matches!(letter, 'F' | 'J')
+                            && matches!(self.layout, Layout::Us | Layout::Uk);
+                        ui.container(
+                            Style::column()
+                                .w(key)
+                                .py(if compact { 4 } else { 8 })
+                                .rounded(6)
+                                .bg(if home {
+                                    Color::hex(0x3156a3)
+                                } else {
+                                    Color::hex(0x28324a)
+                                }),
+                        )
+                        .children(|ui| {
+                            ui.text(letter.to_string())
+                                .w_fill()
+                                .text_align(Align::Center)
+                                .text_size(13)
+                                .text_color(Color::hex(0xf3f6ff));
+                        });
+                    }
+                });
+            }
+        });
+        if ui.button("Back").outline().w(120).clicked() {
+            self.page = Page::Welcome;
+        }
+    }
 }
 
 impl App for Welcome {
     fn ui(&mut self, ui: &mut Ui<'_>) {
         let (width, height) = ui.window_size();
         let compact = height < 560. || width < 720.;
-        let copy = &TEXT[self.language];
+
         ui.container(Style::column().w_fill().h_fill().bg(Color::hex(0x080b18)))
             .children(|ui| {
                 ui.container(Style::column().absolute().inset(0))
@@ -87,112 +105,45 @@ impl App for Welcome {
                     Style::column()
                         .absolute()
                         .inset(0)
+                        .items_center()
                         .p(if compact { 16 } else { 32 })
-                        .items_center(),
+                        .gap(if compact { 12 } else { 22 }),
                 )
                 .children(|ui| {
-                    ui.row().items_center().gap(9).w_fill().children(|ui| {
-                        ui.icon(IconName::Globe)
-                            .size(17)
-                            .text_color(Color::hex(0xd8e3ff));
-                        ui.select(&mut self.language, LANGUAGES).w(128);
-                        ui.spacer();
-                        ui.container(
-                            Style::row()
-                                .rounded(20)
-                                .px(13)
-                                .py(6)
-                                .bg(Color::hex(0xffffff).alpha(0.08))
-                                .border(1, Color::hex(0xffffff).alpha(0.15)),
-                        )
-                        .children(|ui| {
-                            ui.text(copy.preview)
-                                .font_medium()
-                                .text_size(12)
-                                .text_color(Color::hex(0xe1eaff));
-                        });
-                    });
                     ui.spacer();
-                    let side = if compact { 72 } else { 104 };
-                    ui.image(&self.logo).size(side, side).alt("Ferron");
-                    ui.column()
-                        .items_center()
-                        .w_fill()
-                        .gap(10)
-                        .py(if compact { 18 } else { 28 })
-                        .children(|ui| {
-                            let font = if compact {
-                                28
-                            } else if self.language == 1 {
-                                36
-                            } else {
-                                44
-                            };
-                            ui.text(copy.welcome)
-                                .w_fill()
-                                .text_align(Align::Center)
-                                .font_bold()
-                                .text_size(font)
-                                .text_color(Color::hex(0xffffff));
-                            ui.text(copy.subtitle)
-                                .w_fill()
-                                .text_align(Align::Center)
-                                .text_size(if compact { 14 } else { 16 })
-                                .text_color(Color::hex(0xc5d2ed));
-                        });
-                    let buttons = if width < 470. {
-                        Style::column()
+                    let welcome = matches!(self.page, Page::Welcome);
+                    if welcome {
+                        let side = if compact { 72 } else { 104 };
+                        ui.image(&self.logo).size(side, side).alt("Ferron");
+                    }
+                    ui.text(if welcome {
+                        "Welcome to Ferron OS"
                     } else {
-                        Style::row()
-                    };
-                    ui.container(buttons.gap(12).items_center()).children(|ui| {
+                        "Keyboard layout"
+                    })
+                    .w_fill()
+                    .text_align(Align::Center)
+                    .font_bold()
+                    .text_size(if compact { 28 } else { 44 })
+                    .text_color(Color::hex(0xffffff));
+                    if welcome {
                         if ui
-                            .button(copy.live)
-                            .icon(IconName::Monitor)
-                            .large()
-                            .outline()
-                            .w(194)
-                            .clicked()
-                        {
-                            self.install = false;
-                            ui.open_dialog("preview");
-                        }
-                        if ui
-                            .button(copy.install)
+                            .button("Install Ferron OS")
                             .icon(IconName::HardDrive)
                             .large()
                             .primary()
-                            .w(194)
+                            .w(220)
                             .clicked()
                         {
-                            self.install = true;
-                            ui.open_dialog("preview");
+                            self.page = Page::Keyboard;
                         }
-                    });
+                    } else {
+                        self.keyboard(ui, compact);
+                    }
                     ui.spacer();
                     ui.text(concat!("Ferron OS   ·   ", env!("CARGO_PKG_VERSION")))
                         .text_size(12)
                         .text_color(Color::hex(0xe1e6fa));
-                });
-            });
-        ui.dialog("preview")
-            .title(if self.install {
-                copy.install
-            } else {
-                copy.live
-            })
-            .children(|ui| {
-                ui.text(if self.install {
-                    copy.install_note
-                } else {
-                    copy.live_note
-                })
-                .w_fill();
-                ui.row().w_fill().children(|ui| {
-                    ui.spacer();
-                    if ui.button(copy.back).primary().clicked() {
-                        ui.close_dialog("preview");
-                    }
                 });
             });
     }
@@ -216,8 +167,8 @@ fn main() -> Result<(), cpui::Error> {
     cpui::run(
         options,
         Welcome {
-            language: 0,
-            install: false,
+            page: Page::Welcome,
+            layout: Layout::Us,
             logo: artwork::logo(),
             background: artwork::background(),
         },
