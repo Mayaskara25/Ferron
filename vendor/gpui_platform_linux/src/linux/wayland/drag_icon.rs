@@ -56,6 +56,13 @@ impl DragIcon {
         self.surface.damage(0, 0, i32::MAX, i32::MAX);
         self.surface.commit();
     }
+
+    // GPUI restores the original drag view over the source window. Keep the
+    // surface role and buffer so leaving that window can map this icon again.
+    pub fn hide(&self) {
+        self.surface.attach(None, 0, 0);
+        self.surface.commit();
+    }
 }
 
 fn rounded(image: &mut Pixmap, rect: [f32; 4], r: f32, rgba: [u8; 4], scale: f32) {

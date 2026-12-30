@@ -534,10 +534,17 @@ pub(crate) enum DataSourceKind {
 }
 
 pub(crate) struct ExternalDrag {
-    _icon: Option<super::drag_icon::DragIcon>,
+    icon: Option<super::drag_icon::DragIcon>,
     source: wl_data_source::WlDataSource,
     bytes: Vec<u8>,
     window: WaylandWindowStatePtr,
+}
+
+fn parse_file_list(list: &str) -> SmallVec<[std::path::PathBuf; 2]> {
+    list.lines()
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .filter_map(|line| Url::parse(line).ok()?.to_file_path().ok())
+        .collect()
 }
 
 fn file_uri_list(paths: &FileDragPaths) -> String {
@@ -723,7 +730,7 @@ impl WaylandClientStatePtr {
         }
 
         state.external_drag = Some(ExternalDrag {
-            _icon: icon,
+            icon,
             source,
             bytes: uri_list.into_bytes(),
             window,
@@ -2986,14 +2993,47 @@ impl Dispatch<wl_data_device::WlDataDevice, ()> for WaylandClientStatePtr {
             } => {
                 state.serial_tracker.update(SerialKind::DataDevice, serial);
                 if let Some(data_offer) = data_offer {
+                    // Enter supplies the acceptance serial. Transfer ownership out of
+                    // the clipboard offer queue before DragState starts using it.
+                    let offer = state.data_offers.iter().position(|o| o.inner.id() == data_offer.id())
+                        .map(|i| state.data_offers.remove(i));
+                    if !offer.is_some_and(|o| o.has_mime_type(FILE_LIST_MIME_TYPE)) {
+                        data_offer.accept(serial, None);
+                        data_offer.destroy();
+                        return;
+                    }
                     let Some(drag_window) = get_window(&mut state, &surface.id()) else {
+                        data_offer.destroy();
                         return;
                     };
+                    data_offer.accept(serial, Some(FILE_LIST_MIME_TYPE.to_string()));
                     let uri_read_generation =
                         state.drag.begin_uri_read(Point::new(x.into(), y.into()));
 
                     const ACTIONS: DndAction = DndAction::Copy;
                     data_offer.set_actions(ACTIONS, ACTIONS);
+
+                    // Returning to the source restores GPUI's suspended preview.
+                    // Use our existing URI list so a quick release cannot beat a pipe read.
+                    if let Some(drag) = &state.external_drag
+                        && drag.window.ptr_eq(&drag_window)
+                        && let Some(icon) = &drag.icon
+                        && let Ok(list) = std::str::from_utf8(&drag.bytes)
+                    {
+                        let paths = parse_file_list(list);
+                        icon.hide();
+                        let input = state.drag.complete_uri_read(
+                            uri_read_generation,
+                            data_offer,
+                            drag_window,
+                            gpui::ExternalPaths(paths),
+                        );
+                        drop(state);
+                        if let Some((window, input)) = input {
+                            window.handle_input(input);
+                        }
+                        return;
+                    }
 
                     let pipe = Pipe::new().unwrap();
                     data_offer.receive(FILE_LIST_MIME_TYPE.to_string(), unsafe {
@@ -3024,21 +3064,12 @@ impl Dispatch<wl_data_device::WlDataDevice, ()> for WaylandClientStatePtr {
                                 Ok(list) => list,
                                 Err(err) => {
                                     log::error!("error reading drag and drop pipe: {err:?}");
+                                    data_offer.destroy();
                                     return;
                                 }
                             };
 
-                            let paths: SmallVec<[_; 2]> = file_list
-                                .lines()
-                                .filter_map(|path| Url::parse(path).log_err())
-                                .filter_map(|url| match url.to_file_path() {
-                                    Ok(url) => Some(url),
-                                    Err(()) => {
-                                        log::error!("Failed turn {url:?} into a file path");
-                                        None
-                                    }
-                                })
-                                .collect();
+                            let paths = parse_file_list(&file_list);
 
                             // Prevent dropping text from other programs.
                             if paths.is_empty() {
@@ -3076,6 +3107,13 @@ impl Dispatch<wl_data_device::WlDataDevice, ()> for WaylandClientStatePtr {
             }
             wl_data_device::Event::Leave => {
                 let input = state.drag.handle_leave();
+                if let Some((window, _)) = &input
+                    && let Some(drag) = &state.external_drag
+                    && drag.window.ptr_eq(window)
+                    && let Some(icon) = &drag.icon
+                {
+                    icon.show();
+                }
                 drop(state);
                 if let Some((drag_window, input)) = input {
                     drag_window.handle_input(input);
@@ -3110,14 +3148,7 @@ impl Dispatch<wl_data_offer::WlDataOffer, ()> for WaylandClientStatePtr {
         let mut state = client.borrow_mut();
 
         if let wl_data_offer::Event::Offer { mime_type } = event {
-            // Drag and drop
-            if mime_type == FILE_LIST_MIME_TYPE {
-                let serial = state.serial_tracker.get(SerialKind::DataDevice);
-                let mime_type = mime_type.clone();
-                data_offer.accept(serial.as_raw(), Some(mime_type));
-            }
-
-            // Clipboard
+            // The offer's purpose is determined by the next Enter or Selection.
             if let Some(offer) = state
                 .data_offers
                 .iter_mut()
@@ -3147,6 +3178,14 @@ impl Dispatch<wl_data_source::WlDataSource, DataSourceKind> for WaylandClientSta
             }
             (DataSourceKind::Clipboard, wl_data_source::Event::Cancelled) => {
                 data_source.destroy();
+            }
+            (DataSourceKind::Drag, _) if !state.external_drag.as_ref().is_some_and(|drag| drag.source.id() == data_source.id()) => {
+                // Late events from an older transfer must never use or end a newer one.
+            }
+            (DataSourceKind::Drag, wl_data_source::Event::DndDropPerformed) => {
+                if let Some(drag) = &mut state.external_drag {
+                    drag.icon = None;
+                }
             }
             (DataSourceKind::Drag, wl_data_source::Event::Send { fd, .. }) => {
                 let Some(external_drag) = state.external_drag.as_ref() else {
@@ -3560,6 +3599,18 @@ mod tests {
             file_uri_list(&paths),
             "file:///tmp/first\r\nfile:///tmp/nested%20directory\r\n"
         );
+    }
+
+    #[test]
+    fn round_trips_archives_and_escaped_names_on_reentry() {
+        let files = FileDragPaths::new([
+            (PathBuf::from("/tmp/app-release-signed.apk"), false),
+            (PathBuf::from("/tmp/notes #1.md"), false),
+        ]);
+        let paths = parse_file_list(&file_uri_list(&files));
+        assert_eq!(paths.len(), 2);
+        assert_eq!(paths[0], files.entries()[0].0);
+        assert_eq!(paths[1], files.entries()[1].0);
     }
 
     #[test]

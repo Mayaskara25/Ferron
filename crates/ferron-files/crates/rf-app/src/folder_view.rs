@@ -17696,6 +17696,31 @@ mod same_type_tests {
 }
 
 #[cfg(target_os = "linux")]
+fn external_file_path(path: &std::path::Path, disk: &dyn crate::nav_touch::Disk) -> bool {
+    // An APK or ZIP is a real file. Only paths below an archive are virtual.
+    path.is_absolute()
+        && !rf_linux::ftp::is_remote(path)
+        && path.parent().is_some_and(|parent| crate::nav_touch::archive_split(disk, parent).is_none())
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn external_drag_accepts_archives_but_not_their_contents() {
+    use std::path::Path;
+    struct Disk;
+    impl crate::nav_touch::Disk for Disk {
+        fn is_dir(&self, _: &Path) -> bool { false }
+        fn is_file(&self, path: &Path) -> bool { path == Path::new("/tmp/app-release.apk") || path == Path::new("/tmp/files.zip") }
+    }
+    for file in ["/tmp/app-release.apk", "/tmp/files.zip", "/tmp/notes.md"] {
+        assert!(external_file_path(Path::new(file), &Disk));
+    }
+    for file in ["/tmp/app-release.apk/classes.dex", "/tmp/files.zip/dir/photo.jpg", "/", "relative"] {
+        assert!(!external_file_path(Path::new(file), &Disk));
+    }
+}
+
+#[cfg(target_os = "linux")]
 fn file_drag_source(row: Stateful<Div>, items: Vec<(PathBuf, bool)>) -> Stateful<Div> {
     if items.is_empty() {
         return row;
@@ -17704,12 +17729,7 @@ fn file_drag_source(row: Stateful<Div>, items: Vec<(PathBuf, bool)>) -> Stateful
     let paths = items.iter().map(|(path, _)| path.clone()).collect();
     let external_files = items
         .iter()
-        .all(|(path, _)| {
-            path.is_absolute()
-                && path.parent().is_some()
-                && crate::archive_view::split(path).is_none()
-                && !rf_linux::ftp::is_remote(path)
-        })
+        .all(|(path, _)| external_file_path(path, &crate::nav_touch::RealDisk))
         .then(|| FileDragPaths::new(items.clone()));
 
     row.on_drag(ExternalPaths(paths), move |_, _, _, cx| {
