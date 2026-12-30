@@ -642,6 +642,9 @@ fn build_recorder_command(
         }
         RecorderBackend::WfRecorder => {
             cmd.arg("-f").arg(path).args(["-r", options.fps.as_str()]);
+            // Without --no-damage it waits for the screen to change, and ignores
+            // SIGINT and SIGTERM for as long as it does not.
+            cmd.arg("-D");
             if let Some(geometry) = geometry {
                 cmd.arg("-g").arg(geometry);
             } else if let Some(name) = output {
@@ -992,6 +995,9 @@ mod tests {
             ]
         );
 
+        assert!(!wl_args.iter().any(|a| a == "--no-damage" || a == "-D"));
+        assert!(!wl_ultra_args.iter().any(|a| a == "--no-damage" || a == "-D"));
+
         let wf_cmd = build_recorder_command(
             RecorderBackend::WfRecorder,
             Path::new("/usr/bin/wf-recorder"),
@@ -1016,6 +1022,7 @@ mod tests {
                 "/tmp/out.mp4",
                 "-r",
                 "60",
+                "-D",
                 "-g",
                 "10,20 640x480",
                 "-F",
