@@ -1,0 +1,78 @@
+# Maintainer: Mayaskara <mayaskaraone1@gmail.com>
+pkgname=ferron-desktop-bin
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='Lightweight Rust-based Wayland desktop environment (compositor, shell, services, settings)'
+arch=('x86_64')
+url='https://github.com/jeganxthan/Ferron'
+license=('Apache-2.0' 'GPL-3.0-or-later')
+depends=(
+  'dbus'
+  'fontconfig'
+  'freetype2'
+  'gcc-libs'
+  'glibc'
+  'libdisplay-info'
+  'libinput'
+  'libpulse'
+  'libxkbcommon'
+  'mesa'
+  'networkmanager'
+  'pam'
+  'pango'
+  'pipewire'
+  'seatd'
+  'systemd-libs'
+  'wayland'
+)
+optdepends=(
+  'alacritty: default terminal profile'
+  'sddm: display manager session selection'
+  'greetd: alternative display manager'
+  'wl-screenrec: screen recording from quick settings'
+  'slurp: region selection for screenshots and recording'
+  'qrencode: Wi-Fi QR code generation'
+  'wireplumber: audio volume and device switching'
+)
+provides=('ferron-desktop')
+conflicts=('ferron-desktop')
+options=('!strip')
+source=("ferron-desktop-${pkgver}-linux-x86_64.tar.zst::${url}/releases/download/v${pkgver}/ferron-desktop-${pkgver}-linux-x86_64.tar.zst")
+sha256sums=('SKIP') # Update with `updpkgsums` after publishing the GitHub release tag.
+
+package() {
+  local src="${srcdir}/ferron-desktop-${pkgver}-linux-x86_64"
+
+  # Binaries
+  install -d "${pkgdir}/usr/bin"
+  cp -a "${src}/bin/." "${pkgdir}/usr/bin/"
+
+  # Wayland session and portal configuration
+  install -Dm644 "${src}/share/wayland-sessions/ferron.desktop" \
+    "${pkgdir}/usr/share/wayland-sessions/ferron.desktop"
+  install -Dm644 "${src}/share/xdg-desktop-portal/ferron-portals.conf" \
+    "${pkgdir}/usr/share/xdg-desktop-portal/ferron-portals.conf"
+
+  # Desktop entries and icons
+  install -d "${pkgdir}/usr/share/applications" "${pkgdir}/usr/share/icons/hicolor/128x128/apps"
+  cp -a "${src}/share/applications/." "${pkgdir}/usr/share/applications/"
+  cp -a "${src}/share/icons/hicolor/128x128/apps/." \
+    "${pkgdir}/usr/share/icons/hicolor/128x128/apps/"
+
+  # D-Bus service
+  install -Dm644 "${src}/share/dbus-1/services/org.freedesktop.Notifications.service" \
+    "${pkgdir}/usr/share/dbus-1/services/org.freedesktop.Notifications.service"
+
+  # Default config templates
+  install -d "${pkgdir}/usr/share/ferron/config"
+  cp -a "${src}/share/ferron/config/." "${pkgdir}/usr/share/ferron/config/"
+
+  # Systemd units (rewrite %h/.local/bin paths to /usr/bin for packaged install)
+  install -Dm644 "${src}/lib/systemd/system/bustd.service" \
+    "${pkgdir}/usr/lib/systemd/system/bustd.service"
+  install -d "${pkgdir}/usr/lib/systemd/user"
+  for unit in "${src}/lib/systemd/user/"*; do
+    sed 's|%h/.local/bin|/usr/bin|g' "$unit" > "${pkgdir}/usr/lib/systemd/user/$(basename "$unit")"
+    chmod 644 "${pkgdir}/usr/lib/systemd/user/$(basename "$unit")"
+  done
+}

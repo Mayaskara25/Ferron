@@ -1,0 +1,126 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-linux-x86_64:
+    runs-on: ubuntu-24.04
+    env:
+      CARGO_INCREMENTAL: 0
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config clang libclang-dev cmake \
+            libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev libpulse-dev libpam0g-dev \
+            libsystemd-dev libfontconfig-dev libfreetype-dev libdbus-1-dev libglib2.0-dev \
+            libudev-dev libinput-dev libgbm-dev libegl-dev libvulkan-dev libasound2-dev \
+            libssl-dev libzstd-dev libx11-xcb-dev libxcb1-dev libpipewire-0.3-dev \
+            libspa-0.2-dev libseat-dev libx11-dev libxcb-randr0-dev libxcb-shm0-dev \
+            libxcb-shape0-dev libxcb-xfixes0-dev libxcb-render0-dev libpango1.0-dev \
+            libdisplay-info-dev zstd
+
+      - name: Install Rust
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+
+      - name: Build release binaries
+        run: ./crates/compositor/install-sddm.sh --build-only
+
+      - name: Stage and package release tarball
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          if [[ -z "$version" || "$GITHUB_REF_TYPE" != "tag" ]]; then
+            version="dev-${GITHUB_SHA::7}"
+          fi
+          name="ferron-desktop-${version}-linux-x86_64"
+          stage="dist/${name}"
+          res="crates/compositor/resources"
+          mkdir -p \
+            "$stage/bin" \
+            "$stage/share/wayland-sessions" \
+            "$stage/share/xdg-desktop-portal" \
+            "$stage/share/applications" \
+            "$stage/share/icons/hicolor/128x128/apps" \
+            "$stage/share/dbus-1/services" \
+            "$stage/share/ferron/config" \
+            "$stage/lib/systemd/user" \
+            "$stage/lib/systemd/system"
+
+          # Binaries
+          for bin in ferron-shell ferron-apps ferron-services ferron-wallpaper bustd; do
+            install -m755 "target/release/${bin}" "$stage/bin/${bin}"
+          done
+          install -m755 "crates/stasis/target/release/stasis" "$stage/bin/stasis"
+          for bin in ferron-settings ferron-auth ferron-keyring ferron-unlock; do
+            install -m755 "crates/ferron-settings/target/release/${bin}" "$stage/bin/${bin}"
+          done
+          install -m755 "target/oo7/release/oo7-daemon" "$stage/bin/oo7-daemon"
+          install -m755 "crates/compositor/target/release/ferron" "$stage/bin/ferron"
+          strip --strip-unneeded "$stage/bin/"* || true
+          install -m755 "${res}/ferron-session" "$stage/bin/ferron-session"
+          install -m755 "${res}/ferron-ocr" "$stage/bin/ferron-ocr"
+          ln -sfn ferron-settings "$stage/bin/ferron-settings-cpui"
+
+          # Session, portals, systemd units, D-Bus services
+          install -m644 "${res}/ferron.desktop" "$stage/share/wayland-sessions/ferron.desktop"
+          install -m644 "${res}/ferron-portals.conf" "$stage/share/xdg-desktop-portal/ferron-portals.conf"
+          install -m644 "${res}/bustd.service" "$stage/lib/systemd/system/bustd.service"
+          for unit in "${res}"/ferron-{desktop.target,shutdown.target,services.service,shell.service} \
+            crates/ferron-services/data/ferron-wallpaper.service \
+            crates/ferron-settings/integration/ferron-auth-agent.service; do
+            install -m644 "$unit" "$stage/lib/systemd/user/$(basename "$unit")"
+          done
+          sed \
+            -e 's|^PartOf=graphical-session\.target$|PartOf=graphical-session.target ferron-desktop.target|' \
+            -e '/^RestartSec=/a TimeoutStopSec=5s' \
+            crates/stasis/packaging/systemd/user/stasis.service > "$stage/lib/systemd/user/ferron-stasis.service"
+          sed \
+            's|@dbus_known_name@|org.freedesktop.secrets|;s|@libexecdir@/@binary@|/usr/bin/oo7-daemon|;s/WantedBy=default.target/WantedBy=graphical-session.target/; /^\[Service\]/a Environment=RUST_LOG=warn' \
+            crates/oo7/server/data/oo7-daemon.service.in > "$stage/lib/systemd/user/oo7-daemon.service"
+          install -m644 \
+            crates/ferron-shell/notifications/data/org.freedesktop.Notifications.service \
+            "$stage/share/dbus-1/services/org.freedesktop.Notifications.service"
+
+          # Desktop entries, icons, default configs
+          install -m644 "${res}/ferron-settings-cpui.desktop" "$stage/share/applications/ferron-settings-cpui.desktop"
+          install -m644 "${res}/Alacritty.desktop" "$stage/share/applications/Alacritty.desktop"
+          install -m644 "crates/ferron-themes/assets/icons/System Preferences.png" \
+            "$stage/share/icons/hicolor/128x128/apps/ferron-settings.png"
+          install -m644 "crates/ferron-themes/assets/icons/Terminal.png" \
+            "$stage/share/icons/hicolor/128x128/apps/ferron-terminal.png"
+          install -m644 "${res}/default-config.kdl" "$stage/share/ferron/config/default-config.kdl"
+          install -m644 "${res}/stasis.rune" "$stage/share/ferron/config/stasis.rune"
+          install -m644 "${res}/alacritty.toml" "$stage/share/ferron/config/alacritty.toml"
+
+          # Archive + checksums
+          tar -C dist --zstd -cf "dist/${name}.tar.zst" "${name}"
+          (cd dist && sha256sum "${name}.tar.zst" > SHA256SUMS)
+          ls -lh dist/
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ferron-desktop-linux-x86_64
+          path: |
+            dist/*.tar.zst
+            dist/SHA256SUMS
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" dist/*.tar.zst dist/SHA256SUMS \
+            --title "Ferron ${GITHUB_REF_NAME}" \
+            --generate-notes
