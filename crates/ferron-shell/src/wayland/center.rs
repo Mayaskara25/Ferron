@@ -431,17 +431,16 @@ impl Center {
         } else {
             Color::rgb(24, 26, 34)
         };
-        let panel = if dark {
-            Color::rgba(9, 11, 17, 102)
+        let glass_style = if dark {
+            ferron_ui::GlassMode::Dark
         } else {
-            Color::rgba(253, 254, 255, 132)
-        };
+            ferron_ui::GlassMode::Light
+        }
+        .style()
+        .for_backdrop(cv.glass_backdrop);
+        let panel = glass_style.fill_top;
 
-        let border = if dark {
-            Color::rgba(255, 255, 255, 35)
-        } else {
-            Color::rgba(255, 255, 255, 100)
-        };
+        let border = glass_style.rim_side;
 
         let button_bg = if dark {
             Color::rgba(0, 0, 0, 86)

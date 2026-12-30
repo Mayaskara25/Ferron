@@ -1029,6 +1029,14 @@ impl ShellApp {
         self.bars.insert(id, bar);
     }
 
+    fn popup_backdrop(&self) -> ferron_ui::GlassBackdrop {
+        if self.menu.focused_window_id.is_some() || self.dock_apps.has_visible_window() {
+            ferron_ui::GlassBackdrop::Window
+        } else {
+            ferron_ui::GlassBackdrop::Desktop
+        }
+    }
+
     fn draw_popup(&mut self) {
         let Some(mut popup) = self.popup.take() else {
             return;
@@ -1058,8 +1066,10 @@ impl ShellApp {
             std::slice::from_raw_parts_mut(bytes.as_mut_ptr() as *mut u32, bytes.len() / 4)
         };
 
+        let backdrop = self.popup_backdrop();
         let blur_rects = {
             let mut cv = Canvas::with_scale(buf, pw, ph, scale as f32);
+            cv.set_glass_backdrop(backdrop);
             cv.clear(Color::TRANSPARENT);
             match popup.kind {
                 PopupKind::Center => self.center.draw(&mut cv, &mut self.fonts, self.theme),

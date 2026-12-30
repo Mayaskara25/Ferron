@@ -741,17 +741,7 @@ fn draw_control_card(cv: &mut Canvas<'_>, theme: ThemeKind, bounds: Rect, scale:
 
 pub(crate) fn panel_glass(cv: &mut Canvas<'_>, bounds: Rect, radius: f32, theme: ThemeKind) {
     let mut style = glass_mode(theme).style().without_shadow();
-
-    (style.fill_top, style.fill_bottom) = match theme {
-        ThemeKind::Black => (Color::rgba(0, 0, 0, 50), Color::rgba(0, 0, 0, 70)),
-        ThemeKind::White => (
-            Color::rgba(241, 246, 255, 200),
-            Color::rgba(222, 232, 246, 202),
-        ),
-    };
-
     style.rim_width = 1.0;
-
     cv.draw_glass(bounds, radius, &style);
 }
 

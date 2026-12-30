@@ -177,6 +177,7 @@ struct LauncherApp {
     svgs: SvgCache,
     app_icons: AppIconCache,
     theme: ThemeKind,
+    glass_backdrop: ferron_ui::GlassBackdrop,
     query: String,
     cursor: usize,
     modifiers: Modifiers,
@@ -698,6 +699,7 @@ impl LauncherApp {
         };
         let blur_rects = {
             let mut canvas = Canvas::with_scale(pixels, pw, ph, scale as f32);
+            canvas.set_glass_backdrop(self.glass_backdrop);
             canvas.clear(Color::TRANSPARENT);
             let (cols, rows) = layout(self.mode);
             let row = self.selected_index / cols;
@@ -1177,6 +1179,7 @@ fn run_with_mode(initial_mode: Option<Kind>) {
         svgs: SvgCache::default(),
         app_icons: AppIconCache::default(),
         theme,
+        glass_backdrop: detect_glass_backdrop(),
         query: String::new(),
         cursor: 0,
         modifiers: Modifiers::default(),
@@ -1365,8 +1368,44 @@ fn filter_clipboard_indices(entries: &[ClipboardSummary], query: &str) -> Vec<us
         .collect()
 }
 
+fn focused_workspace_has_window(json: &str) -> bool {
+    let Ok(workspaces) = serde_json::from_str::<serde_json::Value>(json) else {
+        return false;
+    };
+    workspaces.as_array().is_some_and(|list| {
+        list.iter()
+            .any(|ws| ws["is_focused"].as_bool() == Some(true) && ws["active_window_id"].is_u64())
+    })
+}
+
+fn detect_glass_backdrop() -> ferron_ui::GlassBackdrop {
+    let has_window = std::process::Command::new("ferron")
+        .args(["msg", "-j", "workspaces"])
+        .output()
+        .ok()
+        .filter(|out| out.status.success())
+        .is_some_and(|out| focused_workspace_has_window(&String::from_utf8_lossy(&out.stdout)));
+    if has_window {
+        ferron_ui::GlassBackdrop::Window
+    } else {
+        ferron_ui::GlassBackdrop::Desktop
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use super::focused_workspace_has_window;
+
+    #[test]
+    fn detects_active_window_only_on_focused_workspace() {
+        let with_window = r#"[{"id":1,"is_focused":true,"active_window_id":10},{"id":2,"is_focused":false,"active_window_id":null}]"#;
+        assert!(focused_workspace_has_window(with_window));
+
+        let empty_focused = r#"[{"id":1,"is_focused":true,"active_window_id":null},{"id":2,"is_focused":false,"active_window_id":42}]"#;
+        assert!(!focused_workspace_has_window(empty_focused));
+
+        assert!(!focused_workspace_has_window("not-json"));
+    }
     use super::*;
 
     #[test]

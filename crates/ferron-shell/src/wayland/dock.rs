@@ -397,6 +397,12 @@ impl Apps {
         self.entries.len()
     }
 
+    pub(super) fn has_visible_window(&self) -> bool {
+        self.running_apps
+            .iter()
+            .any(|(id, _)| !self.minimized.contains(id))
+    }
+
     fn target(&self, index: usize) -> Option<u64> {
         let ids = &self.entries.get(index)?.windows;
         let next = ids

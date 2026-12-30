@@ -214,6 +214,8 @@ pub struct Canvas<'a> {
     pub scale: f32,
     /// Logical-pixel regions where the compositor should apply background blur.
     pub blur_rects: Vec<Rect>,
+    /// Backdrop behind this canvas surface, used by glass helpers to adapt opacity.
+    pub glass_backdrop: crate::glass::GlassBackdrop,
 }
 
 impl<'a> Canvas<'a> {
@@ -224,6 +226,7 @@ impl<'a> Canvas<'a> {
             h,
             scale: 1.0,
             blur_rects: Vec::new(),
+            glass_backdrop: crate::glass::GlassBackdrop::Desktop,
         }
     }
 
@@ -234,7 +237,12 @@ impl<'a> Canvas<'a> {
             h,
             scale: scale.max(1.0),
             blur_rects: Vec::new(),
+            glass_backdrop: crate::glass::GlassBackdrop::Desktop,
         }
+    }
+
+    pub fn set_glass_backdrop(&mut self, backdrop: crate::glass::GlassBackdrop) {
+        self.glass_backdrop = backdrop;
     }
 
     pub fn clear(&mut self, color: Color) {
