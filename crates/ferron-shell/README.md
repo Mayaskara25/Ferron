@@ -59,17 +59,19 @@ cargo install --locked --git https://github.com/rosalyntg/wl-screenrec.git --rev
 Alternatively, install `wf-recorder` and `slurp` from your distribution's
 package manager.
 
-Select **Screen Record** to open the centered picker. Choose **Full Screen** to record that display or
-**Select Region** to drag a capture area with `slurp`. Press Escape to cancel
-region selection. The picker also has a Cancel button. A red dot beside the controls indicates
-recording. Open the panel and select **Stop recording** to finalize the MP4. The output folder is
-`$(xdg-user-dir VIDEOS)/Recordings`, with a fallback to `~/Videos/Recordings`.
-The recorder captures video at up to 30 fps without audio.
+Select **Screen Record** to open the centered picker. Choose **Quality**
+(**Fast**, **High**, or **Ultra**), **FPS** (**30**, **60**, or **120**), and
+**Size** (**Native**, **1080p**, or **720p**), then pick **Full Screen** or
+**Select Region** (via `slurp`). Press Escape to cancel region selection. The
+picker also has a Cancel button. A red dot beside the controls indicates
+recording. Open the panel and select **Stop recording** to finalize the MP4.
+The output folder is `$(xdg-user-dir VIDEOS)/Recordings`, with a fallback to
+`~/Videos/Recordings`. The recorder captures video without audio.
 
-The recorder uses its default hardware encoder unless the shell service sets
-`FERRON_RECORD_SOFTWARE_ENCODER`. On machines without a working hardware encoder,
-use a software encoder supported by the local FFmpeg build, for example in
-`~/.config/systemd/user/ferron-shell.service.d/recording.conf`:
+In **Fast** mode, the recorder uses its default hardware encoder unless the
+shell service sets `FERRON_RECORD_SOFTWARE_ENCODER` (for example `h264_nvenc`
+or `libx264`). **High** and **Ultra** modes use `libx264` (`yuv420p`) at CRF 18
+and CRF 14 respectively for sharper desktop UI and text capture.
 
 ```ini
 [Service]

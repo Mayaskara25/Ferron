@@ -2471,10 +2471,30 @@ impl PointerHandler for ShellApp {
                                         self.close_popup();
                                     } else if settings::setup_recheck_at(x, y) {
                                         self.quick.refresh_recorder();
+                                        if let Some(p) = self.popup.as_mut() {
+                                            (p.w, p.h) = settings::picker_size(self.quick.state);
+                                            p.layer.set_size(p.w as u32, p.h as u32);
+                                            p.layer.commit();
+                                        }
                                         self.mark_all_dirty();
                                     } else if settings::cancel_record_at(x, y) {
                                         self.close_popup();
                                     }
+                                    continue;
+                                }
+                                if let Some(quality) = settings::record_quality_at(x, y) {
+                                    self.quick.state.record_settings.quality = quality;
+                                    self.mark_all_dirty();
+                                    continue;
+                                }
+                                if let Some(fps) = settings::record_fps_at(x, y) {
+                                    self.quick.state.record_settings.fps = fps;
+                                    self.mark_all_dirty();
+                                    continue;
+                                }
+                                if let Some(resolution) = settings::record_resolution_at(x, y) {
+                                    self.quick.state.record_settings.resolution = resolution;
+                                    self.mark_all_dirty();
                                     continue;
                                 }
                                 let target = if settings::full_screen_record_at(x, y) {
@@ -2488,7 +2508,7 @@ impl PointerHandler for ShellApp {
                                 } else if settings::region_record_at(x, y) {
                                     quick::RecordTarget::Region
                                 } else {
-                                    if settings::cancel_record_at(x, y) {
+                                    if settings::cancel_record_picker_at(x, y) {
                                         self.close_popup();
                                     }
                                     continue;
@@ -2503,7 +2523,7 @@ impl PointerHandler for ShellApp {
                                     self.close_popup();
                                 } else if let Some(p) = self.popup.as_mut() {
                                     self.quick.toggle_record_options();
-                                    (p.w, p.h) = settings::PICKER_SIZE;
+                                    (p.w, p.h) = settings::picker_size(self.quick.state);
                                     p.layer.set_anchor(Anchor::empty());
                                     p.layer.set_margin(0, 0, 0, 0);
                                     p.layer.set_size(p.w as u32, p.h as u32);

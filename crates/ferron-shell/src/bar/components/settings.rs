@@ -7,6 +7,7 @@ use ferron_ui::{
     glass::GlassMode,
 };
 
+use super::quick::{RecordFps, RecordQuality, RecordResolution};
 use crate::{
     bar::components::wifi::{self, WifiInfo},
     clients::{bluetooth::BluetoothState, media::MediaInfo},
@@ -15,6 +16,15 @@ use crate::{
 const POPUP_OUTER_PAD: i32 = 4;
 
 pub const PICKER_SIZE: (i32, i32) = (344, 188);
+pub const RECORD_PICKER_SIZE: (i32, i32) = (344, 286);
+
+pub fn picker_size(state: super::quick::State) -> (i32, i32) {
+    if state.recorder.is_some() {
+        RECORD_PICKER_SIZE
+    } else {
+        PICKER_SIZE
+    }
+}
 const DISPLAY_X: i32 = 12;
 const DISPLAY_WIDTH: i32 = 320;
 const DISPLAY_Y: i32 = 178;
@@ -163,19 +173,59 @@ pub fn tiling_toggle_at(x: f64, y: f64) -> bool {
     hit(x, y, 258, 94, 74, 74)
 }
 pub fn full_screen_record_at(x: f64, y: f64) -> bool {
-    hit(x, y, 16, 50, 152, 94)
+    hit(x, y, 16, 50, 152, 86)
 }
 pub fn region_record_at(x: f64, y: f64) -> bool {
-    hit(x, y, 176, 50, 152, 94)
+    hit(x, y, 176, 50, 152, 86)
 }
 pub fn cancel_record_at(x: f64, y: f64) -> bool {
     hit(x, y, 112, 146, 120, 36)
+}
+pub fn cancel_record_picker_at(x: f64, y: f64) -> bool {
+    hit(x, y, 112, 248, 120, 34)
 }
 pub fn setup_copy_command_at(x: f64, y: f64) -> bool {
     hit(x, y, 16, 72, 152, 68)
 }
 pub fn setup_recheck_at(x: f64, y: f64) -> bool {
     hit(x, y, 176, 72, 152, 68)
+}
+
+const OPTION_PILL_XS: [i32; 3] = [104, 178, 252];
+const OPTION_PILL_W: i32 = 70;
+const OPTION_PILL_H: i32 = 24;
+
+fn option_pill_index(x: f64, y: f64, row_y: i32) -> Option<usize> {
+    OPTION_PILL_XS
+        .iter()
+        .position(|&px| hit(x, y, px, row_y, OPTION_PILL_W, OPTION_PILL_H))
+}
+
+pub fn record_quality_at(x: f64, y: f64) -> Option<RecordQuality> {
+    match option_pill_index(x, y, 154)? {
+        0 => Some(RecordQuality::Fast),
+        1 => Some(RecordQuality::High),
+        2 => Some(RecordQuality::Ultra),
+        _ => None,
+    }
+}
+
+pub fn record_fps_at(x: f64, y: f64) -> Option<RecordFps> {
+    match option_pill_index(x, y, 186)? {
+        0 => Some(RecordFps::Fps30),
+        1 => Some(RecordFps::Fps60),
+        2 => Some(RecordFps::Fps120),
+        _ => None,
+    }
+}
+
+pub fn record_resolution_at(x: f64, y: f64) -> Option<RecordResolution> {
+    match option_pill_index(x, y, 218)? {
+        0 => Some(RecordResolution::Native),
+        1 => Some(RecordResolution::P1080),
+        2 => Some(RecordResolution::P720),
+        _ => None,
+    }
 }
 
 /// Returns the brightness slider bounds in popup coordinates.
@@ -414,16 +464,16 @@ pub fn draw_popup_with_audio(
                 (!state.has_slurp).then_some("Needs slurp"),
             ),
         ] {
-            let rect = card(x, 50, 152, 94);
+            let rect = card(x, 50, 152, 86);
             draw_control_card(cv, theme, rect, scale);
             let fg = if dimmed { dim_icon } else { text };
-            draw_tinted_svg(cv, svgs, icon, px(x + 59), px(61), px(34), fg);
+            draw_tinted_svg(cv, svgs, icon, px(x + 59), px(58), px(32), fg);
             let font = px(14) as u16;
             let left = rect.x + (rect.w - fonts.measure_styled(true, font, label).0) / 2;
             fonts.draw_styled(
                 cv,
                 left,
-                px(if hint.is_some() { 119 } else { 125 }),
+                px(if hint.is_some() { 114 } else { 120 }),
                 true,
                 font,
                 fg,
@@ -432,12 +482,68 @@ pub fn draw_popup_with_audio(
             if let Some(hint) = hint {
                 let hint_font = px(11) as u16;
                 let hint_left = rect.x + (rect.w - fonts.measure(hint_font, hint).0) / 2;
-                fonts.draw(cv, hint_left, px(136), hint_font, dim_detail, hint);
+                fonts.draw(cv, hint_left, px(129), hint_font, dim_detail, hint);
+            }
+        }
+        draw_control_card(cv, theme, card(16, 146, 312, 102), scale);
+        let opts = state.record_settings;
+        let option_rows = [
+            (
+                "Quality",
+                154,
+                ["Fast", "High", "Ultra"],
+                match opts.quality {
+                    RecordQuality::Fast => 0,
+                    RecordQuality::High => 1,
+                    RecordQuality::Ultra => 2,
+                },
+            ),
+            (
+                "FPS",
+                186,
+                ["30", "60", "120"],
+                match opts.fps {
+                    RecordFps::Fps30 => 0,
+                    RecordFps::Fps60 => 1,
+                    RecordFps::Fps120 => 2,
+                },
+            ),
+            (
+                "Size",
+                218,
+                ["Native", "1080p", "720p"],
+                match opts.resolution {
+                    RecordResolution::Native => 0,
+                    RecordResolution::P1080 => 1,
+                    RecordResolution::P720 => 2,
+                },
+            ),
+        ];
+        let row_label_font = px(12) as u16;
+        let pill_font = px(11) as u16;
+        for (row_label, row_y, labels, selected) in option_rows {
+            fonts.draw_styled(
+                cv,
+                px(28),
+                px(row_y + 16),
+                true,
+                row_label_font,
+                muted,
+                row_label,
+            );
+            for (idx, (&pill_x, label)) in OPTION_PILL_XS.iter().zip(labels).enumerate() {
+                let pill = card(pill_x, row_y, OPTION_PILL_W, OPTION_PILL_H);
+                let active = idx == selected;
+                cv.fill_rounded_rect(pill, 7. * scale, if active { blue } else { off });
+                let fg = if active { Color::WHITE } else { text };
+                let label_left =
+                    pill.x + (pill.w - fonts.measure_styled(active, pill_font, label).0) / 2;
+                fonts.draw_styled(cv, label_left, px(row_y + 16), active, pill_font, fg, label);
             }
         }
         let font = px(13) as u16;
         let left = (cv.w - fonts.measure(font, "Cancel").0) / 2;
-        fonts.draw(cv, left, px(171), font, text, "Cancel");
+        fonts.draw(cv, left, px(269), font, text, "Cancel");
         return;
     }
     draw_control_card(cv, theme, card(12, 12, 156, 156), scale);
@@ -1172,11 +1278,30 @@ mod tests {
     }
     #[test]
     fn picker_buttons_are_separate() {
-        assert!(full_screen_record_at(92., 97.));
-        assert!(region_record_at(252., 97.));
+        assert!(full_screen_record_at(92., 93.));
+        assert!(region_record_at(252., 93.));
         assert!(cancel_record_at(172., 162.));
-        assert!(!region_record_at(172., 97.));
-        assert!(!full_screen_record_at(172., 97.));
+        assert!(cancel_record_picker_at(172., 265.));
+        assert!(!region_record_at(172., 93.));
+        assert!(!full_screen_record_at(172., 93.));
+        assert_eq!(record_quality_at(139., 166.), Some(RecordQuality::Fast));
+        assert_eq!(record_quality_at(213., 166.), Some(RecordQuality::High));
+        assert_eq!(record_quality_at(287., 166.), Some(RecordQuality::Ultra));
+        assert_eq!(record_fps_at(139., 198.), Some(RecordFps::Fps30));
+        assert_eq!(record_fps_at(213., 198.), Some(RecordFps::Fps60));
+        assert_eq!(record_fps_at(287., 198.), Some(RecordFps::Fps120));
+        assert_eq!(
+            record_resolution_at(139., 230.),
+            Some(RecordResolution::Native)
+        );
+        assert_eq!(
+            record_resolution_at(213., 230.),
+            Some(RecordResolution::P1080)
+        );
+        assert_eq!(
+            record_resolution_at(287., 230.),
+            Some(RecordResolution::P720)
+        );
     }
 
     #[test]
