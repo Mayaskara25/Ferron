@@ -353,8 +353,7 @@ fn run(
 mod tests {
     use super::*;
     use crate::services::notifications::model::shared;
-    use zbus::zvariant::Structure;
-    use zbus::{OwnedVariant, Variant};
+    use zbus::{OwnedVariant, Structure, Variant};
 
     fn noop() -> Arc<dyn Fn() + Send + Sync> {
         Arc::new(|| {})
