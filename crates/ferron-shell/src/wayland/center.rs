@@ -518,6 +518,17 @@ impl Center {
         self.limit = (HEADER + history_height + height + footer - h).max(0);
         self.scroll = self.scroll.clamp(0, self.limit);
         let bottom = HEADER + history_height - self.scroll;
+        if cv.glass_backdrop == ferron_ui::GlassBackdrop::Window {
+            let content_bottom = (bottom + height + footer).clamp(HEADER + 76, h);
+            draw_feathered_scrim(
+                cv,
+                px((x - 28).max(0)),
+                px((content_bottom + 28).min(h)),
+                px(48),
+                if content_bottom + 28 < h { px(64) } else { 0 },
+                panel,
+            );
+        }
         if show_footer {
             let left = x + offset;
             let lift = if self.editing {
@@ -868,6 +879,69 @@ impl Center {
     }
 }
 
+fn smoothstep(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Draws a borderless, content-sized frosted scrim that feathers smoothly to
+/// transparent along its left edge and (when not reaching the screen bottom)
+/// along its bottom edge.
+fn draw_feathered_scrim(
+    cv: &mut Canvas<'_>,
+    left: i32,
+    bottom: i32,
+    fade_left: i32,
+    fade_bottom: i32,
+    tint: Color,
+) {
+    let x0 = left.clamp(0, cv.w);
+    let y1 = bottom.clamp(0, cv.h);
+    if x0 >= cv.w || y1 <= 0 || tint.a() == 0 {
+        return;
+    }
+
+    let blur_x = (x0 + fade_left / 2).min(cv.w);
+    let blur_y1 = (y1 - fade_bottom / 2).max(0);
+    if blur_x < cv.w && blur_y1 > 0 {
+        let radius = (24.0 * cv.scale.max(1.0)).round();
+        cv.add_blur_rounded_rect(Rect::new(blur_x, 0, cv.w - blur_x, blur_y1), radius);
+    }
+
+    let r = tint.r() as f32;
+    let g = tint.g() as f32;
+    let b = tint.b() as f32;
+    let peak_a = tint.a() as f32;
+    let w = cv.w as usize;
+
+    for y in 0..y1 {
+        let fy = if fade_bottom > 0 && y > y1 - fade_bottom {
+            smoothstep((y1 - y) as f32 / fade_bottom as f32)
+        } else {
+            1.0
+        };
+        if fy <= 0.0 {
+            continue;
+        }
+        let row = y as usize * w;
+        for x in x0..cv.w {
+            let fx = if fade_left > 0 && x < x0 + fade_left {
+                smoothstep((x - x0) as f32 / fade_left as f32)
+            } else {
+                1.0
+            };
+            let a = (peak_a * fx * fy).round() as u32;
+            if a == 0 {
+                continue;
+            }
+            let pr = ((r * a as f32) / 255.0).round() as u32;
+            let pg = ((g * a as f32) / 255.0).round() as u32;
+            let pb = ((b * a as f32) / 255.0).round() as u32;
+            cv.buf[row + x as usize] = (a << 24) | (pr << 16) | (pg << 8) | pb;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1124,5 +1198,25 @@ mod tests {
             );
             assert_eq!(cv.buf[630 * 408 + 150], 0);
         }
+    }
+
+    #[test]
+    fn feathered_scrim_fades_smoothly_at_left_and_bottom_edges() {
+        let (w, h) = (320, 400);
+        let mut buf = vec![0u32; (w * h) as usize];
+        let mut cv = Canvas::new(&mut buf, w, h);
+        draw_feathered_scrim(&mut cv, 40, 260, 48, 64, Color::rgba(12, 14, 18, 200));
+        assert!(!cv.blur_rects.is_empty());
+
+        assert_eq!(cv.buf[(100 * w + 10) as usize] >> 24, 0);
+        assert_eq!(cv.buf[(320 * w + 280) as usize] >> 24, 0);
+
+        let interior_a = cv.buf[(100 * w + 280) as usize] >> 24;
+        assert_eq!(interior_a, 200);
+
+        let left_mid_a = cv.buf[(100 * w + 64) as usize] >> 24;
+        let bottom_mid_a = cv.buf[(228 * w + 280) as usize] >> 24;
+        assert!(left_mid_a > 0 && left_mid_a < interior_a);
+        assert!(bottom_mid_a > 0 && bottom_mid_a < interior_a);
     }
 }
