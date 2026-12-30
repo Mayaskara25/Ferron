@@ -21,7 +21,7 @@ export function Section({ id, index, title, children }: SectionProps) {
 
 export function Note({ children }: { children: ReactNode }) {
   return (
-    <div className="border-l-2 border-emphasis bg-emphasis/[0.05] px-5 py-4 text-sm leading-7 text-muted">
+    <div className="rounded-r-xl border-l-2 border-emphasis bg-emphasis/[0.05] px-5 py-4 text-sm leading-7 text-muted">
       {children}
     </div>
   );
@@ -29,7 +29,7 @@ export function Note({ children }: { children: ReactNode }) {
 
 export function CodeBlock({ label, children }: { label: string; children: string }) {
   return (
-    <div className="overflow-hidden border border-line bg-panel">
+    <div className="overflow-hidden rounded-xl border border-line bg-panel">
       <div className="flex items-center justify-between border-b border-line px-4 py-2.5">
         <span className="font-mono text-[10px] uppercase tracking-[0.18em] text-faint">
           {label}
@@ -53,7 +53,7 @@ type FeatureGridProps = {
 
 export function FeatureGrid({ items }: FeatureGridProps) {
   return (
-    <div className="grid gap-px border border-line bg-line sm:grid-cols-2">
+    <div className="grid overflow-hidden rounded-xl gap-px border border-line bg-line sm:grid-cols-2">
       {items.map((item) => (
         <div
           key={item.number}

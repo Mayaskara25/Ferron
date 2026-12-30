@@ -2,9 +2,9 @@
 
 This directory contains Ferron's documentation website, built with React,
 TypeScript, and Vite. Its pages and navigation are under `src/`; the site
-includes an introduction, installation guide, and architecture reference.
+includes an introduction, separate guides for Ferron Desktop and Ferron OS, and an architecture reference.
 The guides use the current desktop screenshots from `public/screenshots/` and
-describe Ferron as an unfinished project in active development.
+distinguish current features from planned distribution support.
 
 ## Develop
 

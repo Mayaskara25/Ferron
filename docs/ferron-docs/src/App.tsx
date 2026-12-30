@@ -5,6 +5,7 @@ import DocsLayout from "./components/docs/DocsLayout";
 import Architecture from "./pages/docs/Architecture";
 import Introduction from "./pages/docs/Introduction";
 import Installation from "./pages/docs/Installation";
+import FerronOS from "./pages/docs/FerronOS";
 import Home from "./pages/Home";
 
 function ScrollToTop() {
@@ -30,6 +31,7 @@ export default function App() {
           <Route index element={<Navigate to="introduction" replace />} />
           <Route path="introduction" element={<Introduction />} />
           <Route path="installation" element={<Installation />} />
+          <Route path="ferron-os" element={<FerronOS />} />
           <Route path="architecture" element={<Architecture />} />
           <Route path="*" element={<Navigate to="/docs/introduction" replace />} />
         </Route>

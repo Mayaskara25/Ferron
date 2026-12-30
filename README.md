@@ -5,34 +5,34 @@
 <h1 align="center">Ferron</h1>
 
 <p align="center">
-  An experimental Rust-based Wayland desktop: scrollable tiling, a custom shell,
-  CPUI settings, and compositor-backed effects.
+  A Wayland desktop for Linux and an Arch-based operating system built around it.
 </p>
 
 <p align="center">
-  <a href="https://github.com/jeganxthan/Ferron">Source</a> ·
+  <a href="#install-ferron-desktop">Install Ferron Desktop</a> ·
+  <a href="os/README.md">Try Ferron OS</a> ·
   <a href="https://jeganxthan.github.io/Ferron/">Documentation</a>
 </p>
 
-## Support Ferron
+[![Ferron OS welcome screen over the blurred Vernazza wallpaper](docs/ferron-docs/public/screenshots/os.png)](os/README.md)
 
-If you like Ferron, consider supporting its ongoing
-development and maintenance.
+## Choose your starting point
 
-[![GitHub Sponsors](https://img.shields.io/badge/GitHub-Sponsor-ea4aaa?style=for-the-badge&logo=githubsponsors)](https://github.com/sponsors/jeganxthan)
+| | Ferron Desktop | Ferron OS |
+| --- | --- | --- |
+| Goal | Run Ferron on your existing Linux distribution | Boot an Arch-based system built around Ferron |
+| Available today | Experimental Wayland session, built from source | Live x86_64 ISO with an installer preview |
+| Start here | [Build the desktop](#install-ferron-desktop) | [Boot the ISO in a VM](os/README.md) |
 
-[![Buy Me a Coffee](https://img.shields.io/badge/Buy_Me_a_Coffee-Support-FFDD00?style=for-the-badge&logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/jegan4044x)
+**Ferron Desktop** is written in Rust and built on Smithay. Arrange windows in
+scrollable columns, launch apps with Super+Space, and customize the dock,
+widgets and displays in Ferron Settings. Our goal is to bring the desktop to
+all Linux distributions. Packaging and system dependencies still vary.
 
-## Overview
-
-Ferron brings a Smithay-based Wayland compositor and its desktop components
-together in one actively developed project. It includes a shell bar, an
-on-demand launcher, a lock screen, desktop widgets, a CPUI settings
-application, notifications, wallpaper support, and session services.
-
-**Ferron is not finished and is not a Linux distribution.** Features,
-installation, and interfaces are still changing. Use a test machine or a
-separate account while trying the session.
+**Ferron OS** pairs that desktop with an Arch Linux base. Building the whole
+system lets us add features that span boot, setup and the first desktop
+session. Today you can try the welcome screen, keyboard layouts and Wi-Fi
+setup. The preview stops before disk installation.
 
 ## The desktop
 
@@ -249,7 +249,9 @@ applications, compositor backend, and enabled services.
   The terminal remains the place to inspect the command and use password
   authentication.
 
-## Clone and install
+## Install Ferron Desktop
+
+Use a test machine or separate account while the session is in development.
 
 The repository's SDDM installer is
 [`crates/compositor/install-sddm.sh`](crates/compositor/install-sddm.sh).
@@ -319,8 +321,18 @@ and component documentation for details.
 | [`crates/ferron-services`](crates/ferron-services/) | Session services and system integrations |
 | [`crates/ferron-themes`](crates/ferron-themes/) | Theme, wallpaper, icon, and font assets |
 | [`crates/ferron-ui`](crates/ferron-ui/) | Shared shell canvas and UI primitives |
+| [`os/`](os/README.md) | Ferron OS live image and CPUI installer preview |
 | [`docs/ferron-docs`](docs/ferron-docs/) | Ferron documentation website |
 
 See the [documentation](https://jeganxthan.github.io/Ferron/) and
 [`CONTRIBUTING.md`](CONTRIBUTING.md). The root workspace is Apache-2.0;
 the standalone compositor has its own GPL-3.0-or-later license.
+
+## Support Ferron
+
+If you like Ferron, consider supporting its ongoing
+development and maintenance.
+
+[![GitHub Sponsors](https://img.shields.io/badge/GitHub-Sponsor-ea4aaa?style=for-the-badge&logo=githubsponsors)](https://github.com/sponsors/jeganxthan)
+
+[![Buy Me a Coffee](https://img.shields.io/badge/Buy_Me_a_Coffee-Support-FFDD00?style=for-the-badge&logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/jegan4044x)

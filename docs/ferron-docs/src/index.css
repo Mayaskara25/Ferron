@@ -7,9 +7,9 @@
   --color-panel-2: #171a18;
   --color-line: rgba(255, 255, 255, 0.08);
   --color-ink: #f2f3ef;
-  --color-muted: #9aa19b;
-  --color-faint: #6d746e;
-  --color-emphasis: #e5e5e5;
+  --color-muted: #b1b8ba;
+  --color-faint: #949da1;
+  --color-emphasis: #9acaff;
   --font-display: "Inter Display", "Inter", ui-sans-serif, system-ui, sans-serif;
 }
 

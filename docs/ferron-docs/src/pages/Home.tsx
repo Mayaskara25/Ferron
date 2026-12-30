@@ -126,29 +126,29 @@ export default function Home() {
           <div className="max-w-[780px]">
             <p className="mb-5 inline-flex items-center gap-2 rounded-full border border-white/25 bg-black/20 px-3.5 py-1.5 text-[10px] font-medium uppercase tracking-[0.18em] text-white/85 backdrop-blur-md sm:text-xs">
               <span className="size-1.5 rounded-full bg-white" />
-              Experimental Linux Wayland desktop
+              Linux · Wayland · In development
             </p>
             <h1 className="max-w-[760px] font-display text-5xl font-semibold leading-[0.98] tracking-[-0.06em] text-white drop-shadow-[0_3px_24px_rgba(0,0,0,0.38)] sm:text-7xl lg:text-[6.5rem]">
-              A desktop that moves with you.
+              Ferron Desktop
             </h1>
             <p className="mt-6 max-w-2xl text-base leading-7 text-white/85 drop-shadow-[0_2px_12px_rgba(0,0,0,0.5)] sm:text-lg sm:leading-8">
-              Ferron is an experimental Rust-based desktop with scrollable
-              tiling, a custom shell, CPUI settings, and compositor-backed
-              effects—all working together in one Wayland session.
+              Arrange windows in scrollable columns and make the desktop your own.
+              We’re building Ferron for Linux distributions everywhere, starting
+              with a source install and our own Arch-based Ferron OS preview.
             </p>
 
             <div className="mt-8 flex flex-wrap items-center gap-3">
               <Link
-                to="/docs/introduction"
+                to="/docs/installation"
                 className="inline-flex min-h-12 items-center gap-2 rounded-md bg-white px-5 text-sm font-semibold text-[#111411] shadow-lg shadow-black/20 transition hover:bg-white/90"
               >
-                Explore Ferron <span aria-hidden="true">→</span>
+                Install Ferron Desktop <span aria-hidden="true">→</span>
               </Link>
               <Link
-                to="/docs/installation"
+                to="/docs/ferron-os"
                 className="inline-flex min-h-12 items-center gap-2 rounded-md border border-white/45 bg-black/15 px-5 text-sm font-medium text-white backdrop-blur-sm transition hover:bg-white/10"
               >
-                Build and install
+                Try Ferron OS
               </Link>
             </div>
 
@@ -160,6 +160,34 @@ export default function Home() {
           </div>
         </div>
       </section>
+
+        <section className="border-b border-line bg-panel/60" aria-labelledby="os-title">
+          <div className="mx-auto grid max-w-[1240px] items-center gap-8 px-5 py-14 sm:px-8 lg:grid-cols-[2fr_3fr] lg:gap-14 lg:px-12 lg:py-20">
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-[0.18em] text-emphasis">
+                Arch Linux · Live preview
+              </p>
+              <h2 id="os-title" className="mt-3 font-display text-4xl font-semibold tracking-tight sm:text-5xl">
+                Ferron OS
+              </h2>
+              <p className="mt-4 max-w-lg leading-7 text-muted">
+                We’re bringing Ferron Desktop and Arch Linux together so setup
+                can carry through to your first login. Boot the live image to
+                preview keyboard and Wi-Fi setup without installing to disk.
+              </p>
+              <Link to="/docs/ferron-os" className="mt-6 inline-flex items-center gap-2 font-medium text-emphasis hover:underline">
+                Build and boot the ISO <span aria-hidden="true">→</span>
+              </Link>
+            </div>
+            <img
+              src={`${import.meta.env.BASE_URL}screenshots/os.png`}
+              alt="Ferron OS welcome screen over the blurred Vernazza coastline"
+              width={1920}
+              height={1080}
+              className="h-auto w-full rounded-2xl border border-white/10 shadow-2xl"
+            />
+          </div>
+        </section>
 
         <section className="border-b border-line bg-bg">
           <div className="mx-auto grid max-w-[1240px] divide-y divide-line px-5 sm:px-8 md:grid-cols-3 md:divide-x md:divide-y-0 lg:px-12">
@@ -277,7 +305,7 @@ export default function Home() {
                 A work in progress
               </p>
               <h2 className="mt-3 font-display text-2xl font-semibold tracking-tight">
-                Ferron is not a Linux distribution—and it is not finished.
+                Help test Ferron Desktop and Ferron OS.
               </h2>
               <p className="mt-3 max-w-3xl text-sm leading-6 text-muted">
                 Features, installation, and interfaces are still changing.
@@ -298,7 +326,7 @@ export default function Home() {
       </main>
 
       <footer className="mx-auto flex max-w-[1240px] flex-wrap items-center justify-between gap-4 px-5 py-7 text-xs text-faint sm:px-8 lg:px-12">
-        <span>Ferron · An experimental Rust-based Wayland desktop</span>
+        <span>Ferron Desktop · Ferron OS</span>
         <div className="flex items-center gap-5">
           <Link
             to="/docs/introduction"

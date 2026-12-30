@@ -51,32 +51,35 @@ const features = [
 export default function Introduction() {
   return (
     <DocPage
-      eyebrow="Ferron desktop"
-      title="A desktop in progress"
-      description="Ferron is an experimental Wayland desktop project: a compositor, shell, CPUI settings app, and supporting services, built together in Rust."
+      eyebrow="Getting started"
+      title="Ferron Desktop and Ferron OS"
+      description="Build a Wayland session on your current Linux system or explore the graphical installer in our Arch-based live image."
       sections={sections}
     >
       <Section id="overview" index="01" title="Overview">
         <p>
-          Ferron is not a finished distribution or a complete, stable desktop
-          release. It is an actively developed project bringing its compositor
-          and desktop components into one coherent Wayland session. Features,
-          installation steps, and interfaces may change as development
-          continues.
+          Ferron Desktop brings scrollable tiling, a shell and native settings
+          together in a Rust project built on Smithay. Our goal is to support all
+          Linux distributions. Today, dependencies and installation steps vary.
+        </p>
+        <p>
+          Ferron OS combines this desktop with Arch Linux so we can integrate boot,
+          device setup and the first desktop session. The live preview currently
+          ends after keyboard and Wi-Fi setup.
         </p>
         <div className="flex flex-wrap gap-3">
           <Link
             to="/docs/installation"
             className="inline-flex items-center gap-2 rounded-md bg-ink px-4 py-2.5 text-sm font-medium text-bg transition-opacity hover:opacity-85"
           >
-            Build and install
+            Install Ferron Desktop
             <span aria-hidden="true">→</span>
           </Link>
           <Link
-            to="/docs/architecture"
+            to="/docs/ferron-os"
             className="inline-flex items-center gap-2 rounded-md border border-line px-4 py-2.5 text-sm text-muted transition-colors hover:bg-panel hover:text-ink"
           >
-            Explore the architecture
+            Try Ferron OS
           </Link>
         </div>
         <Note>

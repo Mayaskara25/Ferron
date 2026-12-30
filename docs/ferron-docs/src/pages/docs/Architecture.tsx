@@ -72,8 +72,7 @@ export default function Architecture() {
     >
       <Section id="components" index="01" title="Desktop components">
         <p>
-          Ferron is a collection of Linux desktop components, not a Linux
-          distribution. The compositor owns the Wayland session. The shell,
+          Ferron Desktop runs as a Wayland session on Linux. Ferron OS also uses the compositor for its dedicated installer session. The compositor owns the Wayland session. The shell,
           launcher, settings application, and services connect to it as clients.
         </p>
         <FeatureGrid items={components} />

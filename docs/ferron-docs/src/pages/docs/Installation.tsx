@@ -12,8 +12,8 @@ export default function Installation() {
   return (
     <DocPage
       eyebrow="Getting started"
-      title="Build and install"
-      description="Ferron is still in development. Review the installer and try a build-only run before installing a session on your machine."
+      title="Install Ferron Desktop"
+      description="Add a Wayland session to your existing Linux system. This guide uses SDDM. Check the build and review system changes before installing."
       sections={sections}
     >
       <Section id="get-the-source" index="01" title="Get the source">

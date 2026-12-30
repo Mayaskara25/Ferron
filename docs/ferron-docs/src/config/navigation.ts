@@ -13,7 +13,8 @@ export const navigation: NavGroup[] = [
     title: "Getting started",
     items: [
       { title: "Introduction", href: "/docs/introduction" },
-      { title: "Build and install", href: "/docs/installation" },
+      { title: "Ferron Desktop", href: "/docs/installation" },
+      { title: "Ferron OS", href: "/docs/ferron-os" },
     ],
   },
   {
