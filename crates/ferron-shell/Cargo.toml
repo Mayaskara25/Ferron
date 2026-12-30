@@ -4,6 +4,12 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+ferron-calendar-widget = { path = "../../../ferron-extension/extensions/crates/calendar-widget" }
+ferron-codex-topbar = { path = "../../../ferron-extension/extensions/crates/codex-topbar" }
+ferron-codex-widget = { path = "../../../ferron-extension/extensions/crates/codex-widget" }
+ferron-cpu-topbar = { path = "../../../ferron-extension/extensions/crates/cpu-topbar" }
+ferron-ram-topbar = { path = "../../../ferron-extension/extensions/crates/ram-topbar" }
+ferron-weather-widget = { path = "../../../ferron-extension/extensions/crates/weather-widget" }
 ferron-notifications = { path = "notifications" }
 ferron-ui = { path = "../ferron-ui" }
 ferron-themes = { path = "../ferron-themes" }

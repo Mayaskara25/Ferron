@@ -1667,6 +1667,44 @@ dependencies = [
 ]
 
 [[package]]
+name = "ferron-calendar-widget"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "ferron-themes",
+ "ferron-ui",
+]
+
+[[package]]
+name = "ferron-codex-topbar"
+version = "0.1.0"
+dependencies = [
+ "ferron-codex-widget",
+ "ferron-ui",
+]
+
+[[package]]
+name = "ferron-codex-widget"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "ferron-themes",
+ "ferron-ui",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "ferron-cpu-topbar"
+version = "0.2.0"
+dependencies = [
+ "ferron-ram-topbar",
+ "ferron-themes",
+ "ferron-ui",
+ "libc",
+]
+
+[[package]]
 name = "ferron-notifications"
 version = "0.1.0"
 dependencies = [
@@ -1682,6 +1720,10 @@ dependencies = [
  "wayland-client",
  "wayland-protocols",
 ]
+
+[[package]]
+name = "ferron-ram-topbar"
+version = "0.2.0"
 
 [[package]]
 name = "ferron-services"
@@ -1717,10 +1759,16 @@ dependencies = [
  "calloop",
  "calloop-wayland-source",
  "chrono",
+ "ferron-calendar-widget",
+ "ferron-codex-topbar",
+ "ferron-codex-widget",
+ "ferron-cpu-topbar",
  "ferron-notifications",
+ "ferron-ram-topbar",
  "ferron-services",
  "ferron-themes",
  "ferron-ui",
+ "ferron-weather-widget",
  "futures",
  "futures-timer",
  "image",
@@ -1757,6 +1805,16 @@ dependencies = [
  "ferron-themes",
  "resvg 0.45.1",
  "swash",
+]
+
+[[package]]
+name = "ferron-weather-widget"
+version = "0.1.0"
+dependencies = [
+ "ferron-ui",
+ "reqwest",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]

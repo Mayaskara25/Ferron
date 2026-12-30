@@ -19,6 +19,7 @@ pub enum Page {
     Power,
     Notifications,
     KeyboardShortcuts,
+    General,
     About,
 }
 
@@ -27,7 +28,8 @@ const PAGES: &[(Page, &str, IconName, u32)] = &[
     (Page::Bluetooth, "Bluetooth", IconName::Bluetooth, 0x368bee),
     (Page::Ethernet, "Network", IconName::Globe, 0x3478f6),
     (Page::Power, "Battery", IconName::Battery, 0x48c45c),
-    (Page::About, "General", IconName::Settings, 0x858991),
+    (Page::General, "General", IconName::Settings, 0x858991),
+    (Page::About, "About", IconName::Info, 0x3478f6),
     (Page::Users, "Users & Accounts", IconName::User, 0x858991),
     (Page::Credentials, "Passwords", IconName::Lock, 0x3478f6),
     (Page::Appearance, "Appearance", IconName::Palette, 0x555abb),
@@ -143,10 +145,17 @@ fn matches_search(page: Page, label: &str, query: &str) -> bool {
             "keyboard",
         ],
 
-        Page::About => &["about", "system", "information"],
+        Page::General => &[
+            "storage", "disk", "loginitems", "startup", "autostart", "language",
+            "region", "locale", "date", "time", "timezone", "browser", "defaults",
+        ],
+        Page::About => &[
+            "about", "system", "information", "devicename", "model", "hardware",
+            "software", "storage", "disk", "memory", "ram", "processor", "cpu", "kernel", "version", "os",
+        ],
 
-        Page::TopBar => &["topbar","menubar","panel","systemtray","statusbar","clock","icons"],
-        Page::Widgets => &["calendar","desktop widgets","plugins"],
+        Page::TopBar => &["topbar","menubar","panel","systemtray","statusbar","clock","icons","codex","quota","reset"],
+        Page::Widgets => &["calendar","desktopwidgets","plugins","codex","quota","reset","weather"],
         Page::DesktopDock => &[
             "desktop",
             "dock",
@@ -197,7 +206,7 @@ pub fn show(ui: &mut Ui<'_>, page: &mut Page, search: &mut String) {
 
                     found = true;
 
-                    if query.is_empty() && matches!(id, Page::About | Page::Notifications) {
+                    if query.is_empty() && matches!(id, Page::General | Page::Notifications) {
                         ui.container(Style::column().h(12)).children(|_| {});
                     }
 
@@ -269,6 +278,15 @@ mod tests {
     fn search_matches(page: Page, term: &str) -> bool {
         let query = normalize(term);
         matches_search(page, page.label(), &query)
+    }
+
+    #[test]
+    fn general_and_about_have_separate_destinations() {
+        assert!(search_matches(Page::General, "login items"));
+        assert!(search_matches(Page::General, "time zone"));
+        assert!(!search_matches(Page::General, "About"));
+        assert!(search_matches(Page::About, "device name"));
+        assert!(!search_matches(Page::About, "General"));
     }
 
     #[test]

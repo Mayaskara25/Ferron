@@ -1,5 +1,7 @@
+use super::desktop_widget::Kind;
 use super::*;
-use chrono::{DateTime, Datelike, Local};
+use crate::bar::codex;
+use chrono::{DateTime, Local};
 use ferron_notifications::center_text::{CenterText, Line};
 use ferron_services::services::notifications::model::HistoryItem;
 use std::{
@@ -9,6 +11,47 @@ use std::{
 
 const ROW: i32 = 94;
 const HEADER: i32 = 52;
+// Feather locally so the wallpaper and input region remain clear between controls.
+fn shadow(cv: &mut Canvas<'_>, rect: Rect, spread: f32, opacity: f32) {
+    let cx = rect.x as f32 + rect.w as f32 * 0.5;
+    let cy = rect.y as f32 + rect.h as f32 * 0.5 + 2. * cv.scale;
+    let half = (rect.w - rect.h).max(0) as f32 * 0.5;
+    let radius = rect.h as f32 * 0.5 + spread * cv.scale;
+    for y in ((cy - radius) as i32).max(0)..((cy + radius).ceil() as i32).min(cv.h) {
+        let dy = (y as f32 + 0.5 - cy) / radius;
+        for x in
+            ((cx - half - radius) as i32).max(0)..((cx + half + radius).ceil() as i32).min(cv.w)
+        {
+            let dx = ((x as f32 + 0.5 - cx).abs() - half).max(0.) / radius;
+            let falloff = (1. - dx * dx - dy * dy).max(0.);
+            let edge = (x + 1).min(cv.w - x).min(y + 1).min(cv.h - y) as f32;
+            let fade = (edge / (10. * cv.scale)).min(1.);
+            let alpha = (opacity * falloff * falloff * fade).round() as u32;
+            cv.blend_premul(x, y, alpha << 24);
+        }
+    }
+}
+
+// Symmetric round-ended strokes, independent of font bearings and fractional scaling.
+fn close_mark(cv: &mut Canvas<'_>, bounds: Rect, color: Color, opacity: f32) {
+    let cx = bounds.x as f32 + bounds.w as f32 * 0.5;
+    let cy = bounds.y as f32 + bounds.h as f32 * 0.5;
+    let arm = 3.6 * cv.scale;
+    for y in bounds.y..bounds.y + bounds.h {
+        for x in bounds.x..bounds.x + bounds.w {
+            let dx = (x as f32 + 0.5 - cx).abs();
+            let dy = (y as f32 + 0.5 - cy).abs();
+            let t = ((dx + dy) * 0.5).min(arm);
+            let coverage = (0.75 * cv.scale + 0.5 - (dx - t).hypot(dy - t)).clamp(0., 1.);
+            cv.blend_premul(
+                x,
+                y,
+                color.alpha((opacity * coverage).round() as u8).premul(),
+            );
+        }
+    }
+}
+
 type Group = Vec<Arc<HistoryItem>>;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -19,8 +62,90 @@ enum Alignment {
     Right,
 }
 
-fn alignment_path() -> std::path::PathBuf {
-    crate::bar::preferences::path().with_file_name("calendar-alignment.json")
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct WidgetLayout {
+    calendar: Alignment,
+    codex: Option<Alignment>,
+    weather_first: bool,
+    codex_first: bool,
+}
+
+#[derive(Clone, Copy)]
+struct Drag {
+    kind: Kind,
+    start: (i32, i32),
+    delta: (i32, i32),
+    column: i32,
+}
+
+impl WidgetLayout {
+    fn path() -> std::path::PathBuf {
+        crate::bar::preferences::path().with_file_name("widget-layout.json")
+    }
+
+    fn load() -> Self {
+        std::fs::read(Self::path())
+            .ok()
+            .and_then(|data| serde_json::from_slice(&data).ok())
+            .unwrap_or_else(|| {
+                let calendar =
+                    std::fs::read(Self::path().with_file_name("calendar-alignment.json"))
+                        .ok()
+                        .and_then(|data| serde_json::from_slice(&data).ok())
+                        .unwrap_or_default();
+                Self {
+                    calendar,
+                    ..Default::default()
+                }
+            })
+    }
+
+    fn place(&mut self, drag: Drag, room: i32, both: bool, weather: bool) {
+        let (dx, dy) = drag.delta;
+        if weather && dy.abs() > 60 {
+            self.weather_first = if drag.kind == Kind::Weather {
+                dy < 0
+            } else {
+                dy > 0
+            };
+        }
+        if drag.kind == Kind::Weather {
+            return;
+        }
+        if both && !weather && dy.abs() > 60 {
+            self.codex_first = if drag.kind == Kind::Codex {
+                dy < 0
+            } else {
+                dy > 0
+            };
+        }
+        if dx.abs() < 4 || room == 0 {
+            return;
+        }
+        let next = Alignment::snap((drag.column + dx).clamp(0, room), room);
+        let opposite = match next {
+            Alignment::Left => Alignment::Right,
+            Alignment::Right => Alignment::Left,
+            Alignment::Center => Alignment::Center,
+        };
+        if drag.kind == Kind::Calendar {
+            self.calendar = next;
+            if both && next != Alignment::Center {
+                self.codex = Some(opposite);
+            }
+        } else {
+            self.codex = Some(next);
+            if both && next != Alignment::Center {
+                self.calendar = opposite;
+            }
+        }
+    }
+
+    fn save(&self) -> std::io::Result<()> {
+        let path = Self::path();
+        std::fs::create_dir_all(path.parent().unwrap())?;
+        std::fs::write(path, serde_json::to_vec(self)?)
+    }
 }
 
 impl Alignment {
@@ -45,11 +170,12 @@ impl Alignment {
 #[derive(Default)]
 pub(super) struct Center {
     pub(super) calendar_hidden: bool,
+    pub(super) codex: Option<codex::Card>,
     pub(super) weather: Option<Arc<weather::Card>>,
     editing: bool,
     lift: Option<Instant>,
-    alignment: Alignment,
-    drag: Option<(i32, i32)>,
+    layout: WidgetLayout,
+    drag: Option<Drag>,
     room: i32,
     groups: Vec<Group>,
     text: Option<CenterText>,
@@ -66,99 +192,14 @@ pub(super) struct Center {
 enum Action {
     EditWidgets,
     Gallery,
-    MoveCalendar(i32),
+    MoveWidget(Kind, i32),
     Close,
     Clear,
     Toggle(String),
     Remove(u32),
 }
 
-pub(super) struct Calendar(pub super::widget_settings::Month);
-
-impl Calendar {
-    pub fn current() -> Self {
-        let today = Local::now().date_naive();
-        Self(super::widget_settings::Month::new(
-            today.year(),
-            today.month(),
-            today.day(),
-            today.weekday().num_days_from_monday(),
-        ))
-    }
-
-    pub fn height(&self) -> i32 {
-        62 + self.0.rows() * 24
-    }
-
-    pub fn draw(
-        &self,
-        cv: &mut Canvas<'_>,
-        fonts: &mut Fonts,
-        theme: ThemeKind,
-        left: i32,
-        top: i32,
-    ) {
-        let height = self.height();
-        let panel_width = 212;
-        let s = cv.scale;
-        let px = |n: i32| (n as f32 * s).round() as i32;
-        let dark = theme == ThemeKind::Black;
-        let fg = if dark {
-            Color::WHITE
-        } else {
-            Color::rgb(24, 26, 34)
-        };
-        let rect = Rect::new(px(left), px(top), px(panel_width), px(height));
-        cv.add_blur_rounded_rect(rect, 20. * s);
-        cv.fill_rounded_rect(
-            rect,
-            20. * s,
-            if dark {
-                Color::rgba(34, 34, 36, 228)
-            } else {
-                Color::rgba(255, 255, 255, 224)
-            },
-        );
-        let red = Color::rgb(246, 55, 65);
-        let muted = if dark {
-            Color::rgb(174, 174, 182)
-        } else {
-            Color::rgb(96, 96, 106)
-        };
-
-        fonts.draw_styled(
-            cv,
-            px(left + 16),
-            px(top + 23),
-            true,
-            px(12) as u16,
-            red,
-            self.0.title,
-        );
-        let center = |col: i32| left + 10 + (panel_width - 20) * (2 * col + 1) / 14;
-        self.0.cells(|col, row, text, active| {
-            let y = top + 42 + row * 24;
-            let cx = px(center(col));
-            if active {
-                cv.fill_rounded_rect(
-                    Rect::new(cx - px(11), px(y - 11), px(22), px(22)),
-                    11. * s,
-                    red,
-                );
-            }
-            let color = if active {
-                Color::WHITE
-            } else if col >= 5 {
-                muted
-            } else {
-                fg
-            };
-            let size = px(13) as u16;
-            let tw = fonts.measure_styled(true, size, text).0;
-            fonts.draw_styled(cv, cx - tw / 2, px(y + 4), true, size, color, text);
-        });
-    }
-}
+pub(super) use ferron_calendar_widget::Calendar;
 
 fn progress(start: Option<Instant>) -> f32 {
     start.map_or(1., |t| {
@@ -203,15 +244,13 @@ impl ShellApp {
         self.show_popup(id, 0, PopupKind::Center, (w, height), x, 1.);
         self.center = Center {
             calendar_hidden: !self.widgets.center,
+            codex: self.widgets.codex_center.then_some(self.usage.codex.card),
             weather: if self.widgets.weather_center {
                 self.weather.card.clone()
             } else {
                 None
             },
-            alignment: std::fs::read(alignment_path())
-                .ok()
-                .and_then(|data| serde_json::from_slice(&data).ok())
-                .unwrap_or_default(),
+            layout: WidgetLayout::load(),
             slide: Some(Instant::now()),
             ..Default::default()
         };
@@ -265,7 +304,7 @@ impl Center {
     }
 
     pub(super) fn scrollable(&self) -> bool {
-        (!self.calendar_hidden || self.weather.is_some()) && self.limit > 0
+        (!self.calendar_hidden || self.weather.is_some() || self.codex.is_some()) && self.limit > 0
     }
 
     pub(super) fn handles(&self, event: &PointerEvent) -> bool {
@@ -285,20 +324,25 @@ impl Center {
     pub(super) fn pointer(&mut self, event: &PointerEvent) {
         match &event.kind {
             PointerEventKind::Motion { .. } => {
-                if let Some((grab, offset)) = &mut self.drag {
-                    *offset = (event.position.0.round() as i32 - *grab).clamp(0, self.room);
+                if let Some(drag) = &mut self.drag {
+                    drag.delta = (
+                        event.position.0.round() as i32 - drag.start.0,
+                        event.position.1.round() as i32 - drag.start.1,
+                    );
                 }
             }
             PointerEventKind::Release {
                 button: BTN_LEFT, ..
             } => {
-                if let Some((_, offset)) = self.drag.take() {
-                    self.alignment = Alignment::snap(offset, self.room);
-                    let path = alignment_path();
-                    if let Err(e) = std::fs::create_dir_all(path.parent().unwrap())
-                        .and_then(|_| std::fs::write(path, serde_json::to_vec(&self.alignment)?))
-                    {
-                        eprintln!("Could not save calendar alignment: {e}");
+                if let Some(drag) = self.drag.take() {
+                    self.layout.place(
+                        drag,
+                        self.room,
+                        !self.calendar_hidden && self.codex.is_some(),
+                        self.weather.is_some(),
+                    );
+                    if let Err(e) = self.layout.save() {
+                        eprintln!("Could not save widget layout: {e}");
                     }
                 }
             }
@@ -323,7 +367,14 @@ impl Center {
                 };
                 match action.clone() {
                     Action::Close => self.close(),
-                    Action::MoveCalendar(offset) => self.drag = Some((x - offset, offset)),
+                    Action::MoveWidget(kind, column) => {
+                        self.drag = Some(Drag {
+                            kind,
+                            column,
+                            start: (x, y),
+                            delta: (0, 0),
+                        })
+                    }
                     Action::EditWidgets => {
                         self.editing = !self.editing;
                         self.lift = Some(Instant::now());
@@ -414,15 +465,54 @@ impl Center {
         let show_footer = h >= 320 && width >= 212;
         let has_calendar = show_footer && !self.calendar_hidden;
         let has_weather = show_footer && self.weather.is_some();
-        let has_widgets = has_calendar || has_weather;
+        let has_codex = show_footer && self.codex.is_some();
+        let has_widgets = has_calendar || has_weather || has_codex;
         let calendar = Calendar::current();
         let calendar_height = if has_calendar { calendar.height() } else { 0 };
-        let weather_offset = if has_calendar && has_weather {
-            calendar_height + 12
+        self.room = (width - 212).max(0);
+        if !has_widgets {
+            self.editing = false;
+            self.drag = None;
+        }
+        let offset = self.layout.calendar.offset(self.room);
+        let column = self
+            .layout
+            .codex
+            .map(|a| a.offset(self.room))
+            .unwrap_or_else(|| {
+                if has_calendar {
+                    self.room - offset
+                } else {
+                    self.room / 2
+                }
+            });
+        let paired = has_calendar && has_codex && (offset - column).abs() >= codex::WIDTH + 12;
+        let stacked = has_calendar && has_codex && !paired;
+        let step = calendar.height() + 12;
+        let small_height = if stacked {
+            calendar_height + step
+        } else if has_codex {
+            calendar.height()
         } else {
             calendar_height
         };
-        let height = weather_offset + if has_weather { weather::HEIGHT } else { 0 };
+        let weather_height = if has_weather { weather::HEIGHT } else { 0 };
+        let gap = if has_weather && small_height > 0 {
+            12
+        } else {
+            0
+        };
+        let height = small_height + weather_height + gap;
+        let small_top = if self.layout.weather_first {
+            weather_height + gap
+        } else {
+            0
+        };
+        let weather_top = if self.layout.weather_first {
+            0
+        } else {
+            small_height + gap
+        };
         let history_height = total.max(76);
         // With widgets, scroll the entire stack. Otherwise preserve the normal history viewport.
         let footer = if show_footer { 58 } else { 0 };
@@ -430,11 +520,6 @@ impl Center {
         self.scroll = self.scroll.clamp(0, self.limit);
         let bottom = HEADER + history_height - self.scroll;
         if show_footer {
-            self.room = width - 212;
-            let offset = self
-                .drag
-                .map(|(_, offset)| offset.clamp(0, self.room))
-                .unwrap_or_else(|| self.alignment.offset(self.room));
             let left = x + offset;
             let lift = if self.editing {
                 progress(self.lift)
@@ -442,32 +527,99 @@ impl Center {
                 1. - progress(self.lift)
             };
             let top = bottom + 12 - (lift * 5.).round() as i32;
-            if has_calendar && top < h {
+            let mut cards = [
+                (
+                    Kind::Calendar,
+                    has_calendar,
+                    offset,
+                    small_top
+                        + if stacked && self.layout.codex_first {
+                            step
+                        } else {
+                            0
+                        },
+                    212,
+                    calendar_height,
+                ),
+                (
+                    Kind::Codex,
+                    has_codex,
+                    column,
+                    small_top
+                        + if stacked && !self.layout.codex_first {
+                            step
+                        } else {
+                            0
+                        },
+                    codex::WIDTH,
+                    calendar.height(),
+                ),
+                (
+                    Kind::Weather,
+                    has_weather,
+                    0,
+                    weather_top,
+                    width,
+                    weather_height,
+                ),
+            ];
+            // Paint the dragged card last without changing the stack or scroll range until release.
+            if let Some(drag) = self.drag {
+                if let Some(index) = cards
+                    .iter()
+                    .position(|&(kind, visible, ..)| kind == drag.kind && visible)
+                {
+                    cards.swap(index, 2);
+                } else {
+                    self.drag = None;
+                }
+            }
+            for (kind, visible, col, row, cw, ch) in cards {
+                if !visible {
+                    continue;
+                }
+                let active = self.drag.filter(|drag| drag.kind == kind);
+                let (dx, dy) = active.map_or((0, 0), |drag| drag.delta);
+                let cx = x + (col + dx).clamp(0, width - cw);
+                let cy = top + (row + dy).clamp(0, height - ch);
+                if cy >= h || cy + ch <= 0 {
+                    continue;
+                }
                 if self.editing {
-                    let snapped = x + Alignment::snap(offset, self.room).offset(self.room);
+                    let ink = if active.is_some() {
+                        Color::rgb(103, 189, 255)
+                    } else {
+                        Color::rgba(92, 163, 255, 210)
+                    };
+                    cv.fill_rounded_rect(
+                        box_at(cx - 2, cy + 3, cw + 4, ch + 4),
+                        22. * s,
+                        Color::rgba(0, 0, 0, 85),
+                    );
                     cv.stroke_rounded_rect(
-                        box_at(snapped - 4, top - 4, 220, calendar_height + 8),
+                        box_at(cx - 4, cy - 4, cw + 8, ch + 8),
                         23. * s,
                         2. * s,
-                        Color::rgba(92, 163, 255, 230),
+                        ink,
                     );
-                    cv.fill_rounded_rect(
-                        box_at(left - 2, top + 2, 216, calendar_height + 4),
-                        22. * s,
-                        Color::rgba(0, 0, 0, 80),
-                    );
-                    self.hits.push((
-                        Rect::new(left, top, 212, calendar_height),
-                        Action::MoveCalendar(offset),
-                    ));
+                    self.hits
+                        .push((Rect::new(cx, cy, cw, ch), Action::MoveWidget(kind, col)));
                 }
-                calendar.draw(cv, fonts, theme, left, top);
+                match kind {
+                    Kind::Calendar => calendar.draw(cv, fonts, theme, cx, cy),
+                    Kind::Codex => {
+                        if let Some(card) = &self.codex {
+                            card.draw(cv, fonts, theme, cx, cy, ch);
+                        }
+                    }
+                    Kind::Weather => {
+                        if let Some(card) = &self.weather {
+                            card.draw(cv, fonts, cx, cy, cw);
+                        }
+                    }
+                }
             }
-            let weather_top = bottom + 12 + weather_offset;
-            if let Some(card) = self.weather.as_ref().filter(|_| weather_top < h) {
-                card.draw(cv, fonts, x, weather_top, width);
-            }
-            let left = if has_weather {
+            let left = if has_weather || has_codex || !has_calendar {
                 x + (width - 212) / 2
             } else {
                 left
@@ -476,6 +628,7 @@ impl Center {
             if y < h {
                 let mut button = |left: i32, w: i32, title: &str, action: Action| {
                     let rect = box_at(left, y, w, 28);
+                    shadow(cv, rect, 12., 96.);
                     cv.add_blur_rounded_rect(rect, 14. * s);
                     cv.fill_rounded_rect(
                         rect,
@@ -500,17 +653,8 @@ impl Center {
                     );
                     self.hits.push((Rect::new(left, y, w, 28), action));
                 };
-                if !has_calendar {
-                    button(
-                        left + 24,
-                        164,
-                        if has_weather {
-                            "Edit Widgets"
-                        } else {
-                            "Add Widgets…"
-                        },
-                        Action::Gallery,
-                    );
+                if !has_widgets {
+                    button(left + 24, 164, "Add Widgets…", Action::Gallery);
                 } else if self.editing {
                     button(left, 128, "Add Widgets…", Action::Gallery);
                     button(left + 136, 76, "Done", Action::EditWidgets);
@@ -525,6 +669,18 @@ impl Center {
             + (width
                 - (fonts.measure_styled(true, px(16) as u16, empty).0 as f32 / s).round() as i32)
                 / 2;
+        let title = "Notification Center";
+        let title_space = width - if self.groups.is_empty() { 40 } else { 106 };
+        let title_width = fonts
+            .measure_styled(true, px(19) as u16, title)
+            .0
+            .min(px(title_space));
+        shadow(
+            cv,
+            Rect::new(px(x + 3), px(15), title_width, px(20)),
+            15.,
+            92.,
+        );
         let mut label = |cv: &mut Canvas<'_>, x, y, size, bold, color, text: &str, space| {
             let size = px(size).max(1) as u16;
             let mut line = text.to_string();
@@ -546,19 +702,11 @@ impl Center {
             fonts.draw_styled(cv, px(x), px(y), bold, size, color, &line);
         };
         for (dy, color) in [(1, Color::rgba(0, 0, 0, 180)), (0, Color::WHITE)] {
-            label(
-                cv,
-                x + 3,
-                33 + dy,
-                19,
-                true,
-                color,
-                "Notification Center",
-                width - 106,
-            );
+            label(cv, x + 3, 32 + dy, 19, true, color, title, title_space);
         }
         if !self.groups.is_empty() {
             let r = box_at(x + width - 100, 12, 68, 26);
+            shadow(cv, r, 10., 92.);
             cv.add_blur_rounded_rect(r, 13. * s);
             cv.fill_rounded_rect(r, 13. * s, button_bg);
             cv.stroke_rounded_rect(r, 13. * s, s, border);
@@ -567,36 +715,33 @@ impl Center {
                 .push((Rect::new(x + width - 100, 12, 68, 26), Action::Clear));
         }
         let close = box_at(x + width - 26, 12, 26, 26);
+        shadow(cv, close, 10., 104.);
         cv.add_blur_rounded_rect(close, 13. * s);
         cv.fill_rounded_rect(close, 13. * s, button_bg);
         cv.stroke_rounded_rect(close, 13. * s, s, border);
-        label(cv, x + width - 20, 31, 19, false, fg, "×", 22);
+        close_mark(cv, close, fg, 245.);
         self.hits
             .push((Rect::new(x + width - 28, 10, 30, 30), Action::Close));
         if self.groups.is_empty() {
             if self.scroll > 16 {
                 return;
             }
-            // Leave the desktop visible and clickable behind the empty message.
-            for (dx, dy, alpha) in [
-                (-2, 1, 38),
-                (2, 1, 38),
-                (0, 3, 45),
-                (-1, 0, 65),
-                (1, 0, 65),
-                (0, 1, 150),
-            ] {
-                label(
-                    cv,
-                    empty_x + dx,
-                    HEADER + 44 + dy,
-                    16,
-                    true,
-                    Color::rgba(0, 0, 0, alpha),
-                    empty,
-                    width,
-                );
-            }
+            shadow(
+                cv,
+                box_at(empty_x, HEADER + 29, width - 2 * (empty_x - x), 18),
+                24.,
+                106.,
+            );
+            label(
+                cv,
+                empty_x,
+                HEADER + 45,
+                16,
+                true,
+                Color::rgba(0, 0, 0, 165),
+                empty,
+                width,
+            );
             label(
                 cv,
                 empty_x,
@@ -709,16 +854,7 @@ impl Center {
                         Action::Toggle(item.sender.clone()),
                     ));
                 }
-                label(
-                    cv,
-                    x + width - 25,
-                    y + 23,
-                    16,
-                    false,
-                    fg.alpha(165),
-                    "×",
-                    20,
-                );
+                close_mark(cv, box_at(x + width - 32, y, 32, 34), fg, 165.);
                 self.hits.push((
                     Rect::new(x + width - 32, y, 32, 34),
                     Action::Remove(item.id),
@@ -736,7 +872,7 @@ impl Center {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ferron_services::services::notifications::{model::Store, Notification};
+    use ferron_services::services::notifications::{Notification, model::Store};
 
     fn push(store: &mut Store, id: u32, sender: &str, transient: bool) {
         store.replace(Notification {
@@ -775,10 +911,11 @@ mod tests {
         let mut pixels = vec![0; 408 * 640];
         let mut cv = Canvas::new(&mut pixels, 408, 640);
         center.draw(&mut cv, &mut fonts, ThemeKind::Black);
-        assert!(cv
-            .blur_rects
-            .iter()
-            .any(|r| r.y > HEADER + 44 && r.w == 212 && r.h >= 118 && r.y + r.h <= 640));
+        assert!(
+            cv.blur_rects
+                .iter()
+                .any(|r| r.y > HEADER + 44 && r.w == 212 && r.h >= 118 && r.y + r.h <= 640)
+        );
         let button = center
             .hits
             .iter()
@@ -786,10 +923,11 @@ mod tests {
             .unwrap()
             .0;
         assert!(button.y > HEADER + 76 + 158 && button.y + button.h <= 640);
-        assert!(cv
-            .buf
-            .iter()
-            .any(|&pixel| (pixel >> 16) & 255 > 230 && pixel & 255 < 90));
+        assert!(
+            cv.buf
+                .iter()
+                .any(|&pixel| (pixel >> 16) & 255 > 230 && pixel & 255 < 90)
+        );
     }
 
     #[test]
@@ -811,19 +949,104 @@ mod tests {
         assert!(center.scrollable());
         center.scroll = center.limit;
         for (offset, expected) in [(10, 14), (82, 98), (160, 182)] {
-            center.alignment = Alignment::snap(offset, 168);
+            center.layout.calendar = Alignment::snap(offset, 168);
             center.draw(&mut cv, &mut fonts, ThemeKind::Black);
-            assert!(center
-                .hits
-                .iter()
-                .any(|(r, a)| matches!(a, Action::MoveCalendar(_))
-                    && r.x == expected
-                    && r.y + r.h < 500));
+            assert!(center.hits.iter().any(|(r, a)| matches!(
+                a,
+                Action::MoveWidget(Kind::Calendar, _)
+            ) && r.x == expected
+                && r.y + r.h < 500));
         }
         center.calendar_hidden = true;
         center.draw(&mut cv, &mut fonts, ThemeKind::Black);
         assert!(!center.scrollable());
         assert_eq!((center.scroll, center.limit), (0, 0));
+    }
+
+    #[test]
+    fn editing_lifts_every_card_even_without_calendar() {
+        let mut fonts = Fonts::new();
+        let mut pixels = vec![0; 464 * 840];
+        let mut cv = Canvas::new(&mut pixels, 464, 840);
+        for calendar_hidden in [false, true] {
+            let mut center = Center {
+                calendar_hidden,
+                codex: Some(Default::default()),
+                weather: Some(Arc::new(weather::Card::loading("Test"))),
+                ..Default::default()
+            };
+            center.draw(&mut cv, &mut fonts, ThemeKind::Black);
+            assert!(
+                center
+                    .hits
+                    .iter()
+                    .any(|(_, a)| matches!(a, Action::EditWidgets))
+            );
+            assert!(
+                !center
+                    .hits
+                    .iter()
+                    .any(|(_, a)| matches!(a, Action::MoveWidget(..)))
+            );
+            center.editing = true;
+            center.draw(&mut cv, &mut fonts, ThemeKind::Black);
+            let card = |kind| {
+                center.hits.iter().find_map(|(r, a)| {
+                    matches!(a,Action::MoveWidget(k,_) if *k==kind).then_some(*r)
+                })
+            };
+            let codex = card(Kind::Codex).unwrap();
+            assert_eq!(codex.y, HEADER + 76 + 12 - 5);
+            assert_eq!(card(Kind::Weather).unwrap().y, codex.y + codex.h + 12);
+            if calendar_hidden {
+                assert!(card(Kind::Calendar).is_none());
+            } else {
+                let calendar = card(Kind::Calendar).unwrap();
+                assert_eq!(calendar.y, codex.y);
+                assert_eq!(calendar.x, codex.x + codex.w + 12);
+            }
+        }
+    }
+
+    #[test]
+    fn dragging_either_small_card_swaps_sides_and_weather_moves_between_rows() {
+        let mut layout = WidgetLayout::default();
+        let drag = |kind, column, delta| Drag {
+            kind,
+            column,
+            start: (0, 0),
+            delta,
+        };
+        layout.place(drag(Kind::Codex, 0, (220, 0)), 224, true, true);
+        assert_eq!(layout.calendar, Alignment::Left);
+        assert_eq!(layout.codex, Some(Alignment::Right));
+        layout.place(drag(Kind::Calendar, 0, (224, 0)), 224, true, true);
+        assert_eq!(layout.calendar, Alignment::Right);
+        assert_eq!(layout.codex, Some(Alignment::Left));
+        layout.place(drag(Kind::Weather, 0, (0, -160)), 224, true, true);
+        assert!(layout.weather_first);
+        layout.place(drag(Kind::Weather, 0, (0, 160)), 224, true, true);
+        assert!(!layout.weather_first);
+    }
+
+    #[test]
+    fn close_mark_is_centered_at_fractional_scales() {
+        for side in [26, 33, 39, 52] {
+            let mut pixels = vec![0; side * side];
+            let mut cv =
+                Canvas::with_scale(&mut pixels, side as i32, side as i32, side as f32 / 26.);
+            close_mark(
+                &mut cv,
+                Rect::new(0, 0, side as i32, side as i32),
+                Color::WHITE,
+                255.,
+            );
+            assert!(pixels.iter().any(|&p| p != 0));
+            for row in pixels.chunks_exact(side) {
+                assert!(row.iter().eq(row.iter().rev()));
+            }
+            assert!(pixels.iter().eq(pixels.iter().rev()));
+        }
     }
 
     #[test]
@@ -836,12 +1059,20 @@ mod tests {
         let mut pixels = vec![0; 408 * 640];
         let mut cv = Canvas::new(&mut pixels, 408, 640);
         center.draw(&mut cv, &mut fonts, ThemeKind::White);
-        assert!(center
-            .hits
-            .iter()
-            .any(|(_, action)| matches!(action, Action::Gallery)));
+        assert!(
+            center
+                .hits
+                .iter()
+                .any(|(_, action)| matches!(action, Action::Gallery))
+        );
         assert!(!center.scrollable());
         assert!(!cv.blur_rects.iter().any(|r| r.w == 212));
+        let (button, _) = center
+            .hits
+            .iter()
+            .find(|(_, a)| matches!(a, Action::Gallery))
+            .unwrap();
+        assert_eq!(button.x * 2 + button.w, 408);
     }
 
     #[test]

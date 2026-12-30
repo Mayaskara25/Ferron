@@ -233,7 +233,9 @@ pub struct Ui {
 }
 
 impl Ui {
-    pub fn has_cards(&self) -> bool { !self.cards.is_empty() }
+    pub fn has_cards(&self) -> bool {
+        !self.cards.is_empty()
+    }
 
     #[allow(clippy::too_many_arguments)]
     pub fn new(
@@ -280,7 +282,11 @@ impl Ui {
     pub fn sync(&mut self) {
         let items: Vec<Notification> = {
             let mut store = self.store.lock().unwrap();
-            let limit = if store.center_open { 0 } else { render::MAX_CARDS };
+            let limit = if store.center_open {
+                0
+            } else {
+                render::MAX_CARDS
+            };
             if store.items.len() > limit {
                 for dropped in store.items.drain(limit..) {
                     let _ = self.closed.try_send(CloseRequest {
@@ -861,9 +867,7 @@ fn set_rounded_blur_region(
     let Ok(region) = Region::new(compositor) else {
         return;
     };
-    let r = render::RADIUS
-        .min(w as f32 * 0.5)
-        .min(h as f32 * 0.5);
+    let r = render::RADIUS.min(w as f32 * 0.5).min(h as f32 * 0.5);
     let r_i = r.floor() as i32;
     if r_i < 2 {
         region.add(0, 0, w, h);

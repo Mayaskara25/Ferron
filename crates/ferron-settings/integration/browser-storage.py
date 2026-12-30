@@ -27,10 +27,18 @@ guarded = "--wait-for-login" in sys.argv
 if guarded and not os.access(guard, os.X_OK):
     raise SystemExit("Install ferron-unlock before enabling guarded browser launches")
 
+# xdg-utils splits Exec at the first space without unquoting it. Keep
+# ordinary absolute paths bare and use env for paths requiring quotes.
+def guard_command(path):
+    if re.fullmatch(r"/[A-Za-z0-9_./+-]+", str(path)):
+        return str(path)
+    escaped = re.sub(r'(["`$\\])', lambda m: "\\" + m.group(), str(path))
+    return '/usr/bin/env "' + escaped.replace("\\", "\\\\").replace("%", "%%") + '"'
+
 def launch(match):
     cmd, args = match.groups()
     if guarded:
-        cmd = 'Exec="' + str(guard) + '" ' + cmd.removeprefix("Exec=")
+        cmd = "Exec=" + guard_command(guard) + " " + cmd.removeprefix("Exec=")
     if store.search(args):
         return cmd + store.sub(flag, args)
     return cmd + " " + flag + args
@@ -44,7 +52,15 @@ if "--code-only" not in sys.argv:
         source = path if path.is_file() else Path("/usr/share/applications") / name
         if source.is_file():
             text = source.read_text()
-            update(path, text, re.sub(r"^(Exec=/(?:usr/bin/|opt/brave\.com/brave/|opt/google/chrome/)(?:brave-browser(?:-stable)?|google-chrome(?:-stable)?))(?= |$)(.*)$", launch, text, flags=re.M))
+            original = text
+            if guarded or "--repair-launchers" in sys.argv:
+                text = re.sub(r'^Exec="' + re.escape(str(guard)) + r'" ', lambda _: "Exec=" + guard_command(guard) + " ", text, flags=re.M)
+            if "--repair-launchers" in sys.argv:
+                update(path, original, text)
+                continue
+            update(path, original, re.sub(r"^(Exec=/(?:usr/bin/|opt/brave\.com/brave/|opt/google/chrome/)(?:brave-browser(?:-stable)?|google-chrome(?:-stable)?))(?= |$)(.*)$", launch, text, flags=re.M))
+    if "--repair-launchers" in sys.argv:
+        sys.exit(0)
     for name in ("brave-flags.conf", "chrome-flags.conf"):
         path = config / name
         if path.is_file():

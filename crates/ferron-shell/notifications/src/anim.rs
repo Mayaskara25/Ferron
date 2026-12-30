@@ -99,7 +99,11 @@ mod tests {
         let anim = Anim::Entering(start);
 
         assert_eq!(anim.progress(start), 0.0, "arrives from nothing");
-        assert_eq!(anim.progress(start + DURATION), 1.0, "settles exactly at rest");
+        assert_eq!(
+            anim.progress(start + DURATION),
+            1.0,
+            "settles exactly at rest"
+        );
         assert_eq!(anim.progress(start + DURATION * 10), 1.0, "and stays there");
         assert!(anim.running());
         assert!(!anim.finished(start));
@@ -113,7 +117,10 @@ mod tests {
         let mut previous = 0.0;
         for step in 0..=20 {
             let progress = anim.progress(start + DURATION * step / 20);
-            assert!(progress >= previous, "{progress} went backwards at step {step}");
+            assert!(
+                progress >= previous,
+                "{progress} went backwards at step {step}"
+            );
             previous = progress;
         }
         assert_eq!(previous, 1.0);
@@ -131,8 +138,16 @@ mod tests {
         assert_eq!(anim.progress(start), 1.0, "leaves from rest");
         assert!(!anim.finished(departed));
         assert!(anim.finished(departed + DURATION));
-        assert_eq!(anim.progress(departed + DURATION), 0.0, "and ends invisible");
-        assert_eq!(anim.progress(departed + DURATION * 10), 0.0, "and stays there");
+        assert_eq!(
+            anim.progress(departed + DURATION),
+            0.0,
+            "and ends invisible"
+        );
+        assert_eq!(
+            anim.progress(departed + DURATION * 10),
+            0.0,
+            "and stays there"
+        );
     }
 
     /// The easing is what makes it feel like macOS rather than a linear wipe.
@@ -141,7 +156,10 @@ mod tests {
         let start = Instant::now();
         let anim = Anim::Entering(start);
         let halfway = anim.progress(start + DURATION / 2);
-        assert!(halfway > 0.8, "covers most of the distance early, got {halfway}");
+        assert!(
+            halfway > 0.8,
+            "covers most of the distance early, got {halfway}"
+        );
         assert!(halfway < 1.0, "but not all of it, got {halfway}");
     }
 }

@@ -362,7 +362,10 @@ fn run_ipc_stream(
                     IpcEvent::Other => {}
                 }
                 if changed {
-                    let mut next = Windows { focused: *focused_id.lock().unwrap(), ..Default::default() };
+                    let mut next = Windows {
+                        focused: *focused_id.lock().unwrap(),
+                        ..Default::default()
+                    };
                     for w in windows.lock().unwrap().values() {
                         next.can_minimize |= w.is_minimized.is_some();
                         if let Some(id) = &w.app_id {
@@ -682,7 +685,9 @@ pub static SYSTEM_MENU: std::sync::LazyLock<Vec<MenuItem>> = std::sync::LazyLock
             label: label.into(),
             enabled: true,
             separator: false,
-            action: Some(MenuAction::IpcSpawn(command.iter().map(|s| s.to_string()).collect())),
+            action: Some(MenuAction::IpcSpawn(
+                command.iter().map(|s| s.to_string()).collect(),
+            )),
             ..MenuItem::separator()
         }
     }
@@ -718,10 +723,18 @@ pub static SYSTEM_MENU: std::sync::LazyLock<Vec<MenuItem>> = std::sync::LazyLock
 #[test]
 fn power_commands_require_a_second_selection() {
     for operation in ["reboot", "poweroff"] {
-        let action = Some(MenuAction::IpcSpawn(vec!["systemctl".into(), operation.into()]));
+        let action = Some(MenuAction::IpcSpawn(vec![
+            "systemctl".into(),
+            operation.into(),
+        ]));
         assert!(SYSTEM_MENU.iter().all(|item| item.action != action));
-        assert!(SYSTEM_MENU.iter().any(|item| item.action.is_none()
-            && item.children.iter().any(|child| child.enabled && child.action == action)));
+        assert!(SYSTEM_MENU.iter().any(|item| {
+            item.action.is_none()
+                && item
+                    .children
+                    .iter()
+                    .any(|child| child.enabled && child.action == action)
+        }));
     }
 }
 

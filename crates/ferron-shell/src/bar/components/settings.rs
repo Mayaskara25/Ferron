@@ -242,12 +242,7 @@ pub fn media_control_at(x: f64, y: f64, scale: f32) -> Option<MediaControl> {
     media_control_at_offset(x, y, 0, scale)
 }
 
-pub fn media_control_at_offset(
-    x: f64,
-    y: f64,
-    y_offset: i32,
-    scale: f32,
-) -> Option<MediaControl> {
+pub fn media_control_at_offset(x: f64, y: f64, y_offset: i32, scale: f32) -> Option<MediaControl> {
     let scale = scale.max(1.0);
     let x = x * scale as f64;
     let y = y * scale as f64;
@@ -614,7 +609,14 @@ fn draw_audio_device_list(
     let row_px = px(12).clamp(9, 40) as u16;
 
     let Some(devices) = audio_devices else {
-        fonts.draw(cv, left, y + px(16), row_px, muted, "Loading audio devices…");
+        fonts.draw(
+            cv,
+            left,
+            y + px(16),
+            row_px,
+            muted,
+            "Loading audio devices…",
+        );
         return;
     };
 
@@ -632,7 +634,12 @@ fn draw_audio_device_list(
         for dev in list.iter().take(MAX_AUDIO_DEVICES) {
             if dev.is_default {
                 cv.fill_rounded_rect(
-                    Rect::new(card.x + px(6), *y + px(1), card.w - px(12), px(AUDIO_ROW_H - 2)),
+                    Rect::new(
+                        card.x + px(6),
+                        *y + px(1),
+                        card.w - px(12),
+                        px(AUDIO_ROW_H - 2),
+                    ),
                     6.0 * scale,
                     Color::rgba(35, 126, 250, 42),
                 );
@@ -646,13 +653,7 @@ fn draw_audio_device_list(
                     blue,
                 );
             }
-            let label = fit(
-                fonts,
-                &dev.name,
-                dev.is_default,
-                row_px,
-                card.w - px(46),
-            );
+            let label = fit(fonts, &dev.name, dev.is_default, row_px, card.w - px(46));
             fonts.draw_styled(
                 cv,
                 left,
@@ -672,7 +673,14 @@ fn draw_audio_device_list(
     }
     draw_section(cv, fonts, svgs, &mut y, "Input", &devices.sources);
     if devices.sinks.is_empty() && devices.sources.is_empty() {
-        fonts.draw(cv, left, y + px(16), row_px, muted, "No audio devices found");
+        fonts.draw(
+            cv,
+            left,
+            y + px(16),
+            row_px,
+            muted,
+            "No audio devices found",
+        );
     }
 }
 
@@ -731,21 +739,11 @@ fn draw_control_card(cv: &mut Canvas<'_>, theme: ThemeKind, bounds: Rect, scale:
     cv.stroke_rounded_rect(bounds, 12. * scale, scale, rim);
 }
 
-pub(crate) fn panel_glass(
-    cv: &mut Canvas<'_>,
-    bounds: Rect,
-    radius: f32,
-    theme: ThemeKind,
-) {
-    let mut style = glass_mode(theme)
-        .style()
-        .without_shadow();
+pub(crate) fn panel_glass(cv: &mut Canvas<'_>, bounds: Rect, radius: f32, theme: ThemeKind) {
+    let mut style = glass_mode(theme).style().without_shadow();
 
     (style.fill_top, style.fill_bottom) = match theme {
-        ThemeKind::Black => (
-            Color::rgba(0, 0, 0, 50),
-            Color::rgba(0, 0, 0, 70),
-        ),
+        ThemeKind::Black => (Color::rgba(0, 0, 0, 50), Color::rgba(0, 0, 0, 70)),
         ThemeKind::White => (
             Color::rgba(241, 246, 255, 200),
             Color::rgba(222, 232, 246, 202),
@@ -1192,7 +1190,10 @@ mod tests {
             }],
         };
 
-        assert_eq!(popup_size_with_audio(false, false, Some(&devices)), popup_size(false));
+        assert_eq!(
+            popup_size_with_audio(false, false, Some(&devices)),
+            popup_size(false)
+        );
         let (w, h) = popup_size_with_audio(false, true, Some(&devices));
         assert!(h > popup_size(false).1);
 
@@ -1223,9 +1224,18 @@ mod tests {
         let sink1_y = (SOUND_Y + DISPLAY_HEIGHT + 10 + AUDIO_SECTION_H + 10) as f64;
         let sink2_y = sink1_y + AUDIO_ROW_H as f64;
         let source1_y = sink2_y + AUDIO_ROW_H as f64 + 6.0 + AUDIO_SECTION_H as f64;
-        assert_eq!(audio_device_at(100.0, sink1_y, true, Some(&devices)), Some(59));
-        assert_eq!(audio_device_at(100.0, sink2_y, true, Some(&devices)), Some(62));
-        assert_eq!(audio_device_at(100.0, source1_y, true, Some(&devices)), Some(60));
+        assert_eq!(
+            audio_device_at(100.0, sink1_y, true, Some(&devices)),
+            Some(59)
+        );
+        assert_eq!(
+            audio_device_at(100.0, sink2_y, true, Some(&devices)),
+            Some(62)
+        );
+        assert_eq!(
+            audio_device_at(100.0, source1_y, true, Some(&devices)),
+            Some(60)
+        );
         assert_eq!(audio_device_at(100.0, sink1_y, false, Some(&devices)), None);
     }
 

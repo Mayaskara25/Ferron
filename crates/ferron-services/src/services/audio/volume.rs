@@ -42,8 +42,7 @@ pub fn parse_wpctl_audio_devices(status: &str) -> AudioDevices {
             continue;
         }
 
-        let stripped = raw
-            .trim_start_matches([' ', '\t', '│', '├', '└', '─']);
+        let stripped = raw.trim_start_matches([' ', '\t', '│', '├', '└', '─']);
         if stripped.starts_with("Sinks:") {
             section = Section::Sinks;
             continue;

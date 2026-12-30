@@ -56,13 +56,7 @@ impl ClipboardThumbCache {
         self.order.retain(|&id| keep(id));
     }
 
-    pub fn get_or_load(
-        &mut self,
-        id: u64,
-        path: &Path,
-        size: u32,
-        radius: f32,
-    ) -> Option<&[u32]> {
+    pub fn get_or_load(&mut self, id: u64, path: &Path, size: u32, radius: f32) -> Option<&[u32]> {
         if size == 0 {
             return None;
         }
@@ -226,9 +220,8 @@ pub fn draw(
     let target_h = panel_h;
     let panel_h = animation.map_or(target_h, |a| a.advance(target_h, Instant::now()));
     let max_rows = if grid { rows * 2 } else { MAX_VISIBLE_RESULTS };
-    let max_panel_h =
-        ((RESULTS_PADDING * 2 + RESULTS_ROW_HEIGHT * max_rows as i32) as f32 * scale)
-            .round() as i32;
+    let max_panel_h = ((RESULTS_PADDING * 2 + RESULTS_ROW_HEIGHT * max_rows as i32) as f32 * scale)
+        .round() as i32;
     // Keep the search header vertically anchored so typing never shifts the input bar.
     let y = ((cv.h - (bar_h + max_panel_h)) / 2).max((24.0 * scale).round() as i32);
 
@@ -864,7 +857,12 @@ fn draw_clipboard_row(
             btn_size,
             btn_size,
         );
-        let pin_rect = Rect::new(delete_rect.x - btn_gap - btn_size, btn_y, btn_size, btn_size);
+        let pin_rect = Rect::new(
+            delete_rect.x - btn_gap - btn_size,
+            btn_y,
+            btn_size,
+            btn_size,
+        );
 
         let pin_hovered = hovered_hit == Some(Hit::ClipboardPin(item_index));
         let pin_bg = if entry.pinned {
@@ -1158,7 +1156,10 @@ mod tests {
             1.,
             None,
         );
-        assert!(hits.iter().any(|(_, hit)| *hit == Hit::Action(Kind::Clipboard)));
+        assert!(
+            hits.iter()
+                .any(|(_, hit)| *hit == Hit::Action(Kind::Clipboard))
+        );
     }
 
     #[test]
@@ -1236,11 +1237,19 @@ mod tests {
             .unwrap()
             .0;
         assert_eq!(
-            hit_at(&hits, pin_rect.x + pin_rect.w / 2, pin_rect.y + pin_rect.h / 2),
+            hit_at(
+                &hits,
+                pin_rect.x + pin_rect.w / 2,
+                pin_rect.y + pin_rect.h / 2
+            ),
             Some(Hit::ClipboardPin(0))
         );
         assert_eq!(
-            hit_at(&hits, del_rect.x + del_rect.w / 2, del_rect.y + del_rect.h / 2),
+            hit_at(
+                &hits,
+                del_rect.x + del_rect.w / 2,
+                del_rect.y + del_rect.h / 2
+            ),
             Some(Hit::ClipboardDelete(0))
         );
         assert!(hits.iter().any(|(_, hit)| *hit == Hit::ClipboardClear));

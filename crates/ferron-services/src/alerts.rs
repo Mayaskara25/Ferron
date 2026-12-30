@@ -70,6 +70,27 @@ async fn kill_and_reap(child: &mut Option<Child>) {
     }
 }
 
+// The popup is only a reminder for an existing verification. Never claim
+// the device here: PAM owns the verification and decides authentication.
+async fn enrolled(bus: &zbus::Connection, path: &str) -> zbus::Result<bool> {
+    const SERVICE: &str = "net.reactivated.Fprint";
+    let manager = zbus::Proxy::new(
+        bus,
+        SERVICE,
+        "/net/reactivated/Fprint/Manager",
+        "net.reactivated.Fprint.Manager",
+    )
+    .await?;
+    let devices: Vec<zbus::OwnedObjectPath> = manager.call("GetDevices", &()).await?;
+    if !devices.iter().any(|d| d.as_str() == path) {
+        return Ok(false);
+    }
+    let device = zbus::Proxy::new(bus, SERVICE, path, "net.reactivated.Fprint.Device").await?;
+    // fprintd resolves an empty username to the calling user's account.
+    let fingers: Vec<String> = device.call("ListEnrolledFingers", &("",)).await?;
+    Ok(!fingers.is_empty())
+}
+
 async fn reader(shutdown: &mut watch::Receiver<bool>) -> zbus::Result<()> {
     let bus = tokio::select! {
         res = zbus::Connection::system() => res?,
@@ -114,8 +135,17 @@ async fn reader(shutdown: &mut watch::Receiver<bool>) -> zbus::Result<()> {
         }
         let Some(msg) = next else { break };
         let msg = msg?;
-        match msg.header().member().map(|m| m.as_str()) {
+        let header = msg.header();
+        match header.member().map(|m| m.as_str()) {
             Some("VerifyFingerSelected") if child.is_none() => {
+                let Some(path) = header.path() else { continue };
+                if !matches!(
+                    tokio::time::timeout(Duration::from_millis(750), enrolled(&bus, path.as_str()))
+                        .await,
+                    Ok(Ok(true))
+                ) {
+                    continue;
+                }
                 match AsyncCommand::new(&popup).kill_on_drop(true).spawn() {
                     Ok(p) => child = Some(p),
                     Err(e) => eprintln!("Cannot show fingerprint reminder: {e}"),

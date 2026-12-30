@@ -117,6 +117,8 @@ impl DesktopDock {
         });
 
         ui.card().w_fill().gap(10).children(|ui| {
+            ui.switch(&mut self.settings.enabled, "Show dock");
+            ui.separator();
             ui.switch(&mut self.settings.auto_hide, "Automatically hide the dock");
             ui.text("Move the pointer to the bottom edge to reveal it.")
                 .text_sm()

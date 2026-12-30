@@ -1,3 +1,7 @@
+#[path="../../ferron-shell/src/extension.rs"]
+mod extension;
+mod market;
+mod about;
 mod app_icons;
 mod appearance;
 mod bluetooth;
@@ -8,6 +12,7 @@ mod topbar;
 mod display;
 mod ethernet;
 mod gallery;
+mod general;
 mod keybinds;
 mod notifications;
 mod power;
@@ -26,12 +31,15 @@ use cpui::{App, Appearance, Color, Options, Style, Theme, Ui};
 use sidebar::Page;
 
 struct Settings {
+    about: Option<about::About>,
+    general: Option<general::General>,
     sound: sound::Sound,
     credentials: credentials::Credentials,
     page: Page,
     search: String,
     appearance: appearance::AppearanceSettings,
     widgets: widgets::Gallery,
+    market: market::Market,
     topbar: topbar::TopBar,
     desktop_dock: desktop_dock::DesktopDock,
     display: display::Display,
@@ -50,6 +58,8 @@ struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            about: None,
+            general: None,
             page: Page::Wifi,
             sound: Default::default(),
             credentials: Default::default(),
@@ -65,6 +75,7 @@ impl Default for Settings {
             animations: true,
             notifications: Default::default(),
             widgets: Default::default(),
+            market: Default::default(),
             topbar: Default::default(),
             desktop_dock: Default::default(),
             blur: Default::default(),
@@ -85,6 +96,7 @@ impl App for Settings {
     }
     fn ui(&mut self, ui: &mut Ui<'_>) {
         self.blur.install(ui);
+        self.market.refresh(ui);
         if cpui::raw_window_handle::HasWindowHandle::window_handle(ui).is_ok() {
             self.appearance.sync(ui);
         }
@@ -101,6 +113,8 @@ impl App for Settings {
 
             if old != self.page {
                 match old {
+                    Page::About => self.about = None,
+                    Page::General => self.general = None,
                     Page::Wifi => self.wifi.leave(),
                     Page::Bluetooth => self.bluetooth.leave(),
                     Page::Ethernet => self.ethernet.leave(),
@@ -192,17 +206,20 @@ impl Settings {
             Page::KeyboardShortcuts => {
                 self.keybinds.show(ui);
             }
-            Page::TopBar => self.topbar.show(ui),
-            Page::Widgets => self.widgets.show(ui),
+            Page::TopBar => self.topbar.show(ui, &mut self.market),
+            Page::Widgets => self.widgets.show(ui, &mut self.market),
             Page::DesktopDock => {
                 self.desktop_dock.show(ui);
             }
-            Page::About => {
-                ui.heading("Ferron Desktop");
-                ui.text("Native Wayland desktop").muted();
-                ui.text("Built with Rust and CPUI");
+            Page::General => {
+                let general = self.general.get_or_insert_with(general::General::load);
+                if let Some(next) = general.show(ui) {
+                    self.general = None;
+                    self.page = next;
+                    ui.request_repaint();
+                }
             }
-
+            Page::About => self.about.get_or_insert_with(about::About::load).show(ui),
             Page::Sound => self.sound.show(ui),
         }
     }
@@ -223,7 +240,8 @@ fn main() -> Result<(), cpui::Error> {
         .themes(tune(Theme::light()), tune(Theme::dark()))
         .appearance(Appearance::System);
     let page = match std::env::args().nth(1).as_deref() {
-        Some("--about" | "--general") => Page::About,
+        Some("--about") => Page::About,
+        Some("--general") => Page::General,
         Some("--wifi") => Page::Wifi,
         Some("--bluetooth") => Page::Bluetooth,
         Some("--ethernet" | "--network") => Page::Ethernet,
