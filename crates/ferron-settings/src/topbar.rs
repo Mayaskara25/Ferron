@@ -41,6 +41,7 @@ impl TopBar {
         });
         let before = items.clone();
         let mut remove = None;
+        let mut uninstall = None;
         let muted = ui.theme().muted_foreground;
         let hover = ui.theme().foreground.alpha(0.06);
         ui.card().w_fill().gap(8).children(|ui| {
@@ -78,6 +79,11 @@ impl TopBar {
                         ui.icon(IconName::GripVertical).size(16).text_color(muted);
                         ui.icon(icon).size(18);
                         ui.text(name).font_medium().w_fill();
+                        if let Some(id) = item.extension() {
+                            if ui.button("Uninstall").small().ghost().clicked() {
+                                uninstall = Some((*item, id));
+                            }
+                        }
                         if ui
                             .button("Remove")
                             .icon(IconName::Minus)
@@ -129,6 +135,13 @@ impl TopBar {
                     ui.row().items_center().w_fill().gap(12).children(|ui| {
                         ui.icon(icon).size(18);
                         ui.text(&name).w_fill();
+                        if let Some(id) = id.filter(|id| market.installed(id)) {
+                            if ui.key(("uninstall", id), |ui| {
+                                ui.button("Uninstall").small().ghost().clicked()
+                            }) {
+                                uninstall = Some((item, id));
+                            }
+                        }
                         if ui.key(label, |ui| {
                             ui.button(if install.is_some() { "Install" } else { "Add" })
                                 .icon(IconName::Plus)
@@ -148,7 +161,16 @@ impl TopBar {
             });
         }
         market.additional(ui, "topbar", &self.search.trim().to_lowercase());
-        if before != *items {
+        if let Some((item, id)) = uninstall {
+            items.retain(|i| *i != item);
+            if let Err(error) = save(items) {
+                *items = before;
+                self.error = Some(error.to_string());
+            } else {
+                self.error = market.uninstall(id).err().map(|e| e.to_string());
+            }
+            ui.request_repaint();
+        } else if before != *items {
             self.error = save(items).err().map(|e| {
                 *items = before;
                 e.to_string()

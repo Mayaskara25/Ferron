@@ -1,3 +1,4 @@
+use super::desktop_widget::Kind;
 use super::*;
 use crate::bar::codex;
 use chrono::{DateTime, Local};
@@ -61,8 +62,90 @@ enum Alignment {
     Right,
 }
 
-fn alignment_path() -> std::path::PathBuf {
-    crate::bar::preferences::path().with_file_name("calendar-alignment.json")
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct WidgetLayout {
+    calendar: Alignment,
+    codex: Option<Alignment>,
+    weather_first: bool,
+    codex_first: bool,
+}
+
+#[derive(Clone, Copy)]
+struct Drag {
+    kind: Kind,
+    start: (i32, i32),
+    delta: (i32, i32),
+    column: i32,
+}
+
+impl WidgetLayout {
+    fn path() -> std::path::PathBuf {
+        crate::bar::preferences::path().with_file_name("widget-layout.json")
+    }
+
+    fn load() -> Self {
+        std::fs::read(Self::path())
+            .ok()
+            .and_then(|data| serde_json::from_slice(&data).ok())
+            .unwrap_or_else(|| {
+                let calendar =
+                    std::fs::read(Self::path().with_file_name("calendar-alignment.json"))
+                        .ok()
+                        .and_then(|data| serde_json::from_slice(&data).ok())
+                        .unwrap_or_default();
+                Self {
+                    calendar,
+                    ..Default::default()
+                }
+            })
+    }
+
+    fn place(&mut self, drag: Drag, room: i32, both: bool, weather: bool) {
+        let (dx, dy) = drag.delta;
+        if weather && dy.abs() > 60 {
+            self.weather_first = if drag.kind == Kind::Weather {
+                dy < 0
+            } else {
+                dy > 0
+            };
+        }
+        if drag.kind == Kind::Weather {
+            return;
+        }
+        if both && !weather && dy.abs() > 60 {
+            self.codex_first = if drag.kind == Kind::Codex {
+                dy < 0
+            } else {
+                dy > 0
+            };
+        }
+        if dx.abs() < 4 || room == 0 {
+            return;
+        }
+        let next = Alignment::snap((drag.column + dx).clamp(0, room), room);
+        let opposite = match next {
+            Alignment::Left => Alignment::Right,
+            Alignment::Right => Alignment::Left,
+            Alignment::Center => Alignment::Center,
+        };
+        if drag.kind == Kind::Calendar {
+            self.calendar = next;
+            if both && next != Alignment::Center {
+                self.codex = Some(opposite);
+            }
+        } else {
+            self.codex = Some(next);
+            if both && next != Alignment::Center {
+                self.calendar = opposite;
+            }
+        }
+    }
+
+    fn save(&self) -> std::io::Result<()> {
+        let path = Self::path();
+        std::fs::create_dir_all(path.parent().unwrap())?;
+        std::fs::write(path, serde_json::to_vec(self)?)
+    }
 }
 
 impl Alignment {
@@ -91,8 +174,8 @@ pub(super) struct Center {
     pub(super) weather: Option<Arc<weather::Card>>,
     editing: bool,
     lift: Option<Instant>,
-    alignment: Alignment,
-    drag: Option<(i32, i32)>,
+    layout: WidgetLayout,
+    drag: Option<Drag>,
     room: i32,
     groups: Vec<Group>,
     text: Option<CenterText>,
@@ -109,7 +192,7 @@ pub(super) struct Center {
 enum Action {
     EditWidgets,
     Gallery,
-    MoveCalendar(i32),
+    MoveWidget(Kind, i32),
     Close,
     Clear,
     Toggle(String),
@@ -167,10 +250,7 @@ impl ShellApp {
             } else {
                 None
             },
-            alignment: std::fs::read(alignment_path())
-                .ok()
-                .and_then(|data| serde_json::from_slice(&data).ok())
-                .unwrap_or_default(),
+            layout: WidgetLayout::load(),
             slide: Some(Instant::now()),
             ..Default::default()
         };
@@ -244,20 +324,25 @@ impl Center {
     pub(super) fn pointer(&mut self, event: &PointerEvent) {
         match &event.kind {
             PointerEventKind::Motion { .. } => {
-                if let Some((grab, offset)) = &mut self.drag {
-                    *offset = (event.position.0.round() as i32 - *grab).clamp(0, self.room);
+                if let Some(drag) = &mut self.drag {
+                    drag.delta = (
+                        event.position.0.round() as i32 - drag.start.0,
+                        event.position.1.round() as i32 - drag.start.1,
+                    );
                 }
             }
             PointerEventKind::Release {
                 button: BTN_LEFT, ..
             } => {
-                if let Some((_, offset)) = self.drag.take() {
-                    self.alignment = Alignment::snap(offset, self.room);
-                    let path = alignment_path();
-                    if let Err(e) = std::fs::create_dir_all(path.parent().unwrap())
-                        .and_then(|_| std::fs::write(path, serde_json::to_vec(&self.alignment)?))
-                    {
-                        eprintln!("Could not save calendar alignment: {e}");
+                if let Some(drag) = self.drag.take() {
+                    self.layout.place(
+                        drag,
+                        self.room,
+                        !self.calendar_hidden && self.codex.is_some(),
+                        self.weather.is_some(),
+                    );
+                    if let Err(e) = self.layout.save() {
+                        eprintln!("Could not save widget layout: {e}");
                     }
                 }
             }
@@ -282,7 +367,14 @@ impl Center {
                 };
                 match action.clone() {
                     Action::Close => self.close(),
-                    Action::MoveCalendar(offset) => self.drag = Some((x - offset, offset)),
+                    Action::MoveWidget(kind, column) => {
+                        self.drag = Some(Drag {
+                            kind,
+                            column,
+                            start: (x, y),
+                            delta: (0, 0),
+                        })
+                    }
                     Action::EditWidgets => {
                         self.editing = !self.editing;
                         self.lift = Some(Instant::now());
@@ -378,31 +470,49 @@ impl Center {
         let calendar = Calendar::current();
         let calendar_height = if has_calendar { calendar.height() } else { 0 };
         self.room = (width - 212).max(0);
-        let offset = self
-            .drag
-            .map(|(_, offset)| offset.clamp(0, self.room))
-            .unwrap_or_else(|| self.alignment.offset(self.room));
-        let paired = has_calendar
-            && has_codex
-            && self.room >= codex::WIDTH + 12
-            && (offset == 0 || offset == self.room);
-        let codex_offset = if has_calendar && has_codex && !paired {
-            calendar_height + 12
-        } else {
-            0
-        };
-        let small_height = if has_codex {
-            codex_offset + calendar.height()
+        if !has_widgets {
+            self.editing = false;
+            self.drag = None;
+        }
+        let offset = self.layout.calendar.offset(self.room);
+        let column = self
+            .layout
+            .codex
+            .map(|a| a.offset(self.room))
+            .unwrap_or_else(|| {
+                if has_calendar {
+                    self.room - offset
+                } else {
+                    self.room / 2
+                }
+            });
+        let paired = has_calendar && has_codex && (offset - column).abs() >= codex::WIDTH + 12;
+        let stacked = has_calendar && has_codex && !paired;
+        let step = calendar.height() + 12;
+        let small_height = if stacked {
+            calendar_height + step
+        } else if has_codex {
+            calendar.height()
         } else {
             calendar_height
         };
-        let weather_offset = small_height
-            + if has_weather && small_height > 0 {
-                12
-            } else {
-                0
-            };
-        let height = weather_offset + if has_weather { weather::HEIGHT } else { 0 };
+        let weather_height = if has_weather { weather::HEIGHT } else { 0 };
+        let gap = if has_weather && small_height > 0 {
+            12
+        } else {
+            0
+        };
+        let height = small_height + weather_height + gap;
+        let small_top = if self.layout.weather_first {
+            weather_height + gap
+        } else {
+            0
+        };
+        let weather_top = if self.layout.weather_first {
+            0
+        } else {
+            small_height + gap
+        };
         let history_height = total.max(76);
         // With widgets, scroll the entire stack. Otherwise preserve the normal history viewport.
         let footer = if show_footer { 58 } else { 0 };
@@ -417,43 +527,97 @@ impl Center {
                 1. - progress(self.lift)
             };
             let top = bottom + 12 - (lift * 5.).round() as i32;
-            if has_calendar && top < h {
+            let mut cards = [
+                (
+                    Kind::Calendar,
+                    has_calendar,
+                    offset,
+                    small_top
+                        + if stacked && self.layout.codex_first {
+                            step
+                        } else {
+                            0
+                        },
+                    212,
+                    calendar_height,
+                ),
+                (
+                    Kind::Codex,
+                    has_codex,
+                    column,
+                    small_top
+                        + if stacked && !self.layout.codex_first {
+                            step
+                        } else {
+                            0
+                        },
+                    codex::WIDTH,
+                    calendar.height(),
+                ),
+                (
+                    Kind::Weather,
+                    has_weather,
+                    0,
+                    weather_top,
+                    width,
+                    weather_height,
+                ),
+            ];
+            // Paint the dragged card last without changing the stack or scroll range until release.
+            if let Some(drag) = self.drag {
+                if let Some(index) = cards
+                    .iter()
+                    .position(|&(kind, visible, ..)| kind == drag.kind && visible)
+                {
+                    cards.swap(index, 2);
+                } else {
+                    self.drag = None;
+                }
+            }
+            for (kind, visible, col, row, cw, ch) in cards {
+                if !visible {
+                    continue;
+                }
+                let active = self.drag.filter(|drag| drag.kind == kind);
+                let (dx, dy) = active.map_or((0, 0), |drag| drag.delta);
+                let cx = x + (col + dx).clamp(0, width - cw);
+                let cy = top + (row + dy).clamp(0, height - ch);
+                if cy >= h || cy + ch <= 0 {
+                    continue;
+                }
                 if self.editing {
-                    let snapped = x + Alignment::snap(offset, self.room).offset(self.room);
+                    let ink = if active.is_some() {
+                        Color::rgb(103, 189, 255)
+                    } else {
+                        Color::rgba(92, 163, 255, 210)
+                    };
+                    cv.fill_rounded_rect(
+                        box_at(cx - 2, cy + 3, cw + 4, ch + 4),
+                        22. * s,
+                        Color::rgba(0, 0, 0, 85),
+                    );
                     cv.stroke_rounded_rect(
-                        box_at(snapped - 4, top - 4, 220, calendar_height + 8),
+                        box_at(cx - 4, cy - 4, cw + 8, ch + 8),
                         23. * s,
                         2. * s,
-                        Color::rgba(92, 163, 255, 230),
+                        ink,
                     );
-                    cv.fill_rounded_rect(
-                        box_at(left - 2, top + 2, 216, calendar_height + 4),
-                        22. * s,
-                        Color::rgba(0, 0, 0, 80),
-                    );
-                    self.hits.push((
-                        Rect::new(left, top, 212, calendar_height),
-                        Action::MoveCalendar(offset),
-                    ));
+                    self.hits
+                        .push((Rect::new(cx, cy, cw, ch), Action::MoveWidget(kind, col)));
                 }
-                calendar.draw(cv, fonts, theme, left, top);
-            }
-            let weather_top = bottom + 12 + weather_offset;
-            if let Some(card) = self.weather.as_ref().filter(|_| weather_top < h) {
-                card.draw(cv, fonts, x, weather_top, width);
-            }
-            let codex_top = bottom + 12 + codex_offset;
-            if let Some(card) = self
-                .codex
-                .as_ref()
-                .filter(|_| codex_top < h && codex_top + calendar.height() > 0)
-            {
-                let column = if paired {
-                    self.room - offset
-                } else {
-                    self.room / 2
-                };
-                card.draw(cv, fonts, theme, x + column, codex_top, calendar.height());
+                match kind {
+                    Kind::Calendar => calendar.draw(cv, fonts, theme, cx, cy),
+                    Kind::Codex => {
+                        if let Some(card) = &self.codex {
+                            card.draw(cv, fonts, theme, cx, cy, ch);
+                        }
+                    }
+                    Kind::Weather => {
+                        if let Some(card) = &self.weather {
+                            card.draw(cv, fonts, cx, cy, cw);
+                        }
+                    }
+                }
             }
             let left = if has_weather || has_codex || !has_calendar {
                 x + (width - 212) / 2
@@ -489,17 +653,8 @@ impl Center {
                     );
                     self.hits.push((Rect::new(left, y, w, 28), action));
                 };
-                if !has_calendar {
-                    button(
-                        left + 24,
-                        164,
-                        if has_weather || has_codex {
-                            "Edit Widgets"
-                        } else {
-                            "Add Widgets…"
-                        },
-                        Action::Gallery,
-                    );
+                if !has_widgets {
+                    button(left + 24, 164, "Add Widgets…", Action::Gallery);
                 } else if self.editing {
                     button(left, 128, "Add Widgets…", Action::Gallery);
                     button(left + 136, 76, "Done", Action::EditWidgets);
@@ -794,21 +949,84 @@ mod tests {
         assert!(center.scrollable());
         center.scroll = center.limit;
         for (offset, expected) in [(10, 14), (82, 98), (160, 182)] {
-            center.alignment = Alignment::snap(offset, 168);
+            center.layout.calendar = Alignment::snap(offset, 168);
             center.draw(&mut cv, &mut fonts, ThemeKind::Black);
-            assert!(
-                center
-                    .hits
-                    .iter()
-                    .any(|(r, a)| matches!(a, Action::MoveCalendar(_))
-                        && r.x == expected
-                        && r.y + r.h < 500)
-            );
+            assert!(center.hits.iter().any(|(r, a)| matches!(
+                a,
+                Action::MoveWidget(Kind::Calendar, _)
+            ) && r.x == expected
+                && r.y + r.h < 500));
         }
         center.calendar_hidden = true;
         center.draw(&mut cv, &mut fonts, ThemeKind::Black);
         assert!(!center.scrollable());
         assert_eq!((center.scroll, center.limit), (0, 0));
+    }
+
+    #[test]
+    fn editing_lifts_every_card_even_without_calendar() {
+        let mut fonts = Fonts::new();
+        let mut pixels = vec![0; 464 * 840];
+        let mut cv = Canvas::new(&mut pixels, 464, 840);
+        for calendar_hidden in [false, true] {
+            let mut center = Center {
+                calendar_hidden,
+                codex: Some(Default::default()),
+                weather: Some(Arc::new(weather::Card::loading("Test"))),
+                ..Default::default()
+            };
+            center.draw(&mut cv, &mut fonts, ThemeKind::Black);
+            assert!(
+                center
+                    .hits
+                    .iter()
+                    .any(|(_, a)| matches!(a, Action::EditWidgets))
+            );
+            assert!(
+                !center
+                    .hits
+                    .iter()
+                    .any(|(_, a)| matches!(a, Action::MoveWidget(..)))
+            );
+            center.editing = true;
+            center.draw(&mut cv, &mut fonts, ThemeKind::Black);
+            let card = |kind| {
+                center.hits.iter().find_map(|(r, a)| {
+                    matches!(a,Action::MoveWidget(k,_) if *k==kind).then_some(*r)
+                })
+            };
+            let codex = card(Kind::Codex).unwrap();
+            assert_eq!(codex.y, HEADER + 76 + 12 - 5);
+            assert_eq!(card(Kind::Weather).unwrap().y, codex.y + codex.h + 12);
+            if calendar_hidden {
+                assert!(card(Kind::Calendar).is_none());
+            } else {
+                let calendar = card(Kind::Calendar).unwrap();
+                assert_eq!(calendar.y, codex.y);
+                assert_eq!(calendar.x, codex.x + codex.w + 12);
+            }
+        }
+    }
+
+    #[test]
+    fn dragging_either_small_card_swaps_sides_and_weather_moves_between_rows() {
+        let mut layout = WidgetLayout::default();
+        let drag = |kind, column, delta| Drag {
+            kind,
+            column,
+            start: (0, 0),
+            delta,
+        };
+        layout.place(drag(Kind::Codex, 0, (220, 0)), 224, true, true);
+        assert_eq!(layout.calendar, Alignment::Left);
+        assert_eq!(layout.codex, Some(Alignment::Right));
+        layout.place(drag(Kind::Calendar, 0, (224, 0)), 224, true, true);
+        assert_eq!(layout.calendar, Alignment::Right);
+        assert_eq!(layout.codex, Some(Alignment::Left));
+        layout.place(drag(Kind::Weather, 0, (0, -160)), 224, true, true);
+        assert!(layout.weather_first);
+        layout.place(drag(Kind::Weather, 0, (0, 160)), 224, true, true);
+        assert!(!layout.weather_first);
     }
 
     #[test]

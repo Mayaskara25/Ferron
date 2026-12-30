@@ -187,6 +187,19 @@ impl Market {
         self.installed.contains(id)
     }
 
+    pub fn uninstall(&mut self, id: &str) -> io::Result<()> {
+        if !self.installed.contains(id) {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        match fs::remove_file(extension::path(id)) {
+            Ok(()) => {}
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e),
+        }
+        self.installed.remove(id);
+        Ok(())
+    }
+
     pub fn install(&mut self, id: &str) -> io::Result<()> {
         let m = self
             .entries

@@ -52,6 +52,7 @@ impl Gallery {
         let codex = market.name("codex-widget").to_lowercase().contains(&query)
             || "codex usage quota limit 5h weekly reset".contains(&query);
         let mut selected = None;
+        let mut uninstall = None;
         ui.container(Style::row().w_fill().flex_wrap().gap(16))
             .children(|ui| {
                 for (visible, id, widget, width, preview) in [
@@ -80,9 +81,14 @@ impl Gallery {
                             ui.text(market.name(id)).font_medium().text_sm();
                             let installed = market.installed(id);
                             let action = if installed { "Configure" } else { "Install" };
-                            if ui.button(action).small().clicked() || (clicked && installed) {
-                                selected = Some((widget, id));
-                            }
+                            ui.row().items_center().gap(4).children(|ui| {
+                                if ui.button(action).small().clicked() || (clicked && installed) {
+                                    selected = Some((widget, id));
+                                }
+                                if installed && ui.button("Uninstall").small().ghost().clicked() {
+                                    uninstall = Some((widget, id));
+                                }
+                            });
                         });
                     });
                 }
@@ -90,6 +96,32 @@ impl Gallery {
         let more = market.additional(ui, "widget", &query);
         if !more && !calendar && !weather && !codex {
             ui.text("No matching widgets").muted();
+        }
+        if let Some((widget, id)) = uninstall {
+            self.error = Widgets::load()
+                .and_then(|mut settings| {
+                    match widget {
+                        Widget::Calendar => {
+                            settings.center = false;
+                            settings.desktop = false;
+                        }
+                        Widget::Codex => {
+                            settings.codex_center = false;
+                            settings.codex_desktop = false;
+                        }
+                        Widget::Weather => {
+                            settings.weather_center = false;
+                            settings.weather_desktop = false;
+                            settings.city.clear();
+                        }
+                    }
+                    settings.save()?;
+                    market.uninstall(id)
+                })
+                .err()
+                .map(|e| e.to_string());
+            self.draft = None;
+            ui.request_repaint();
         }
         if let Some((widget, id)) = selected {
             self.widget = widget;
