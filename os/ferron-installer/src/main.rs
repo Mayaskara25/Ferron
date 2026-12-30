@@ -1,4 +1,5 @@
 //! Welcome preview only. No installer backend or privileges are needed.
+mod account;
 mod artwork;
 mod disk;
 mod wifi;
@@ -36,12 +37,14 @@ enum Page {
     Keyboard,
     Wifi,
     Disk,
+    Account,
 }
 
 struct Welcome {
     page: Page,
     wifi: wifi::Wifi,
     disk: disk::Disks,
+    account: account::Account,
     layout: Layout,
     background: Bitmap,
     logo: Bitmap,
@@ -152,7 +155,7 @@ impl App for Welcome {
                         let (title, subtitle) = match self.page {
                             Page::Welcome => (
                                 "Welcome to Ferron OS",
-                                "Preview keyboard, Wi-Fi and disk setup.",
+                                "Preview setup from keyboard to account.",
                             ),
                             Page::Keyboard => (
                                 "Keyboard layout",
@@ -163,6 +166,9 @@ impl App for Welcome {
                                 "Disk configuration",
                                 "Preview only. No changes will be written.",
                             ),
+                            Page::Account => {
+                                ("Create account", "Preview only. Use a test password.")
+                            }
                         };
                         ui.column().items_center().gap(8).w_fill().children(|ui| {
                             ui.text(title)
@@ -199,8 +205,13 @@ impl App for Welcome {
                                 }
                             }
                             Page::Disk => {
-                                if self.disk.show(ui, compact) {
-                                    self.page = Page::Wifi;
+                                if let Some(next) = self.disk.show(ui, compact) {
+                                    self.page = next;
+                                }
+                            }
+                            Page::Account => {
+                                if self.account.show(ui, compact) {
+                                    self.page = Page::Disk;
                                 }
                             }
                         }
@@ -231,6 +242,7 @@ fn main() -> Result<(), cpui::Error> {
             page: Page::Welcome,
             wifi: wifi::Wifi::default(),
             disk: disk::Disks::default(),
+            account: account::Account::default(),
             layout: Layout::Us,
             logo: artwork::logo(),
             background: artwork::background(),

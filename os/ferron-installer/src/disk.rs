@@ -1,3 +1,4 @@
+use super::Page;
 use cpui::{Color, Style, Ui};
 use serde::Deserialize;
 use std::{
@@ -176,7 +177,7 @@ impl Disks {
         };
     }
 
-    pub fn show(&mut self, ui: &mut Ui<'_>, compact: bool) -> bool {
+    pub(super) fn show(&mut self, ui: &mut Ui<'_>, compact: bool) -> Option<Page> {
         if self.job.as_ref().is_some_and(JoinHandle::is_finished) {
             match self
                 .job
@@ -242,20 +243,31 @@ impl Disks {
                     .children(|ui| partitions(ui, disk, self.layout));
             });
         });
-        let mut back = false;
-        ui.row().gap(12).children(|ui| {
-            back = ui.button("Back").outline().w(112).clicked();
+        let mut next = None;
+        ui.row().gap(8).children(|ui| {
+            if ui.button("Back").outline().w(88).clicked() {
+                next = Some(Page::Wifi);
+            }
             if ui
                 .button("Rescan drives")
-                .primary()
-                .w(162)
+                .outline()
+                .w(132)
                 .disabled(self.job.is_some())
                 .clicked()
             {
                 self.scan();
             }
+            if ui
+                .button("Continue")
+                .primary()
+                .w(112)
+                .disabled(self.job.is_some())
+                .clicked()
+            {
+                next = Some(Page::Account);
+            }
         });
-        back
+        next
     }
 }
 

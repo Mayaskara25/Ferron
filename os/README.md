@@ -7,7 +7,7 @@ installer and system defaults that we can test together.
 ![Ferron OS welcome card on the blurred Vernazza coastline](../docs/ferron-docs/public/screenshots/os.png)
 
 **Current milestone · x86_64 live preview**
-The installer ends at Disk configuration. It does not partition drives, install
+The installer ends at Create account. It does not partition drives, install
 packages onto a target disk or create an installed user account.
 
 [Desktop guide](../README.md#install-ferron-desktop) ·
@@ -35,6 +35,9 @@ Choose **Install Ferron OS**, preview an English keyboard layout, then click
 Choose **Continue** on Wi-Fi to review drives and partitions, even offline.
 Preview an ext4 or Btrfs layout on an unused virtual disk without writing to it.
 
+Continue to **Create account** with or without a virtual disk. Use a test password
+and select **Check details** to validate the form. No user is created.
+
 ## Boot the live image
 
 1. Install the [build dependencies](ferron-installer/README.md#create-an-x86_64-iso).
@@ -61,7 +64,7 @@ Preview an ext4 or Btrfs layout on an unused virtual disk without writing to it.
 | --- | --- |
 | [archiso/](archiso/) | Live packages, boot menus, splash and system services |
 | [installer.kdl](archiso/airootfs/etc/ferron/installer.kdl) | Fullscreen compositor session for setup |
-| [ferron-installer/](ferron-installer/) | Welcome, keyboard, Wi-Fi and disk previews |
+| [ferron-installer/](ferron-installer/) | Welcome, keyboard, Wi-Fi, disk and account previews |
 | [build-welcome-iso.sh](../scripts/build-welcome-iso.sh) | Staging and ISO packaging |
 
 If the screen stays black, send **Ctrl+Alt+F2** through virt-manager and

@@ -15,7 +15,7 @@ export default function FerronOS() {
     <DocPage
       eyebrow="Arch Linux · x86_64"
       title="Ferron OS"
-      description="Ferron OS pairs Ferron Desktop with an Arch Linux base. The live image gives you a first look at the graphical installer, from boot to disk configuration."
+      description="Ferron OS pairs Ferron Desktop with an Arch Linux base. The live image gives you a first look at the graphical installer, from boot to account setup."
       sections={sections}
     >
       <Section id="preview" index="01" title="Live preview">
@@ -25,7 +25,7 @@ export default function FerronOS() {
           caption="The installer opens in a dedicated fullscreen session."
         />
         <Note>
-          The preview ends at Disk configuration. It does not partition disks or install an operating system.
+          The preview ends at Create account. It leaves disks and system accounts unchanged.
           To use Ferron on your current distribution, follow the{" "}
           <Link className="text-ink underline underline-offset-4" to="/docs/installation">desktop guide</Link>.
         </Note>
@@ -59,6 +59,7 @@ cd Ferron
       </Section>
       <Section id="setup" index="04" title="Explore setup">
         <InstallerSteps />
+        <p>You can continue to account setup without a virtual disk. Use a test password of at least eight characters. A successful check clears both password fields. Choose <strong>Edit details</strong> to return to the form.</p>
         <p>The default VM network adapter provides Ethernet. Power off the VM when you finish exploring the preview.</p>
         <p>If the screen stays black, send Ctrl+Alt+F2 from virt-manager and inspect the session log.</p>
         <CodeBlock label="Live console">{`journalctl -b -u ferron-welcome.service`}</CodeBlock>

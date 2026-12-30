@@ -37,7 +37,7 @@ Our next goal is to carry your setup choices into your first desktop session.
 
 > **Live preview · x86_64**
 >
-> Setup ends at Disk configuration. The preview leaves your disks untouched.
+> Setup ends at Create account. The preview leaves your disks untouched.
 
 | Screen | What you can try |
 | --- | --- |
@@ -45,6 +45,7 @@ Our next goal is to carry your setup choices into your first desktop session.
 | Keyboard | Compare US, UK, Dvorak and Colemak layouts. The preview leaves the active keyboard layout unchanged. |
 | Wi-Fi | Choose **Continue**, scan for networks and connect. A virtual machine normally provides Ethernet. Pass through a USB Wi-Fi adapter to test wireless setup. |
 | Disk configuration | Continue with or without Wi-Fi. Review partitions and preview an ext4 or Btrfs layout on an unused drive. |
+| Create account | Enter a name, edit the suggested username and check a matching test password. No system account is created. |
 
 ### Try the installer
 

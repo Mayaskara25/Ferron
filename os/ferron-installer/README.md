@@ -22,6 +22,12 @@ Click **Continue** on Wi-Fi, even when offline. The installer reads drive sizes 
 
 **Rescan drives** refreshes the inventory and clears the proposed layout. The preview never formats, mounts or writes to a drive.
 
+## Create account
+
+Choose **Continue** on Disk configuration. You can preview account setup without a disk. Enter your full name, then accept the suggested username or edit it. Start with a lowercase letter and use up to 32 lowercase ASCII letters, digits, hyphens or underscores.
+
+Use a test password of at least 8 characters and repeat it. **Check details** validates the form locally. Successful validation and **Back** both clear the password fields. **Edit details** returns to the form. The preview does not check username availability on a target system or create a Linux account.
+
 ## Create an x86_64 ISO
 
 Use an Arch builder with archiso and grub, or a Fedora builder with Podman. Install ImageMagick 7, Rust, a C compiler, pkg-config and the fontconfig, Wayland and xkbcommon development packages. On Fedora:
