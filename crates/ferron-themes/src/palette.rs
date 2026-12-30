@@ -1,5 +1,5 @@
 use crate::wallpaper::settings_path;
-use std::{error::Error, fs};
+use std::{error::Error, fs, path::Path};
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum ThemeKind {
@@ -27,7 +27,10 @@ impl ThemeKind {
     }
 
     pub fn load_saved() -> Result<Self, Box<dyn Error + Send + Sync>> {
-        let path = settings_path()?;
+        Self::load_from(&settings_path()?)
+    }
+
+    pub fn load_from(path: &Path) -> Result<Self, Box<dyn Error + Send + Sync>> {
         if !path.exists() {
             return Ok(Self::Black);
         }

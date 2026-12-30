@@ -1,5 +1,6 @@
 //! One bottom layer per output, sharing the compositor window list and app icons.
 use super::dock_settings::{self, DockSettings};
+use super::theme_watch::{self, ThemeWatch};
 use super::*;
 use crate::{bar::global_menu::Windows, launcher::icons::AppIconCache};
 use calloop::channel::Sender;
@@ -34,6 +35,8 @@ pub(super) fn watch_settings(
     status: Sender<Vec<crate::bar::preferences::Item>>,
     widgets: Sender<super::widget_settings::Widgets>,
     files: Sender<Vec<super::desktop_files::Entry>>,
+    theme: Sender<ThemeKind>,
+    current_theme: ThemeKind,
 ) {
     let status_path = crate::bar::preferences::path();
     let path = dock_settings::config_path();
@@ -60,18 +63,17 @@ pub(super) fn watch_settings(
                     return;
                 }
             };
-            if let Err(error) = watcher.watches().add(
-                &directory,
-                WatchMask::CLOSE_WRITE
-                    | WatchMask::CREATE
-                    | WatchMask::MOVED_TO
-                    | WatchMask::DELETE
-                    | WatchMask::MOVED_FROM,
-            ) {
+            if let Err(error) = watcher.watches().add(&directory, theme_watch::MASK) {
                 eprintln!("Ferron dock: could not watch settings directory: {error}");
                 return;
             }
 
+            // settings.toml lives in this directory. Catch up on any change made
+            // before the watch existed.
+            let mut saved_theme = ThemeWatch::new(directory.join("settings.toml"), current_theme);
+            if let Some(changed) = saved_theme.reload() {
+                let _ = theme.send(changed);
+            }
             let _ = wallpaper.send(super::wallpaper::Request::Reload);
             let _ = agent.unbounded_send(crate::agent_config::path().is_file());
 
@@ -125,6 +127,7 @@ pub(super) fn watch_settings(
                 let mut refresh = false;
                 let mut rewatch = false;
                 let mut desktop_changed = false;
+                let mut theme_changed = false;
                 for event in events {
                     if Some(&event.wd) == desktop_watch.as_ref() {
                         desktop_changed = true;
@@ -133,6 +136,7 @@ pub(super) fn watch_settings(
                     let Some(name) = event.name else {
                         continue;
                     };
+                    theme_changed |= saved_theme.affected_by(event.mask, name);
                     if name == "settings.toml" {
                         let _ = wallpaper.send(super::wallpaper::Request::Reload);
                     }
@@ -156,6 +160,11 @@ pub(super) fn watch_settings(
                     rewatch |= name == "applications";
                     refresh |= name == "icon-theme.cache"
                         || name.as_encoded_bytes().ends_with(b".desktop");
+                }
+                if theme_changed {
+                    if let Some(changed) = saved_theme.reload() {
+                        let _ = theme.send(changed);
+                    }
                 }
                 if desktop_changed {
                     if let Some(dir) = &desktop {

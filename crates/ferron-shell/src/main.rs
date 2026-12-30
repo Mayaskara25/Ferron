@@ -40,7 +40,6 @@ fn main() {
     let (actions, requests) = tokio::sync::mpsc::channel(32);
     let (windows_tx, windows_rx) = calloop::channel::channel();
     let (menu_tx, menu_rx) = calloop::channel::channel();
-    let (theme_tx, theme_rx) = calloop::channel::channel();
 
     let (wifi_toggle_result_tx, wifi_toggle_result_rx) = calloop::channel::channel();
     let (wifi_action_result_tx, wifi_action_result_rx) = calloop::channel::channel();
@@ -59,7 +58,6 @@ fn main() {
             bluetooth_result_tx,
             control_result_tx,
             media_tx,
-            theme_tx,
             menu_tx,
             windows_tx,
             tray_tx,
@@ -72,7 +70,6 @@ fn main() {
         windows_rx,
         tray_rx,
         actions,
-        theme_rx,
         wifi_rx,
         ethernet_rx,
         wifi_toggle_tx,
