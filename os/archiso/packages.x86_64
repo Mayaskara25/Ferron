@@ -50,6 +50,9 @@ kmscon-terminfo
 ldns
 less
 lftp
+libdisplay-info
+libinput
+libglvnd
 libfido2
 libusb-compat
 libxkbcommon
@@ -88,12 +91,16 @@ openconnect
 openpgp-card-tools
 openssh
 openvpn
+pango
+pipewire
 partclone
 parted
 partimage
 pcsclite
 ppp
 pptpclient
+python-dbus
+python-gobject
 pv
 qemu-guest-agent
 refind
@@ -104,6 +111,7 @@ screen
 sdparm
 sequoia-sq
 sg3_utils
+seatd
 smartmontools
 sof-firmware
 squashfs-tools

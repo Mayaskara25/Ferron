@@ -1,7 +1,8 @@
 //! Welcome preview only. No installer backend or privileges are needed.
 mod artwork;
+mod wifi;
 
-use cpui::{Align, App, Appearance, Bitmap, Color, IconName, Options, Sizing, Style, Theme, Ui};
+use cpui::{Align, App, Appearance, Bitmap, Color, Options, Style, Theme, Ui};
 
 #[derive(Clone, Copy, PartialEq)]
 enum Layout {
@@ -32,10 +33,12 @@ impl Layout {
 enum Page {
     Welcome,
     Keyboard,
+    Wifi,
 }
 
 struct Welcome {
     page: Page,
+    wifi: wifi::Wifi,
     layout: Layout,
     background: Bitmap,
     logo: Bitmap,
@@ -51,8 +54,8 @@ impl Welcome {
                 .gap(5)
                 .p(12)
                 .rounded(16)
-                .bg(Color::hex(0x080d21).alpha(0.76))
-                .border(1, Color::hex(0xffffff).alpha(0.14)),
+                .bg(Color::hex(0xeff2f7))
+                .border(1, Color::hex(0xdfe4ed)),
         )
         .children(|ui| {
             for row in self.layout.rows() {
@@ -66,9 +69,9 @@ impl Welcome {
                                 .py(if compact { 4 } else { 8 })
                                 .rounded(6)
                                 .bg(if home {
-                                    Color::hex(0x3156a3)
+                                    Color::hex(0xcddfff)
                                 } else {
-                                    Color::hex(0x28324a)
+                                    Color::hex(0xffffff)
                                 }),
                         )
                         .children(|ui| {
@@ -76,74 +79,117 @@ impl Welcome {
                                 .w_fill()
                                 .text_align(Align::Center)
                                 .text_size(13)
-                                .text_color(Color::hex(0xf3f6ff));
+                                .text_color(Color::hex(0x253044));
                         });
                     }
                 });
             }
         });
-        if ui.button("Back").outline().w(120).clicked() {
-            self.page = Page::Welcome;
-        }
+        ui.row().gap(12).children(|ui| {
+            if ui.button("Back").outline().w(120).clicked() {
+                self.page = Page::Welcome;
+            }
+            if ui.button("Continue").primary().w(140).clicked() {
+                self.page = Page::Wifi;
+                self.wifi.scan();
+            }
+        });
     }
 }
 
 impl App for Welcome {
     fn ui(&mut self, ui: &mut Ui<'_>) {
         let (width, height) = ui.window_size();
-        let compact = height < 560. || width < 720.;
-
-        ui.container(Style::column().w_fill().h_fill().bg(Color::hex(0x080b18)))
+        let side = (width.min(height) - 32.).clamp(388., 576.);
+        let compact = side < 560.;
+        let (w, h) = self.background.size();
+        let scale = (width / w as f32).max(height / h as f32);
+        let (bw, bh) = (w as f32 * scale, h as f32 * scale);
+        ui.container(Style::column().w_fill().h_fill().overflow_hidden())
             .children(|ui| {
-                ui.container(Style::column().absolute().inset(0))
-                    .children(|ui| {
-                        ui.image(&self.background)
-                            .size(Sizing::Percent(1.), Sizing::Percent(1.))
-                            .alt("");
-                    });
+                ui.container(
+                    Style::column()
+                        .absolute()
+                        .left((width - bw) / 2.)
+                        .top((height - bh) / 2.)
+                        .w(bw)
+                        .h(bh),
+                )
+                .children(|ui| {
+                    ui.image(&self.background).size(bw, bh).alt("");
+                });
                 ui.container(
                     Style::column()
                         .absolute()
                         .inset(0)
                         .items_center()
-                        .p(if compact { 16 } else { 32 })
-                        .gap(if compact { 12 } else { 22 }),
+                        .justify_center()
+                        .bg(Color::hex(0x10172a).alpha(0.22)),
                 )
                 .children(|ui| {
-                    ui.spacer();
-                    let welcome = matches!(self.page, Page::Welcome);
-                    if welcome {
-                        let side = if compact { 72 } else { 104 };
-                        ui.image(&self.logo).size(side, side).alt("Ferron");
-                    }
-                    ui.text(if welcome {
-                        "Welcome to Ferron OS"
-                    } else {
-                        "Keyboard layout"
-                    })
-                    .w_fill()
-                    .text_align(Align::Center)
-                    .font_bold()
-                    .text_size(if compact { 28 } else { 44 })
-                    .text_color(Color::hex(0xffffff));
-                    if welcome {
-                        if ui
-                            .button("Install Ferron OS")
-                            .icon(IconName::HardDrive)
-                            .large()
-                            .primary()
-                            .w(220)
-                            .clicked()
-                        {
-                            self.page = Page::Keyboard;
+                    ui.container(
+                        Style::column()
+                            .w(side)
+                            .h(side)
+                            .items_center()
+                            .justify_center()
+                            .gap(if compact { 12 } else { 22 })
+                            .rounded(if compact { 22 } else { 32 })
+                            .bg(Color::hex(0xffffff))
+                            .shadow(38, 12, Color::hex(0x0a1020).alpha(0.24)),
+                    )
+                    .children(|ui| {
+                        let welcome = matches!(self.page, Page::Welcome);
+                        if welcome {
+                            let size = if compact { 76 } else { 108 };
+                            ui.image(&self.logo)
+                                .size(size, size * 15 / 16)
+                                .alt("Ferron");
                         }
-                    } else {
-                        self.keyboard(ui, compact);
-                    }
-                    ui.spacer();
-                    ui.text(concat!("Ferron OS   ·   ", env!("CARGO_PKG_VERSION")))
-                        .text_size(12)
-                        .text_color(Color::hex(0xe1e6fa));
+                        let (title, subtitle) = match self.page {
+                            Page::Welcome => (
+                                "Welcome to Ferron OS",
+                                "Let’s set up your keyboard and Wi-Fi.",
+                            ),
+                            Page::Keyboard => (
+                                "Keyboard layout",
+                                "Choose the layout that matches your keyboard.",
+                            ),
+                            Page::Wifi => ("Wi-Fi", "Select a wireless network to connect."),
+                        };
+                        ui.column().items_center().gap(8).w_fill().children(|ui| {
+                            ui.text(title)
+                                .w_fill()
+                                .text_align(Align::Center)
+                                .font_bold()
+                                .text_size(if compact { 28 } else { 36 })
+                                .text_color(Color::hex(0x151923));
+                            ui.text(subtitle)
+                                .w_fill()
+                                .text_align(Align::Center)
+                                .text_size(if compact { 14 } else { 16 })
+                                .text_color(Color::hex(0x606a7d));
+                        });
+                        match self.page {
+                            Page::Welcome => {
+                                if ui
+                                    .button("Install Ferron OS")
+                                    .large()
+                                    .primary()
+                                    .w(220)
+                                    .clicked()
+                                {
+                                    self.page = Page::Keyboard;
+                                }
+                            }
+                            Page::Keyboard => self.keyboard(ui, compact),
+                            Page::Wifi => {
+                                if self.wifi.show(ui, compact) {
+                                    self.page = Page::Keyboard;
+                                }
+                            }
+                        }
+                    });
                 });
             });
     }
@@ -158,16 +204,17 @@ fn main() -> Result<(), cpui::Error> {
         .fullscreen(fullscreen)
         .decorations(!fullscreen)
         .theme(
-            Theme::dark()
+            Theme::light()
                 .with_radius(12.)
                 .with_font_size(14.)
-                .with_accent(Color::hex(0x387afa)),
+                .with_accent(Color::hex(0x1365dd)),
         )
-        .appearance(Appearance::Dark);
+        .appearance(Appearance::Light);
     cpui::run(
         options,
         Welcome {
             page: Page::Welcome,
+            wifi: wifi::Wifi::default(),
             layout: Layout::Us,
             logo: artwork::logo(),
             background: artwork::background(),

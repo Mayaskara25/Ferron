@@ -1,0 +1,22 @@
+#!/bin/sh
+# Only the live ISO uses this session. Keep the normal desktop config untouched.
+set -eu
+if [ "${1:-}" = client ]; then
+    # A software-only DRM device can leave Ferron running with no usable outputs.
+    for attempt in 1 2 3 4 5; do
+        if ferron msg -j outputs | grep -q '"current_mode":[ ]*[0-9]'; then
+            ferron-installer --fullscreen || :
+            break
+        fi
+        sleep 1
+    done
+    exec ferron msg action quit --skip-confirmation
+fi
+
+for node in /dev/dri/renderD*; do
+    [ -e "$node" ] || continue
+    /usr/local/bin/ferron -c /etc/ferron/installer.kdl -- /usr/local/bin/ferron-install-session client || :
+    break
+done
+# Software-only VMs and unsupported GPUs can still run the same installer.
+exec env WLR_RENDERER=pixman WLR_NO_HARDWARE_CURSORS=1 /usr/bin/cage -s -- /usr/local/bin/ferron-installer --fullscreen

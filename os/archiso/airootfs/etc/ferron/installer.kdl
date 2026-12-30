@@ -1,0 +1,17 @@
+// The installer owns the background and all controls in this live session.
+hotkey-overlay {
+    skip-at-startup
+}
+animations {
+    off
+}
+layout {
+    gaps 0
+    focus-ring {
+        off
+    }
+}
+window-rule {
+    match app-id="^ferron-installer$"
+    open-fullscreen true
+}

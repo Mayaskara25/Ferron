@@ -27,6 +27,9 @@ project=os/ferron-installer
 cargo_cmd=(cargo)
 if command -v rtk >/dev/null; then cargo_cmd=(rtk cargo); fi
 "${cargo_cmd[@]}" build --locked --release --manifest-path "$project/Cargo.toml" --target-dir "$project/target"
+compositor=crates/compositor
+"${cargo_cmd[@]}" build --locked --release --manifest-path "$compositor/Cargo.toml" --target-dir "$compositor/target" --bin ferron
+"$compositor/target/release/ferron" validate -c os/archiso/airootfs/etc/ferron/installer.kdl
 stage=$(mktemp -d)
 trap 'rm -rf -- "$stage"' EXIT
 cp -a os/archiso "$stage/profile"
@@ -34,6 +37,7 @@ cp -a os/archiso "$stage/profile"
 splash=os/archiso/syslinux/splash.png
 install -m644 "$splash" "$stage/profile/grub/splash.png"
 magick "$splash" -resize '640x480!' -strip "PNG24:$stage/profile/syslinux/splash.png"
+install -Dm755 "$compositor/target/release/ferron" "$stage/profile/airootfs/usr/local/bin/ferron"
 install -Dm755 "$project/target/release/ferron-installer" "$stage/profile/airootfs/usr/local/bin/ferron-installer"
 mkdir "$stage/out"
 if command -v mkarchiso >/dev/null; then

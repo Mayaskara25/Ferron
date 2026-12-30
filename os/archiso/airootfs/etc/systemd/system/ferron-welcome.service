@@ -1,5 +1,5 @@
 [Unit]
-Description=Ferron OS welcome preview
+Description=Ferron OS installer session
 ConditionKernelCommandLine=ferron.welcome
 After=systemd-user-sessions.service systemd-logind.service systemd-tmpfiles-setup.service
 Wants=systemd-logind.service
@@ -13,8 +13,6 @@ WorkingDirectory=/home/ferron
 Environment=XDG_SESSION_TYPE=wayland
 Environment=XDG_SESSION_CLASS=user
 Environment=LIBSEAT_BACKEND=logind
-Environment=WLR_RENDERER=pixman
-Environment=WLR_NO_HARDWARE_CURSORS=1
 Environment=LANG=C.UTF-8
 TTYPath=/dev/tty1
 TTYReset=yes
@@ -23,7 +21,7 @@ TTYVTDisallocate=yes
 StandardInput=tty
 StandardOutput=journal
 StandardError=journal
-ExecStart=/usr/bin/dbus-run-session -- /usr/bin/cage -s -- /usr/local/bin/ferron-installer --fullscreen
+ExecStart=/usr/bin/dbus-run-session -- /usr/local/bin/ferron-install-session
 Restart=always
 RestartSec=2
 
