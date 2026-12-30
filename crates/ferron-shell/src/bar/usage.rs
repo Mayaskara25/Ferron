@@ -58,22 +58,37 @@ pub struct Usage {
     pub cpu: Meter,
     pub ram: Meter,
     sampler: ferron_cpu_topbar::Cpu,
+    pub snapshot: ferron_cpu_topbar::monitor::SystemSnapshot,
 }
 
 impl Usage {
-    pub fn update(&mut self, items: &[Item]) -> bool {
+    pub fn refresh_snapshot(&mut self) {
+        let cpu = self.cpu.0[11].or_else(|| self.sampler.sample());
+        self.snapshot = ferron_cpu_topbar::monitor::SystemSnapshot::read(cpu);
+    }
+
+    pub fn update(&mut self, items: &[Item], monitor_open: bool) -> bool {
         let mut changed = false;
         if items.contains(&Item::Cpu) {
             let old = self.cpu.clone();
             self.cpu.push(self.sampler.sample());
             changed |= old != self.cpu;
         } else {
-            self.sampler = Default::default();
+            if !monitor_open {
+                self.sampler = Default::default();
+            }
             self.cpu = Meter::default();
+        }
+        if monitor_open {
+            self.refresh_snapshot();
         }
         if items.contains(&Item::Ram) {
             let old = self.ram.clone();
-            self.ram.push(ferron_ram_topbar::sample());
+            self.ram.push(if monitor_open {
+                self.snapshot.ram_percent
+            } else {
+                ferron_ram_topbar::sample()
+            });
             changed |= old != self.ram;
         } else {
             self.ram = Meter::default();

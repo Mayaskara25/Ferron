@@ -131,6 +131,7 @@ enum PopupKind {
     Wifi,
     Battery,
     Codex,
+    Usage,
     Settings,
 }
 
@@ -561,6 +562,10 @@ impl ShellApp {
 
     fn open_status_popup(&mut self, bar_id: u32, target: HoverTarget) {
         let (kind, (width, height)) = match target {
+            HoverTarget::Usage => {
+                self.usage.refresh_snapshot();
+                (PopupKind::Usage, ferron_cpu_topbar::monitor::popup_size(&self.usage.snapshot))
+            }
             HoverTarget::Codex => (PopupKind::Codex, crate::bar::codex::POPUP_SIZE),
             HoverTarget::Battery => (PopupKind::Battery, battery::status_popup_size()),
             _ => return,
@@ -654,7 +659,7 @@ impl ShellApp {
         };
         let top_margin = if kind == PopupKind::Desktop {
             self.selected_file.as_ref().map_or(0, |(_, top)| *top)
-        } else if matches!(kind, PopupKind::Battery | PopupKind::Codex) {
+        } else if matches!(kind, PopupKind::Battery | PopupKind::Codex | PopupKind::Usage) {
             battery::status_popup_top_margin()
         } else {
             menu_popup::top_margin_for_bar()
@@ -885,9 +890,13 @@ impl ShellApp {
         if let Some(popup) = self
             .popup
             .as_mut()
-            .filter(|p| p.bar_id == id && matches!(p.kind, PopupKind::Battery | PopupKind::Codex))
+            .filter(|p| p.bar_id == id && matches!(p.kind, PopupKind::Battery | PopupKind::Codex | PopupKind::Usage))
         {
-            let target = if popup.kind == PopupKind::Codex { HoverTarget::Codex } else { HoverTarget::Battery };
+            let target = match popup.kind {
+                PopupKind::Usage => HoverTarget::Usage,
+                PopupKind::Codex => HoverTarget::Codex,
+                _ => HoverTarget::Battery,
+            };
             match topbar::status_anchor_logical_x(
                 target,
                 bar.w,
@@ -941,6 +950,7 @@ impl ShellApp {
                 .map_or(HoverTarget::None, |p| match p.kind {
                     PopupKind::System => HoverTarget::Logo,
                     PopupKind::Codex => HoverTarget::Codex,
+                    PopupKind::Usage => HoverTarget::Usage,
                     PopupKind::GlobalMenu => HoverTarget::Menu(p.menu_index),
                     _ => HoverTarget::None,
                 });
@@ -1048,6 +1058,9 @@ impl ShellApp {
                         scale as f32,
                     );
                 }
+                PopupKind::Usage => ferron_cpu_topbar::monitor::draw_popup(
+                    &mut cv, &mut self.fonts, &self.usage.snapshot, scale as f32, self.theme,
+                ),
                 PopupKind::Codex => self.usage.codex.card.draw_popup(
                     &mut cv, &mut self.fonts, self.theme, 5, 5, popup.w - 10,
                 ),
@@ -1394,10 +1407,22 @@ pub fn run(
             mirror.sync(app);
             app.sync_widget();
             app.sync_files();
-            if app.usage.update(&app.status_items) {
+            let monitor_open = app.popup.as_ref().is_some_and(|p| p.kind == PopupKind::Usage);
+            if app.usage.update(&app.status_items, monitor_open) {
                 for bar in app.bars.values_mut().filter(|bar| bar.configured) {
                     bar.dirty = true;
                 }
+            }
+            if let Some(popup) = app.popup.as_mut().filter(|p| p.kind == PopupKind::Usage) {
+                let (width,height) = ferron_cpu_topbar::monitor::popup_size(&app.usage.snapshot);
+                if (popup.w,popup.h) != (width,height) {
+                    popup.w = width;
+                    popup.h = height;
+                    popup.drawn_hash = 0;
+                    popup.layer.set_size(width as u32, height as u32);
+                    popup.layer.commit();
+                }
+                popup.dirty = true;
             }
             TimeoutAction::ToDuration(interval)
         })
@@ -1427,7 +1452,8 @@ pub fn run(
         .insert_source(status_rx, |event, _, app| {
             if let ChannelEvent::Msg(items) = event {
                 app.status_items = items;
-                app.usage.update(&app.status_items);
+                let monitor_open = app.popup.as_ref().is_some_and(|p| p.kind == PopupKind::Usage);
+                app.usage.update(&app.status_items, monitor_open);
                 app.bar_hovered = HoverTarget::None;
                 app.mark_all_dirty();
             }
@@ -2210,8 +2236,12 @@ impl PointerHandler for ShellApp {
                                     self.open_wifi_popup(bar_id);
                                 }
                             }
-                            target @ (HoverTarget::Battery | HoverTarget::Codex) => {
-                                let kind = if target == HoverTarget::Codex { PopupKind::Codex } else { PopupKind::Battery };
+                            target @ (HoverTarget::Battery | HoverTarget::Codex | HoverTarget::Usage) => {
+                                let kind = match target {
+                                    HoverTarget::Usage => PopupKind::Usage,
+                                    HoverTarget::Codex => PopupKind::Codex,
+                                    _ => PopupKind::Battery,
+                                };
                                 if self.popup.as_ref().is_some_and(|p| {
                                     p.bar_id == bar_id && p.kind == kind
                                 }) {
@@ -2347,7 +2377,7 @@ impl PointerHandler for ShellApp {
                     }
                     continue;
                 }
-                Some(PopupKind::Codex) => continue,
+                Some(PopupKind::Codex | PopupKind::Usage) => continue,
                 Some(PopupKind::Battery) => {
                     let hit = !matches!(event.kind, PointerEventKind::Leave { .. })
                         && battery::settings_at(event.position.0, event.position.1);

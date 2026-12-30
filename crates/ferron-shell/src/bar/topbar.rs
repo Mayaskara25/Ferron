@@ -18,6 +18,7 @@ pub enum HoverTarget {
     Tray(usize),
     Battery,
     Codex,
+    Usage,
     Wifi,
     Settings,
     Clock,
@@ -209,6 +210,18 @@ pub fn status_anchor_logical_x(
         scale,
     );
     let (slot, icon) = match target {
+        HoverTarget::Usage => {
+            let (left, right) = match (slots.cpu, slots.ram) {
+                (cpu, ram) if cpu.w > 0 && ram.w > 0 => {
+                    (cpu.x.min(ram.x), (cpu.x + cpu.w).max(ram.x + ram.w))
+                }
+                (cpu, _) if cpu.w > 0 => (cpu.x, cpu.x + cpu.w),
+                (_, ram) if ram.w > 0 => (ram.x, ram.x + ram.w),
+                _ => return None,
+            };
+            let span = right - left;
+            (Rect::new(left, 0, span, physical_height), span)
+        }
         HoverTarget::Codex => (slots.codex, slots.codex.w),
         HoverTarget::Battery => (slots.battery, battery::icon_size(scale)),
         _ => return None,
@@ -284,6 +297,8 @@ pub fn hover_target(
     let battery_width = battery::content_width(fonts, battery_info, scale);
 
     let Slots {
+        cpu,
+        ram,
         codex,
         wifi: wifi_bounds,
         battery: battery_bounds,
@@ -294,6 +309,12 @@ pub fn hover_target(
 
     if x >= (bar_width - clock_width - (20.0 * scale).round() as i32) as f64 {
         return HoverTarget::Clock;
+    }
+    if [cpu, ram]
+        .iter()
+        .any(|r| x >= r.x as f64 && x < (r.x + r.w) as f64)
+    {
+        return HoverTarget::Usage;
     }
     if let Some(index) = icons
         .iter()
@@ -420,6 +441,24 @@ pub fn draw(
         codex,
         ..
     } = layout.bounds(cv.w, cv.h, clock_width, battery_width, scale);
+
+    if hovered == HoverTarget::Usage || open_menu == HoverTarget::Usage {
+        let alpha = if open_menu == HoverTarget::Usage {
+            48
+        } else {
+            28
+        };
+        let inset = (4.0 * scale).round() as i32;
+        for rect in [cpu, ram] {
+            if rect.w > 0 {
+                cv.fill_rounded_rect(
+                    Rect::new(rect.x - inset, pill_y, rect.w + inset * 2, pill_h),
+                    6.0 * scale,
+                    Color::rgba(255, 255, 255, alpha),
+                );
+            }
+        }
+    }
 
     usage.cpu.draw(cv, fonts, cpu, "CPU");
     usage.ram.draw(cv, fonts, ram, "RAM");
@@ -570,6 +609,66 @@ mod tests {
             )
             .unwrap();
             assert_eq!(anchor + width / 2, (x as f32 / scale).round() as i32);
+        }
+    }
+
+    #[test]
+    fn monitor_targets_only_visible_meters() {
+        let mut fonts = Fonts::new();
+        for items in [
+            &[Item::Cpu][..],
+            &[Item::Ram],
+            &[Item::Ram, Item::Network, Item::Cpu],
+            &[],
+        ] {
+            let layout = Layout {
+                items,
+                tray_count: 0,
+            };
+            for scale in [1., 1.25, 2.] {
+                let w = (1200. * scale) as i32;
+                let h = (28. * scale) as i32;
+                let slots = layout.bounds(w, h, clock::measure(&mut fonts, scale), 0, scale);
+                let anchor = status_anchor_logical_x(
+                    HoverTarget::Usage,
+                    1200,
+                    28,
+                    &mut fonts,
+                    None,
+                    layout,
+                    320,
+                    scale,
+                );
+                assert_eq!(anchor.is_some(), !items.is_empty());
+                for (slot, expected) in [
+                    (slots.cpu, HoverTarget::Usage),
+                    (slots.ram, HoverTarget::Usage),
+                    (slots.wifi, HoverTarget::Wifi),
+                ] {
+                    if slot.w == 0 {
+                        continue;
+                    }
+                    let x = slot.x + slot.w / 2;
+                    assert_eq!(
+                        hover_target(
+                            x as f64,
+                            10.,
+                            w,
+                            h,
+                            &mut fonts,
+                            None,
+                            &GlobalMenuSnapshot::default(),
+                            layout,
+                            scale
+                        ),
+                        expected
+                    );
+                    if expected == HoverTarget::Usage {
+                        let left = anchor.unwrap() as f32;
+                        assert!((left..=left + 320.).contains(&(x as f32 / scale)));
+                    }
+                }
+            }
         }
     }
 

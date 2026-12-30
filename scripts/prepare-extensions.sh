@@ -9,7 +9,7 @@ if [[ -e ../ferron-extension ]]; then
     exit 1
 fi
 # Review native code before updating this pin with git rev-parse HEAD:extensions/crates.
-tree=70e2046d44ef0077fde25b77883789ada8abdcf7
+tree=8445edaa6be9fe662638195b58b55c3fcf9ed02c
 stage=$(mktemp -d ../.ferron-source.XXXXXXXX)
 trap 'rm -rf -- "$stage"' EXIT
 git clone --quiet --bare --single-branch --branch main https://github.com/FerronOS/ferron-extension.git "$stage/source"

@@ -1696,7 +1696,13 @@ dependencies = [
 
 [[package]]
 name = "ferron-cpu-topbar"
-version = "0.1.0"
+version = "0.2.0"
+dependencies = [
+ "ferron-ram-topbar",
+ "ferron-themes",
+ "ferron-ui",
+ "libc",
+]
 
 [[package]]
 name = "ferron-notifications"
@@ -1717,7 +1723,7 @@ dependencies = [
 
 [[package]]
 name = "ferron-ram-topbar"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "ferron-services"
