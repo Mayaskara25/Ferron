@@ -155,7 +155,7 @@ export default function Home() {
               </h2>
               <p className="mt-5 max-w-xl text-base leading-7 text-muted sm:text-lg sm:leading-8">
                 Ferron Desktop meets Arch Linux. Boot the live image and try the
-                graphical installer from the welcome screen through Wi-Fi setup.
+                graphical installer from the welcome screen through disk configuration.
               </p>
               <div className="mt-7 flex flex-wrap gap-3 text-sm font-medium">
                 <Link to="/docs/ferron-os" className="landing-action rounded-full bg-ink px-5 py-3 text-bg">
@@ -178,7 +178,7 @@ export default function Home() {
             </Link>
           </div>
           <InstallerSteps />
-          <p className="mt-6 text-sm text-faint">The preview ends at Wi-Fi. Disk installation is still in development.</p>
+          <p className="mt-6 text-sm text-faint">Disk layouts are previews. No partitions are created or erased.</p>
         </section>
 
         <section id="desktop" className="border-y border-line bg-panel/50">

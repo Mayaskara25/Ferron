@@ -1,3 +1,4 @@
+use super::Page;
 use cpui::{Color, Style, Ui};
 use std::{
     io::Write,
@@ -120,7 +121,7 @@ impl Wifi {
         }));
     }
 
-    pub fn show(&mut self, ui: &mut Ui<'_>, compact: bool) -> bool {
+    pub(super) fn show(&mut self, ui: &mut Ui<'_>, compact: bool) -> Option<Page> {
         if self.job.as_ref().is_some_and(JoinHandle::is_finished) {
             match self
                 .job
@@ -151,7 +152,7 @@ impl Wifi {
         if busy {
             ui.request_repaint_after(Duration::from_millis(150));
         }
-        let mut back = false;
+        let mut next = None;
         ui.container(
             Style::column()
                 .w(if compact { 364 } else { 396 })
@@ -211,21 +212,39 @@ impl Wifi {
                     .text_color(Color::hex(0x475467));
             }
         });
-        ui.row().gap(12).children(|ui| {
-            back = ui.button("Back").outline().w(120).disabled(busy).clicked();
+        let pending = self.job.is_some();
+        ui.row().gap(8).children(|ui| {
+            if ui
+                .button("Back")
+                .outline()
+                .w(92)
+                .disabled(pending)
+                .clicked()
+            {
+                next = Some(Page::Keyboard);
+            }
             if ui
                 .button("Rescan")
                 .outline()
-                .w(140)
-                .disabled(busy)
+                .w(100)
+                .disabled(pending)
                 .clicked()
             {
                 self.scan();
             }
+            if ui
+                .button("Continue")
+                .primary()
+                .w(136)
+                .disabled(pending)
+                .clicked()
+            {
+                next = Some(Page::Disk);
+            }
         });
-        if back {
+        if next.is_some() {
             self.password.clear();
         }
-        back
+        next
     }
 }
