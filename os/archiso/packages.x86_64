@@ -1,7 +1,6 @@
 alsa-utils
 amd-ucode
 arch-install-scripts
-archinstall
 b43-fwcutter
 base
 bcachefs-tools
@@ -9,10 +8,12 @@ bind
 bolt
 brltty
 btrfs-progs
+cage
 clonezilla
 cloud-init
 cryptsetup
 darkhttpd
+dbus
 ddrescue
 dhcpcd
 diffutils
@@ -28,6 +29,7 @@ ethtool
 exfatprogs
 f2fs-tools
 fatresize
+fontconfig
 foot-terminfo
 fsarchiver
 ghostty-terminfo
@@ -50,6 +52,7 @@ less
 lftp
 libfido2
 libusb-compat
+libxkbcommon
 linux
 linux-firmware
 linux-firmware-marvell
@@ -63,6 +66,7 @@ mc
 mdadm
 memtest86+
 memtest86+-efi
+mesa
 mkinitcpio
 mkinitcpio-archiso
 mkinitcpio-nfs-utils
@@ -75,6 +79,7 @@ ndisc6
 nfs-utils
 nilfs-utils
 nmap
+noto-fonts
 ntfsprogs
 nvme-cli
 open-iscsi
@@ -118,11 +123,13 @@ usbutils
 vim
 virtualbox-guest-utils-nox
 vpnc
+wayland
 wireless-regdb
 wireless_tools
 wpa_supplicant
 wvdial
 xdg-utils
 xfsprogs
+xkeyboard-config
 xl2tpd
 zsh

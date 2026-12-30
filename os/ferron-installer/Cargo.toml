@@ -1,0 +1,12 @@
+[package]
+name = "ferron-installer"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+authors = ["Jeganathan"]
+
+[workspace]
+
+[dependencies]
+cpui = "=0.4.3"
+resvg = { version = "0.45", default-features = false }
