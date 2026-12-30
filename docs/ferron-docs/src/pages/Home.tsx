@@ -3,31 +3,12 @@ import { Link } from "react-router-dom";
 
 import ferronLogo from "../assets/ferron.png";
 
+import InstallerSteps from "../components/docs/InstallerSteps";
+
 const wallpapers = [
   "wallpaper.jpg",
   "wallpaper1.jpg",
   "wallpaper2.jpg",
-];
-
-const features = [
-  {
-    number: "01",
-    title: "Scrollable tiling",
-    description:
-      "A horizontal workspace that grows with your windows and keeps them in a clear, navigable flow.",
-  },
-  {
-    number: "02",
-    title: "A native desktop",
-    description:
-      "A shell, launcher, lock screen, desktop widgets, settings, notifications, and desktop services designed to work together.",
-  },
-  {
-    number: "03",
-    title: "Built in the open",
-    description:
-      "An experimental Linux desktop written in Rust, built on Smithay, and developed in the open.",
-  },
 ];
 
 const components = [
@@ -41,41 +22,43 @@ const desktopPreviews = [
   {
     src: "screenshots/fullpagewithdockandsettings.png",
     alt: "Ferron Desktop and Dock settings open above the application dock",
-    title: "A desktop that fits together",
+    title: "Dock",
     description:
       "Adjust the dock and desktop while keeping the rest of the Ferron session close at hand.",
   },
   {
     src: "screenshots/rustyfiles.png",
     alt: "Ferron Files open beside Desktop and Dock settings",
-    title: "Everyday desktop tools",
+    title: "Files",
     description:
       "Ferron Files and the settings app share the same desktop and visual language.",
   },
   {
     src: "screenshots/settings.png",
     alt: "Ferron Settings wallpaper page shown over the desktop",
-    title: "Settings for your session",
+    title: "Settings",
     description:
       "Manage appearance and saved wallpapers from Ferron's native settings app.",
   },
   {
     src: "screenshots/launcher.png",
     alt: "Ferron application launcher open over the desktop",
-    title: "A launcher when you need it",
+    title: "Launcher",
     description:
       "Open the launcher on demand and get back to your workspace just as quickly.",
   },
   {
     src: "screenshots/widgets.png",
     alt: "Ferron desktop with Calendar and Weather widgets, the notification center, and the Widgets settings page",
-    title: "Widgets, wherever you work",
+    title: "Widgets",
     description:
       "Place Calendar and Weather on the desktop or in the notification center, and add optional CPU or RAM meters to the top bar.",
   },
 ];
 
 export default function Home() {
+  const [preview, setPreview] = useState(desktopPreviews[0]);
+
   const [wallpaper] = useState(
     () => wallpapers[Math.floor(Math.random() * wallpapers.length)],
   );
@@ -161,118 +144,96 @@ export default function Home() {
         </div>
       </section>
 
-        <section className="border-b border-line bg-panel/60" aria-labelledby="os-title">
-          <div className="mx-auto grid max-w-[1240px] items-center gap-8 px-5 py-14 sm:px-8 lg:grid-cols-[2fr_3fr] lg:gap-14 lg:px-12 lg:py-20">
-            <div>
-              <p className="text-xs font-semibold uppercase tracking-[0.18em] text-emphasis">
-                Arch Linux · Live preview
+        <section aria-labelledby="os-title" className="mx-auto max-w-[1280px] px-5 pb-14 sm:px-8 lg:px-12">
+          <div className="grid items-center gap-10 py-12 sm:py-16 lg:grid-cols-[4fr_6fr] lg:gap-14 lg:py-24">
+            <div className="intro-copy">
+              <p className="text-xs font-medium uppercase tracking-[0.17em] text-emphasis">
+                Arch Linux · x86_64 live preview
               </p>
-              <h2 id="os-title" className="mt-3 font-display text-4xl font-semibold tracking-tight sm:text-5xl">
+              <h2 id="os-title" className="mt-5 text-[clamp(3rem,7.2vw,5.8rem)] font-semibold leading-none tracking-[-0.065em]">
                 Ferron OS
               </h2>
-              <p className="mt-4 max-w-lg leading-7 text-muted">
-                We’re bringing Ferron Desktop and Arch Linux together so setup
-                can carry through to your first login. Boot the live image to
-                preview keyboard and Wi-Fi setup without installing to disk.
+              <p className="mt-5 max-w-xl text-base leading-7 text-muted sm:text-lg sm:leading-8">
+                Ferron Desktop meets Arch Linux. Boot the live image and try the
+                graphical installer from the welcome screen through Wi-Fi setup.
               </p>
-              <Link to="/docs/ferron-os" className="mt-6 inline-flex items-center gap-2 font-medium text-emphasis hover:underline">
-                Build and boot the ISO <span aria-hidden="true">→</span>
-              </Link>
-            </div>
-            <img
-              src={`${import.meta.env.BASE_URL}screenshots/os.png`}
-              alt="Ferron OS welcome screen over the blurred Vernazza coastline"
-              width={1920}
-              height={1080}
-              className="h-auto w-full rounded-2xl border border-white/10 shadow-2xl"
-            />
-          </div>
-        </section>
-
-        <section className="border-b border-line bg-bg">
-          <div className="mx-auto grid max-w-[1240px] divide-y divide-line px-5 sm:px-8 md:grid-cols-3 md:divide-x md:divide-y-0 lg:px-12">
-            {features.map((feature) => (
-              <article
-                key={feature.number}
-                className="py-8 md:px-7 md:first:pl-0 md:last:pr-0 lg:py-10"
-              >
-                <span className="font-mono text-[11px] text-faint">
-                  {feature.number}
-                </span>
-                <h2 className="mt-3 font-display text-xl font-medium tracking-tight">
-                  {feature.title}
-                </h2>
-                <p className="mt-2 text-sm leading-6 text-muted">
-                  {feature.description}
-                </p>
-              </article>
-            ))}
-          </div>
-        </section>
-
-        <section className="border-y border-line bg-panel/40">
-          <div className="mx-auto max-w-[1240px] px-5 py-16 sm:px-8 md:py-24 lg:px-12">
-            <div className="mb-9 flex flex-wrap items-end justify-between gap-5">
-              <div>
-                <p className="text-xs font-medium uppercase tracking-[0.18em] text-faint">
-                  See Ferron in action
-                </p>
-                <h2 className="mt-3 max-w-xl font-display text-3xl font-semibold leading-tight tracking-[-0.04em] sm:text-4xl">
-                  A closer look at the desktop.
-                </h2>
+              <div className="mt-7 flex flex-wrap gap-3 text-sm font-medium">
+                <Link to="/docs/ferron-os" className="landing-action rounded-full bg-ink px-5 py-3 text-bg">
+                  Build the ISO <span aria-hidden="true">→</span>
+                </Link>
+                <a href="#desktop" className="landing-action rounded-full border border-white/20 px-5 py-3">
+                  Explore Desktop
+                </a>
               </div>
-              <Link
-                to="/docs/introduction"
-                className="inline-flex items-center gap-2 text-sm font-medium text-ink transition-colors hover:text-muted"
-              >
-                Explore the documentation <span aria-hidden="true">→</span>
-              </Link>
             </div>
+            <Link to="/docs/ferron-os" className="os-cover block rounded-2xl" aria-label="Explore the Ferron OS installer guide">
+              <img
+                src={`${import.meta.env.BASE_URL}screenshots/os.png`}
+                alt="Ferron OS welcome card over the blurred Vernazza coast"
+                width={1920}
+                height={1080}
+                loading="lazy"
+                className="w-full rounded-2xl border border-white/15 shadow-2xl"
+              />
+            </Link>
+          </div>
+          <InstallerSteps />
+          <p className="mt-6 text-sm text-faint">The preview ends at Wi-Fi. Disk installation is still in development.</p>
+        </section>
 
-            <div className="grid gap-5 md:grid-cols-12">
-              {desktopPreviews.map((preview, index) => (
-                <article
-                  key={preview.src}
-                  className={`overflow-hidden rounded-xl border border-line bg-panel ${
-                    index === 4
-                      ? "md:col-span-12"
-                      : index === 0 || index === 3
-                        ? "md:col-span-7"
-                        : "md:col-span-5"
-                  }`}
+        <section id="desktop" className="border-y border-line bg-panel/50">
+          <div className="mx-auto max-w-[1240px] px-5 py-16 sm:px-8 lg:px-12 lg:py-20">
+            <div className="flex flex-wrap items-end justify-between gap-5">
+              <div className="max-w-2xl">
+                <p className="text-xs uppercase tracking-[0.17em] text-emphasis">Wayland · Rust · Smithay</p>
+                <h2 className="mt-4 text-4xl font-semibold tracking-tight sm:text-5xl">Ferron Desktop</h2>
+                <p className="mt-4 leading-7 text-muted">
+                  Keep your Linux distribution and add a scrollable tiling desktop.
+                  We aim to support every distribution. For now, build from source
+                  and check the dependencies for your system.
+                </p>
+              </div>
+              <Link to="/docs/installation" className="font-medium text-emphasis hover:underline">Install Ferron Desktop →</Link>
+            </div>
+            <div role="group" aria-label="Desktop screenshots" className="mt-9 flex flex-wrap gap-2">
+              {desktopPreviews.map((item) => (
+                <button
+                  key={item.src}
+                  type="button"
+                  aria-pressed={preview === item}
+                  onClick={() => setPreview(item)}
+                  className="rounded-full border border-line px-4 py-2 text-sm text-muted hover:bg-white/10 aria-pressed:bg-ink aria-pressed:text-bg"
                 >
-                  <img
-                    src={`${import.meta.env.BASE_URL}${preview.src}`}
-                    alt={preview.alt}
-                    loading="lazy"
-                    className="aspect-[16/10] w-full object-cover"
-                  />
-                  <div className="p-5 sm:p-6">
-                    <h3 className="font-display text-lg font-medium">
-                      {preview.title}
-                    </h3>
-                    <p className="mt-2 max-w-xl text-sm leading-6 text-muted">
-                      {preview.description}
-                    </p>
-                  </div>
-                </article>
+                  {item.title}
+                </button>
               ))}
             </div>
+            <figure className="mt-5">
+              <div className="overflow-hidden rounded-2xl border border-line bg-black">
+                <img
+                  key={preview.src}
+                  src={`${import.meta.env.BASE_URL}${preview.src}`}
+                  alt={preview.alt}
+                  loading="lazy"
+                  className="desktop-shot aspect-[16/10] w-full object-contain"
+                />
+              </div>
+              <figcaption aria-live="polite" className="mt-4 text-sm text-muted">{preview.description}</figcaption>
+            </figure>
           </div>
         </section>
 
         <section className="mx-auto grid max-w-[1240px] gap-10 px-5 py-16 sm:px-8 md:grid-cols-[0.8fr_1.2fr] md:gap-16 md:py-24 lg:px-12">
           <div>
             <p className="text-xs font-medium uppercase tracking-[0.18em] text-faint">
-              One cohesive desktop
+              Architecture
             </p>
             <h2 className="mt-4 max-w-md font-display text-3xl font-semibold leading-tight tracking-[-0.04em] sm:text-4xl">
-              The pieces of Ferron, working together.
+              Inside Ferron Desktop
             </h2>
             <p className="mt-5 max-w-md text-sm leading-7 text-muted">
-              Ferron brings its compositor and desktop tools together as one
-              actively developed project. Each component has a clear role, from
-              arranging windows to managing the session.
+              See how the compositor arranges windows, how the shell draws its
+              controls and where background services fit in.
             </p>
             <Link
               to="/docs/architecture"

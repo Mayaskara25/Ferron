@@ -1,4 +1,5 @@
 import { Link } from "react-router-dom";
+import InstallerSteps from "../../components/docs/InstallerSteps";
 import DocPage from "../../components/docs/DocPage";
 import { CodeBlock, Note, ScreenshotFigure, Section } from "../../components/docs/Content";
 
@@ -57,15 +58,8 @@ cd Ferron
         </ol>
       </Section>
       <Section id="setup" index="04" title="Explore setup">
-        <p>
-          Choose <strong>Install Ferron OS</strong> to preview English keyboard layouts.
-          The selection stays in memory. Password input still uses the active system layout.
-        </p>
-        <p>
-          Choose <strong>Continue</strong> to scan for Wi-Fi. The default VM adapter
-          provides Ethernet. Pass through a USB Wi-Fi adapter to try wireless setup.
-          Power off the VM when finished.
-        </p>
+        <InstallerSteps />
+        <p>The default VM network adapter provides Ethernet. Power off the VM when you finish exploring the preview.</p>
         <p>If the screen stays black, send Ctrl+Alt+F2 from virt-manager and inspect the session log.</p>
         <CodeBlock label="Live console">{`journalctl -b -u ferron-welcome.service`}</CodeBlock>
       </Section>

@@ -10,7 +10,7 @@
 
 <p align="center">
   <a href="#install-ferron-desktop">Install Ferron Desktop</a> ·
-  <a href="os/README.md">Try Ferron OS</a> ·
+  <a href="#ferron-os">Try Ferron OS</a> ·
   <a href="https://jeganxthan.github.io/Ferron/">Documentation</a>
 </p>
 
@@ -22,17 +22,54 @@
 | --- | --- | --- |
 | Goal | Run Ferron on your existing Linux distribution | Boot an Arch-based system built around Ferron |
 | Available today | Experimental Wayland session, built from source | Live x86_64 ISO with an installer preview |
-| Start here | [Build the desktop](#install-ferron-desktop) | [Boot the ISO in a VM](os/README.md) |
+| Start here | [Build the desktop](#install-ferron-desktop) | [Try the live preview](#ferron-os) |
 
 **Ferron Desktop** is written in Rust and built on Smithay. Arrange windows in
 scrollable columns, launch apps with Super+Space, and customize the dock,
 widgets and displays in Ferron Settings. Our goal is to bring the desktop to
 all Linux distributions. Packaging and system dependencies still vary.
 
-**Ferron OS** pairs that desktop with an Arch Linux base. Building the whole
-system lets us add features that span boot, setup and the first desktop
-session. Today you can try the welcome screen, keyboard layouts and Wi-Fi
-setup. The preview stops before disk installation.
+## Ferron OS
+
+Ferron OS brings Ferron Desktop and Arch Linux together in one distribution.
+The live image already connects the boot menu, compositor and graphical setup.
+Our next goal is to carry your setup choices into your first desktop session.
+
+> **Live preview · x86_64**
+>
+> Setup ends at Wi-Fi. The preview leaves your disks untouched.
+
+| Screen | What you can try |
+| --- | --- |
+| Welcome | Boot **Ferron OS** and select **Install Ferron OS** on the Vernazza welcome screen. |
+| Keyboard | Compare US, UK, Dvorak and Colemak layouts. The preview leaves the active keyboard layout unchanged. |
+| Wi-Fi | Choose **Continue**, scan for networks and connect. A virtual machine normally provides Ethernet. Pass through a USB Wi-Fi adapter to test wireless setup. |
+
+### Try the installer
+
+From the repository root, open the installer in a window. Wi-Fi scanning requires the live ISO.
+
+```sh
+rtk cargo run --locked --manifest-path os/ferron-installer/Cargo.toml
+```
+
+### Boot Ferron OS in a VM
+
+Install the [build dependencies](os/ferron-installer/README.md#create-an-x86_64-iso)
+on an x86_64 Arch or Fedora machine. Run the script as a regular user.
+Fedora packaging uses a privileged Podman container with host device access,
+so use a trusted build machine, image and profile.
+
+```sh
+./scripts/build-welcome-iso.sh
+```
+
+In virt-manager, open the ISO from `~/Ferron-ISO/`. Assign **2 CPUs** and
+**4 GiB RAM**. Skip disk creation. Choose UEFI with Secure Boot disabled
+for GRUB or BIOS for Syslinux. Enable Virtio 3D and Spice OpenGL to test
+the Ferron compositor. Software-only VMs use Cage.
+
+[OS source and troubleshooting](os/README.md) · [Illustrated setup guide](https://jeganxthan.github.io/Ferron/docs/ferron-os)
 
 ## The desktop
 
