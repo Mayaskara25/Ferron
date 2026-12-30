@@ -4,7 +4,8 @@ use std::{
     env,
     ffi::OsStr,
     fs, io,
-    io::Write,
+    io::{Read, Seek, SeekFrom, Write},
+    os::unix::process::ExitStatusExt,
     path::{Path, PathBuf},
     process::{Child, Command, ExitStatus, Stdio},
     sync::mpsc,
@@ -738,15 +739,15 @@ fn record(
     let mut child = cmd
         .spawn()
         .map_err(|e| io::Error::other(format!("Cannot start {}: {e}", backend.name())))?;
-    let status = loop {
+    let (status, stop_requested) = loop {
         if let Some(status) = child.try_wait()? {
-            break status;
+            break (status, false);
         }
         if stop.recv_timeout(Duration::from_millis(300)) != Err(mpsc::RecvTimeoutError::Timeout) {
-            break stop_recorder_child(&mut child)?;
+            break (stop_recorder_child(&mut child)?, true);
         }
     };
-    if !status.success() || !path.metadata().is_ok_and(|m| m.len() > 0) {
+    if !recording_saved(status, stop_requested, &path) {
         if path.metadata().is_ok_and(|m| m.len() == 0) {
             let _ = fs::remove_file(&path);
         }
@@ -756,6 +757,46 @@ fn record(
         )));
     }
     Ok(Some(path))
+}
+
+fn recording_saved(status: ExitStatus, stop_requested: bool, path: &Path) -> bool {
+    if status.success() {
+        return path.metadata().is_ok_and(|m| m.len() > 0);
+    }
+    // wl-screenrec with NVENC writes the whole file, then hangs inside exit()
+    // in the NVIDIA driver until it is killed.
+    let force_ended = matches!(status.signal(), Some(9 | 15)); // SIGKILL, SIGTERM
+    stop_requested && force_ended && mp4_is_complete(path).unwrap_or(false)
+}
+
+/// Whether the top-level boxes span the file exactly and include `moov`.
+/// Only the box headers are read.
+fn mp4_is_complete(path: &Path) -> io::Result<bool> {
+    let mut file = fs::File::open(path)?;
+    let length = file.metadata()?.len();
+    let mut offset = 0_u64;
+    let mut moov = false;
+    while offset < length {
+        let mut header = [0; 8];
+        file.seek(SeekFrom::Start(offset))?;
+        file.read_exact(&mut header)?;
+        let [a, b, c, d, kind @ ..] = header;
+        let mut size = u64::from(u32::from_be_bytes([a, b, c, d]));
+        let mut header_size = 8;
+        if size == 1 {
+            let mut large = [0; 8];
+            file.read_exact(&mut large)?;
+            size = u64::from_be_bytes(large);
+            header_size = 16;
+        }
+        // Size 0 means the writer never came back to fill it in.
+        let Some(end) = offset.checked_add(size).filter(|_| size >= header_size) else {
+            return Ok(false);
+        };
+        moov |= &kind == b"moov";
+        offset = end;
+    }
+    Ok(moov && offset == length)
 }
 
 fn stop_recorder_child(child: &mut Child) -> io::Result<ExitStatus> {
@@ -862,14 +903,15 @@ mod tests {
     use super::{
         BluetoothCommand, BluetoothEvent, BluetoothState, Controls, RecordFps, RecordOptions,
         RecordQuality, RecordResolution, RecorderBackend, State, ThemeKind, Update,
-        build_recorder_command, detect_recorder_in, parse_geometry,
-        stop_recorder_child_with_timeouts, window_mode,
+        build_recorder_command, detect_recorder_in, mp4_is_complete, parse_geometry,
+        recording_saved, stop_recorder_child_with_timeouts, window_mode,
     };
     use std::{
         ffi::OsString,
         fs,
+        os::unix::process::ExitStatusExt,
         path::Path,
-        process::Command,
+        process::{Command, ExitStatus},
         time::{Duration, SystemTime, UNIX_EPOCH},
     };
 
@@ -889,6 +931,55 @@ mod tests {
         .expect("reaped child");
         assert!(!status.success());
         assert!(child.try_wait().unwrap().is_some());
+    }
+
+    fn mp4_box(kind: &[u8; 4], payload: usize) -> Vec<u8> {
+        let mut bytes = (8 + payload as u32).to_be_bytes().to_vec();
+        bytes.extend_from_slice(kind);
+        bytes.resize(8 + payload, 0);
+        bytes
+    }
+
+    #[test]
+    fn force_ended_recorder_keeps_only_a_complete_mp4() {
+        let path = std::env::temp_dir().join(format!("ferron-mp4-{}.mp4", std::process::id()));
+        let complete = |bytes: &[u8]| {
+            fs::write(&path, bytes).unwrap();
+            mp4_is_complete(&path).unwrap_or(false)
+        };
+        let (ftyp, mdat, moov) = (
+            mp4_box(b"ftyp", 16),
+            mp4_box(b"mdat", 64),
+            mp4_box(b"moov", 32),
+        );
+        let good = [ftyp.clone(), mdat.clone(), moov.clone()].concat();
+        assert!(complete(&good));
+
+        let mut large = 1_u32.to_be_bytes().to_vec();
+        large.extend_from_slice(b"mdat");
+        large.extend_from_slice(&80_u64.to_be_bytes());
+        large.resize(80, 0);
+        assert!(complete(&[ftyp.clone(), large, moov.clone()].concat()));
+
+        assert!(!complete(&good[..ftyp.len() + 20]));
+        assert!(!complete(&good[..good.len() - 1]));
+        assert!(!complete(&[ftyp.clone(), mdat.clone()].concat()));
+        assert!(!complete(
+            &[ftyp.clone(), vec![0, 0, 0, 0], b"mdat".to_vec(), moov].concat()
+        ));
+        assert!(!complete(&[]));
+
+        // Wait statuses: killed by SIGKILL or SIGTERM, and exit code 1.
+        let status = ExitStatus::from_raw;
+        fs::write(&path, &good).unwrap();
+        assert!(recording_saved(status(9), true, &path));
+        assert!(recording_saved(status(15), true, &path));
+        assert!(recording_saved(status(0), true, &path));
+        assert!(!recording_saved(status(9), false, &path));
+        assert!(!recording_saved(status(1 << 8), true, &path));
+        fs::write(&path, [ftyp, mdat].concat()).unwrap();
+        assert!(!recording_saved(status(9), true, &path));
+        let _ = fs::remove_file(&path);
     }
 
     #[test]
@@ -996,7 +1087,11 @@ mod tests {
         );
 
         assert!(!wl_args.iter().any(|a| a == "--no-damage" || a == "-D"));
-        assert!(!wl_ultra_args.iter().any(|a| a == "--no-damage" || a == "-D"));
+        assert!(
+            !wl_ultra_args
+                .iter()
+                .any(|a| a == "--no-damage" || a == "-D")
+        );
 
         let wf_cmd = build_recorder_command(
             RecorderBackend::WfRecorder,

@@ -72,6 +72,8 @@ In **Fast** mode, the recorder uses its default hardware encoder unless the
 shell service sets `FERRON_RECORD_SOFTWARE_ENCODER` (for example `h264_nvenc`
 or `libx264`). **High** and **Ultra** modes use `libx264` (`yuv420p`) at CRF 18
 and CRF 14 respectively for sharper desktop UI and text capture.
+With the NVENC encoders `wl-screenrec` does not exit by itself after saving, so
+stopping takes about 4 seconds.
 
 ```ini
 [Service]
