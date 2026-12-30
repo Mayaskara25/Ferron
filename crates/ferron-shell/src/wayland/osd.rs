@@ -134,6 +134,16 @@ fn lights(tx: Sender<Level>) -> std::io::Result<()> {
     }
 }
 
+fn should_show_osd(level: Level, initial: bool, settings_popup_open: bool) -> bool {
+    if initial {
+        return false;
+    }
+    if settings_popup_open && matches!(level, Level::Display(_) | Level::Sound(_)) {
+        return false;
+    }
+    true
+}
+
 pub(super) fn install(handle: calloop::LoopHandle<'_, ShellApp>) {
     let (tx, rx) = channel::channel();
     let audio = tx.clone();
@@ -160,7 +170,11 @@ pub(super) fn install(handle: calloop::LoopHandle<'_, ShellApp>) {
                 if let Some(popup) = app.popup.as_mut() {
                     popup.dirty = true;
                 }
-                if !initial {
+                let settings_popup_open = app
+                    .popup
+                    .as_ref()
+                    .is_some_and(|popup| popup.kind == PopupKind::Settings);
+                if should_show_osd(level, initial, settings_popup_open) {
                     app.show_osd(level);
                 }
             }
@@ -373,6 +387,20 @@ fn draw(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn suppresses_display_and_sound_osd_while_quick_settings_open() {
+        let sound = Level::Sound(AudioState {
+            volume_percent: 50,
+            muted: false,
+        });
+        assert!(!should_show_osd(Level::Display(50), true, false));
+        assert!(should_show_osd(Level::Display(50), false, false));
+        assert!(!should_show_osd(Level::Display(50), false, true));
+        assert!(should_show_osd(sound, false, false));
+        assert!(!should_show_osd(sound, false, true));
+        assert!(should_show_osd(Level::Keyboard(50), false, true));
+    }
+
     #[test]
     fn indicators_and_volume_warning() {
         let mut fonts = Fonts::new();
