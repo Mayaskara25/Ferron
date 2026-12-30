@@ -1,3 +1,6 @@
+#[path="../../ferron-shell/src/extension.rs"]
+mod extension;
+mod market;
 mod about;
 mod app_icons;
 mod appearance;
@@ -36,6 +39,7 @@ struct Settings {
     search: String,
     appearance: appearance::AppearanceSettings,
     widgets: widgets::Gallery,
+    market: market::Market,
     topbar: topbar::TopBar,
     desktop_dock: desktop_dock::DesktopDock,
     display: display::Display,
@@ -71,6 +75,7 @@ impl Default for Settings {
             animations: true,
             notifications: Default::default(),
             widgets: Default::default(),
+            market: Default::default(),
             topbar: Default::default(),
             desktop_dock: Default::default(),
             blur: Default::default(),
@@ -91,6 +96,7 @@ impl App for Settings {
     }
     fn ui(&mut self, ui: &mut Ui<'_>) {
         self.blur.install(ui);
+        self.market.refresh(ui);
         if cpui::raw_window_handle::HasWindowHandle::window_handle(ui).is_ok() {
             self.appearance.sync(ui);
         }
@@ -200,8 +206,8 @@ impl Settings {
             Page::KeyboardShortcuts => {
                 self.keybinds.show(ui);
             }
-            Page::TopBar => self.topbar.show(ui),
-            Page::Widgets => self.widgets.show(ui),
+            Page::TopBar => self.topbar.show(ui, &mut self.market),
+            Page::Widgets => self.widgets.show(ui, &mut self.market),
             Page::DesktopDock => {
                 self.desktop_dock.show(ui);
             }

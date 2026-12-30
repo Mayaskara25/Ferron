@@ -12,6 +12,9 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+      - name: Prepare reviewed Ferron extensions
+        run: ./scripts/prepare-extensions.sh
+        working-directory: .
 
       - uses: dtolnay/rust-toolchain@stable
         with:

@@ -1,5 +1,6 @@
 use super::*;
-use chrono::{DateTime, Datelike, Local};
+use crate::bar::codex;
+use chrono::{DateTime, Local};
 use ferron_notifications::center_text::{CenterText, Line};
 use ferron_services::services::notifications::model::HistoryItem;
 use std::{
@@ -86,6 +87,7 @@ impl Alignment {
 #[derive(Default)]
 pub(super) struct Center {
     pub(super) calendar_hidden: bool,
+    pub(super) codex: Option<codex::Card>,
     pub(super) weather: Option<Arc<weather::Card>>,
     editing: bool,
     lift: Option<Instant>,
@@ -114,92 +116,7 @@ enum Action {
     Remove(u32),
 }
 
-pub(super) struct Calendar(pub super::widget_settings::Month);
-
-impl Calendar {
-    pub fn current() -> Self {
-        let today = Local::now().date_naive();
-        Self(super::widget_settings::Month::new(
-            today.year(),
-            today.month(),
-            today.day(),
-            today.weekday().num_days_from_monday(),
-        ))
-    }
-
-    pub fn height(&self) -> i32 {
-        62 + self.0.rows() * 24
-    }
-
-    pub fn draw(
-        &self,
-        cv: &mut Canvas<'_>,
-        fonts: &mut Fonts,
-        theme: ThemeKind,
-        left: i32,
-        top: i32,
-    ) {
-        let height = self.height();
-        let panel_width = 212;
-        let s = cv.scale;
-        let px = |n: i32| (n as f32 * s).round() as i32;
-        let dark = theme == ThemeKind::Black;
-        let fg = if dark {
-            Color::WHITE
-        } else {
-            Color::rgb(24, 26, 34)
-        };
-        let rect = Rect::new(px(left), px(top), px(panel_width), px(height));
-        cv.add_blur_rounded_rect(rect, 20. * s);
-        cv.fill_rounded_rect(
-            rect,
-            20. * s,
-            if dark {
-                Color::rgba(34, 34, 36, 228)
-            } else {
-                Color::rgba(255, 255, 255, 224)
-            },
-        );
-        let red = Color::rgb(246, 55, 65);
-        let muted = if dark {
-            Color::rgb(174, 174, 182)
-        } else {
-            Color::rgb(96, 96, 106)
-        };
-
-        fonts.draw_styled(
-            cv,
-            px(left + 16),
-            px(top + 23),
-            true,
-            px(12) as u16,
-            red,
-            self.0.title,
-        );
-        let center = |col: i32| left + 10 + (panel_width - 20) * (2 * col + 1) / 14;
-        self.0.cells(|col, row, text, active| {
-            let y = top + 42 + row * 24;
-            let cx = px(center(col));
-            if active {
-                cv.fill_rounded_rect(
-                    Rect::new(cx - px(11), px(y - 11), px(22), px(22)),
-                    11. * s,
-                    red,
-                );
-            }
-            let color = if active {
-                Color::WHITE
-            } else if col >= 5 {
-                muted
-            } else {
-                fg
-            };
-            let size = px(13) as u16;
-            let tw = fonts.measure_styled(true, size, text).0;
-            fonts.draw_styled(cv, cx - tw / 2, px(y + 4), true, size, color, text);
-        });
-    }
-}
+pub(super) use ferron_calendar_widget::Calendar;
 
 fn progress(start: Option<Instant>) -> f32 {
     start.map_or(1., |t| {
@@ -244,6 +161,7 @@ impl ShellApp {
         self.show_popup(id, 0, PopupKind::Center, (w, height), x, 1.);
         self.center = Center {
             calendar_hidden: !self.widgets.center,
+            codex: self.widgets.codex_center.then_some(self.usage.codex.card),
             weather: if self.widgets.weather_center {
                 self.weather.card.clone()
             } else {
@@ -306,7 +224,7 @@ impl Center {
     }
 
     pub(super) fn scrollable(&self) -> bool {
-        (!self.calendar_hidden || self.weather.is_some()) && self.limit > 0
+        (!self.calendar_hidden || self.weather.is_some() || self.codex.is_some()) && self.limit > 0
     }
 
     pub(super) fn handles(&self, event: &PointerEvent) -> bool {
@@ -455,14 +373,35 @@ impl Center {
         let show_footer = h >= 320 && width >= 212;
         let has_calendar = show_footer && !self.calendar_hidden;
         let has_weather = show_footer && self.weather.is_some();
-        let has_widgets = has_calendar || has_weather;
+        let has_codex = show_footer && self.codex.is_some();
+        let has_widgets = has_calendar || has_weather || has_codex;
         let calendar = Calendar::current();
         let calendar_height = if has_calendar { calendar.height() } else { 0 };
-        let weather_offset = if has_calendar && has_weather {
+        self.room = (width - 212).max(0);
+        let offset = self
+            .drag
+            .map(|(_, offset)| offset.clamp(0, self.room))
+            .unwrap_or_else(|| self.alignment.offset(self.room));
+        let paired = has_calendar
+            && has_codex
+            && self.room >= codex::WIDTH + 12
+            && (offset == 0 || offset == self.room);
+        let codex_offset = if has_calendar && has_codex && !paired {
             calendar_height + 12
+        } else {
+            0
+        };
+        let small_height = if has_codex {
+            codex_offset + calendar.height()
         } else {
             calendar_height
         };
+        let weather_offset = small_height
+            + if has_weather && small_height > 0 {
+                12
+            } else {
+                0
+            };
         let height = weather_offset + if has_weather { weather::HEIGHT } else { 0 };
         let history_height = total.max(76);
         // With widgets, scroll the entire stack. Otherwise preserve the normal history viewport.
@@ -471,11 +410,6 @@ impl Center {
         self.scroll = self.scroll.clamp(0, self.limit);
         let bottom = HEADER + history_height - self.scroll;
         if show_footer {
-            self.room = width - 212;
-            let offset = self
-                .drag
-                .map(|(_, offset)| offset.clamp(0, self.room))
-                .unwrap_or_else(|| self.alignment.offset(self.room));
             let left = x + offset;
             let lift = if self.editing {
                 progress(self.lift)
@@ -508,7 +442,20 @@ impl Center {
             if let Some(card) = self.weather.as_ref().filter(|_| weather_top < h) {
                 card.draw(cv, fonts, x, weather_top, width);
             }
-            let left = if has_weather || !has_calendar {
+            let codex_top = bottom + 12 + codex_offset;
+            if let Some(card) = self
+                .codex
+                .as_ref()
+                .filter(|_| codex_top < h && codex_top + calendar.height() > 0)
+            {
+                let column = if paired {
+                    self.room - offset
+                } else {
+                    self.room / 2
+                };
+                card.draw(cv, fonts, theme, x + column, codex_top, calendar.height());
+            }
+            let left = if has_weather || has_codex || !has_calendar {
                 x + (width - 212) / 2
             } else {
                 left
@@ -546,7 +493,7 @@ impl Center {
                     button(
                         left + 24,
                         164,
-                        if has_weather {
+                        if has_weather || has_codex {
                             "Edit Widgets"
                         } else {
                             "Add Widgets…"

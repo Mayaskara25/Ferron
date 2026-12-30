@@ -2,11 +2,12 @@ use cpui::{IconName, Style, Ui};
 use std::{fs, io};
 #[path = "../../ferron-shell/src/bar/preferences.rs"]
 mod preferences;
-use preferences::{Item, DEFAULT};
+use preferences::{DEFAULT, Item};
 
 #[derive(Default)]
 pub struct TopBar {
     items: Option<Vec<Item>>,
+    search: String,
     error: Option<String>,
 }
 
@@ -18,6 +19,7 @@ fn label(item: Item) -> (&'static str, IconName) {
         Item::Controls => ("Control Center", IconName::Settings),
         Item::Cpu => ("CPU usage", IconName::Cpu),
         Item::Ram => ("RAM usage", IconName::Layers),
+        Item::Codex => ("Codex · 5h & weekly resets", IconName::Clock),
     }
 }
 
@@ -30,7 +32,7 @@ fn save(items: &[Item]) -> io::Result<()> {
 }
 
 impl TopBar {
-    pub fn show(&mut self, ui: &mut Ui) {
+    pub fn show(&mut self, ui: &mut Ui, market: &mut crate::market::Market) {
         let items = self.items.get_or_insert_with(|| {
             preferences::load().unwrap_or_else(|e| {
                 self.error = Some(e.to_string());
@@ -100,27 +102,52 @@ impl TopBar {
         if let Some(item) = remove {
             items.retain(|i| *i != item);
         }
-        let available = DEFAULT.into_iter().chain([Item::Cpu, Item::Ram]);
-        if items.len() < DEFAULT.len() + 2 {
+        let available = DEFAULT
+            .into_iter()
+            .chain([Item::Cpu, Item::Ram, Item::Codex]);
+        if available.clone().any(|item| !items.contains(&item)) {
             ui.card().w_fill().gap(8).children(|ui| {
                 ui.heading("Available add-ons").text_size(14);
+                ui.text_input(&mut self.search)
+                    .icon(IconName::Search)
+                    .placeholder("Search add-ons")
+                    .w_fill();
+                let query = self.search.trim().to_lowercase();
                 for item in available {
                     if items.contains(&item) {
                         continue;
                     }
-                    let (name, icon) = label(item);
+                    let (label, icon) = label(item);
+                    let id = item.extension();
+                    let name = id.map_or(label, |id| market.name(id)).to_owned();
+                    if !name.to_lowercase().contains(&query)
+                        && !label.to_lowercase().contains(&query)
+                    {
+                        continue;
+                    }
+                    let install = id.filter(|id| !market.installed(id));
                     ui.row().items_center().w_fill().gap(12).children(|ui| {
                         ui.icon(icon).size(18);
-                        ui.text(name).w_fill();
-                        if ui.key(name, |ui| {
-                            ui.button("Add").icon(IconName::Plus).small().clicked()
+                        ui.text(&name).w_fill();
+                        if ui.key(label, |ui| {
+                            ui.button(if install.is_some() { "Install" } else { "Add" })
+                                .icon(IconName::Plus)
+                                .small()
+                                .clicked()
                         }) {
+                            if let Some(id) = install {
+                                if let Err(e) = market.install(id) {
+                                    self.error = Some(e.to_string());
+                                    return;
+                                }
+                            }
                             items.push(item);
                         }
                     });
                 }
             });
         }
+        market.additional(ui, "topbar", &self.search.trim().to_lowercase());
         if before != *items {
             self.error = save(items).err().map(|e| {
                 *items = before;

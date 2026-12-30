@@ -1,3 +1,4 @@
+mod extension;
 pub mod bar;
 pub mod clients;
 pub mod clipboard;

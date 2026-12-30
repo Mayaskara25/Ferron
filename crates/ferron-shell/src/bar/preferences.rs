@@ -9,6 +9,18 @@ pub enum Item {
     Controls,
     Cpu,
     Ram,
+    Codex,
+}
+
+impl Item {
+    pub fn extension(self) -> Option<&'static str> {
+        match self {
+            Self::Cpu => Some("cpu-topbar"),
+            Self::Ram => Some("ram-topbar"),
+            Self::Codex => Some("codex-topbar"),
+            _ => None,
+        }
+    }
 }
 
 pub const DEFAULT: [Item; 4] = [Item::Tray, Item::Network, Item::Battery, Item::Controls];
@@ -29,7 +41,11 @@ pub fn load() -> io::Result<Vec<Item>> {
     let mut items = serde_json::from_slice::<Vec<Item>>(&bytes)?;
     let mut seen = Vec::new();
     items.retain(|item| {
-        if seen.contains(item) {
+        if seen.contains(item)
+            || item
+                .extension()
+                .is_some_and(|id| !crate::extension::installed(id))
+        {
             false
         } else {
             seen.push(*item);

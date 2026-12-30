@@ -130,6 +130,7 @@ enum PopupKind {
     Tray,
     Wifi,
     Battery,
+    Codex,
     Settings,
 }
 
@@ -558,12 +559,17 @@ impl ShellApp {
         self.mark_all_dirty();
     }
 
-    fn open_battery_popup(&mut self, bar_id: u32) {
-        let (width, height) = battery::status_popup_size();
+    fn open_status_popup(&mut self, bar_id: u32, target: HoverTarget) {
+        let (kind, (width, height)) = match target {
+            HoverTarget::Codex => (PopupKind::Codex, crate::bar::codex::POPUP_SIZE),
+            HoverTarget::Battery => (PopupKind::Battery, battery::status_popup_size()),
+            _ => return,
+        };
         let Some(bar) = self.bars.get(&bar_id) else {
             return;
         };
-        let Some(anchor_x) = topbar::battery_anchor_logical_x(
+        let Some(anchor_x) = topbar::status_anchor_logical_x(
+            target,
             bar.w,
             bar.h,
             &mut self.fonts,
@@ -580,7 +586,7 @@ impl ShellApp {
         self.show_popup(
             bar_id,
             0,
-            PopupKind::Battery,
+            kind,
             (width, height),
             anchor_x,
             1.0,
@@ -648,7 +654,7 @@ impl ShellApp {
         };
         let top_margin = if kind == PopupKind::Desktop {
             self.selected_file.as_ref().map_or(0, |(_, top)| *top)
-        } else if kind == PopupKind::Battery {
+        } else if matches!(kind, PopupKind::Battery | PopupKind::Codex) {
             battery::status_popup_top_margin()
         } else {
             menu_popup::top_margin_for_bar()
@@ -879,9 +885,11 @@ impl ShellApp {
         if let Some(popup) = self
             .popup
             .as_mut()
-            .filter(|p| p.bar_id == id && p.kind == PopupKind::Battery)
+            .filter(|p| p.bar_id == id && matches!(p.kind, PopupKind::Battery | PopupKind::Codex))
         {
-            match topbar::battery_anchor_logical_x(
+            let target = if popup.kind == PopupKind::Codex { HoverTarget::Codex } else { HoverTarget::Battery };
+            match topbar::status_anchor_logical_x(
+                target,
                 bar.w,
                 bar.h,
                 &mut self.fonts,
@@ -932,6 +940,7 @@ impl ShellApp {
                 .filter(|p| p.bar_id == id)
                 .map_or(HoverTarget::None, |p| match p.kind {
                     PopupKind::System => HoverTarget::Logo,
+                    PopupKind::Codex => HoverTarget::Codex,
                     PopupKind::GlobalMenu => HoverTarget::Menu(p.menu_index),
                     _ => HoverTarget::None,
                 });
@@ -1039,6 +1048,9 @@ impl ShellApp {
                         scale as f32,
                     );
                 }
+                PopupKind::Codex => self.usage.codex.card.draw_popup(
+                    &mut cv, &mut self.fonts, self.theme, 5, 5, popup.w - 10,
+                ),
                 PopupKind::Battery => battery::draw_status(
                     &mut cv,
                     &mut self.fonts,
@@ -1261,11 +1273,7 @@ pub fn run(
     let audio_state = AudioBackend::get().ok();
     let mut app = ShellApp {
         center: center::Center::default(),
-        widgets: widget_settings::Widgets::load().unwrap_or(widget_settings::Widgets {
-            desktop: false,
-            center: true,
-            ..Default::default()
-        }),
+        widgets: widget_settings::Widgets::load().unwrap_or_default(),
         weather: Default::default(),
         desktop_widgets: HashMap::new(),
         desktop_entries: Vec::new(),
@@ -2202,13 +2210,14 @@ impl PointerHandler for ShellApp {
                                     self.open_wifi_popup(bar_id);
                                 }
                             }
-                            HoverTarget::Battery => {
+                            target @ (HoverTarget::Battery | HoverTarget::Codex) => {
+                                let kind = if target == HoverTarget::Codex { PopupKind::Codex } else { PopupKind::Battery };
                                 if self.popup.as_ref().is_some_and(|p| {
-                                    p.bar_id == bar_id && p.kind == PopupKind::Battery
+                                    p.bar_id == bar_id && p.kind == kind
                                 }) {
                                     self.close_popup();
                                 } else {
-                                    self.open_battery_popup(bar_id);
+                                    self.open_status_popup(bar_id, target);
                                 }
                             }
                             HoverTarget::Settings => {
@@ -2338,6 +2347,7 @@ impl PointerHandler for ShellApp {
                     }
                     continue;
                 }
+                Some(PopupKind::Codex) => continue,
                 Some(PopupKind::Battery) => {
                     let hit = !matches!(event.kind, PointerEventKind::Leave { .. })
                         && battery::settings_at(event.position.0, event.position.1);

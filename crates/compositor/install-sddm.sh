@@ -109,6 +109,7 @@ if [[ ${1:-} == --uninstall ]]; then
 fi
 
 export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-2}"
+./scripts/prepare-extensions.sh
 cargo_cmd=(cargo)
 if command -v rtk >/dev/null; then cargo_cmd=(rtk cargo); fi
 release() {

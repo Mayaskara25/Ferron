@@ -17,6 +17,7 @@ pub enum HoverTarget {
     Menu(usize),
     Tray(usize),
     Battery,
+    Codex,
     Wifi,
     Settings,
     Clock,
@@ -33,6 +34,7 @@ pub struct Layout<'a> {
 struct Slots {
     cpu: Rect,
     ram: Rect,
+    codex: Rect,
     wifi: Rect,
     battery: Rect,
     settings: Rect,
@@ -47,6 +49,7 @@ impl Layout<'_> {
         let mut slots = Slots {
             cpu: hidden,
             ram: hidden,
+            codex: hidden,
             wifi: hidden,
             battery: hidden,
             settings: hidden,
@@ -65,6 +68,7 @@ impl Layout<'_> {
             let step = px(26).max(1);
             let width = match item {
                 Item::Cpu | Item::Ram => px(61),
+                Item::Codex => px(24),
                 Item::Network => px(18),
                 Item::Battery => battery,
                 Item::Controls => px(14),
@@ -78,6 +82,7 @@ impl Layout<'_> {
             match item {
                 Item::Cpu => slots.cpu = rect,
                 Item::Ram => slots.ram = rect,
+                Item::Codex => slots.codex = rect,
                 Item::Network => slots.wifi = rect,
                 Item::Battery => slots.battery = rect,
                 Item::Controls => slots.settings = rect,
@@ -182,7 +187,8 @@ pub fn wifi_anchor_logical_x(
     (center.round() as i32 - popup_width / 2).clamp(4, (bar_width - popup_width).max(4))
 }
 
-pub fn battery_anchor_logical_x(
+pub fn status_anchor_logical_x(
+    target: HoverTarget,
     bar_width: i32,
     bar_height: i32,
     fonts: &mut Fonts,
@@ -195,19 +201,22 @@ pub fn battery_anchor_logical_x(
     let physical_height = (bar_height as f32 * scale).round() as i32;
     let clock_width = clock::measure(fonts, scale);
     let battery_width = battery::content_width(fonts, battery_info, scale);
-    let battery_bounds = layout
-        .bounds(
-            physical_width,
-            physical_height,
-            clock_width,
-            battery_width,
-            scale,
-        )
-        .battery;
-    if battery_bounds.w == 0 {
+    let slots = layout.bounds(
+        physical_width,
+        physical_height,
+        clock_width,
+        battery_width,
+        scale,
+    );
+    let (slot, icon) = match target {
+        HoverTarget::Codex => (slots.codex, slots.codex.w),
+        HoverTarget::Battery => (slots.battery, battery::icon_size(scale)),
+        _ => return None,
+    };
+    if slot.w == 0 {
         return None;
     }
-    let center = (battery_bounds.x as f32 + battery::icon_size(scale) as f32 / 2.) / scale;
+    let center = (slot.x as f32 + icon as f32 / 2.) / scale;
     Some((center.round() as i32 - popup_width / 2).clamp(0, (bar_width - popup_width).max(0)))
 }
 
@@ -275,6 +284,7 @@ pub fn hover_target(
     let battery_width = battery::content_width(fonts, battery_info, scale);
 
     let Slots {
+        codex,
         wifi: wifi_bounds,
         battery: battery_bounds,
         settings: settings_bounds,
@@ -291,7 +301,9 @@ pub fn hover_target(
     {
         return HoverTarget::Tray(index);
     }
-    if x >= wifi_bounds.x as f64 && x < (wifi_bounds.x + wifi_bounds.w) as f64 {
+    if x >= codex.x as f64 && x < (codex.x + codex.w) as f64 {
+        HoverTarget::Codex
+    } else if x >= wifi_bounds.x as f64 && x < (wifi_bounds.x + wifi_bounds.w) as f64 {
         HoverTarget::Wifi
     } else if x >= battery_bounds.x as f64 && x < (battery_bounds.x + battery_bounds.w) as f64 {
         HoverTarget::Battery
@@ -405,11 +417,13 @@ pub fn draw(
         tray: icons,
         cpu,
         ram,
+        codex,
         ..
     } = layout.bounds(cv.w, cv.h, clock_width, battery_width, scale);
 
     usage.cpu.draw(cv, fonts, cpu, "CPU");
     usage.ram.draw(cv, fonts, ram, "RAM");
+    ferron_codex_topbar::draw_bar(&usage.codex.card, cv, svgs, codex);
     let settings_size = (18.0 * scale).round() as i32;
     let settings_right = settings_bounds.x + settings_bounds.w;
     let battery_right = battery_bounds.x + battery_bounds.w;
@@ -435,6 +449,7 @@ pub fn draw(
             cv.h,
         )),
         HoverTarget::Wifi => Some(wifi_bounds),
+        HoverTarget::Codex => Some(codex),
         HoverTarget::Battery => Some(battery_bounds),
         HoverTarget::Settings => Some(settings_bounds),
         _ => None,
@@ -499,6 +514,62 @@ mod tests {
         Layout {
             items: &super::super::preferences::DEFAULT,
             tray_count,
+        }
+    }
+
+    #[test]
+    fn codex_respects_order_and_clock_space() {
+        let slots = Layout {
+            items: &[Item::Network, Item::Codex, Item::Controls],
+            tray_count: 0,
+        }
+        .bounds(800, 28, 120, 60, 1.);
+        assert!(slots.wifi.x + slots.wifi.w < slots.codex.x);
+        assert!(slots.codex.x + slots.codex.w < slots.settings.x);
+        assert!(slots.settings.x + slots.settings.w < 800 - 120);
+    }
+
+    #[test]
+    fn codex_hit_and_dropdown_follow_the_ring() {
+        let mut fonts = Fonts::new();
+        let layout = Layout {
+            items: &[Item::Codex, Item::Cpu, Item::Ram],
+            tray_count: 0,
+        };
+        for scale in [1., 1.25, 2.] {
+            let w = (1200. * scale) as i32;
+            let h = (28. * scale) as i32;
+            let slot = layout
+                .bounds(w, h, clock::measure(&mut fonts, scale), 0, scale)
+                .codex;
+            let x = slot.x + slot.w / 2;
+            assert_eq!(
+                hover_target(
+                    x as f64,
+                    10.,
+                    w,
+                    h,
+                    &mut fonts,
+                    None,
+                    &GlobalMenuSnapshot::default(),
+                    layout,
+                    scale
+                ),
+                HoverTarget::Codex
+            );
+            let width = crate::bar::codex::POPUP_SIZE.0;
+            let anchor = status_anchor_logical_x(
+                HoverTarget::Codex,
+                1200,
+                28,
+                &mut fonts,
+                None,
+                layout,
+                width,
+                scale,
+            )
+            .unwrap();
+            assert_eq!(anchor + width / 2, (x as f32 / scale).round() as i32);
         }
     }
 
@@ -654,8 +725,17 @@ mod tests {
                         scale,
                     )
                     .battery;
-                let x = battery_anchor_logical_x(1200, 28, &mut fonts, None, layout, width, scale)
-                    .unwrap();
+                let x = status_anchor_logical_x(
+                    HoverTarget::Battery,
+                    1200,
+                    28,
+                    &mut fonts,
+                    None,
+                    layout,
+                    width,
+                    scale,
+                )
+                .unwrap();
                 assert!(((x + width / 2) as f32 - slot.x as f32 / scale - 13.).abs() < 1.);
             }
         }
