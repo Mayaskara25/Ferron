@@ -18,6 +18,7 @@ pub enum Page {
     Sound,
     Power,
     Notifications,
+    Pointer,
     KeyboardShortcuts,
     General,
     About,
@@ -55,6 +56,7 @@ const PAGES: &[(Page, &str, IconName, u32)] = &[
         IconName::Keyboard,
         0x6865d9,
     ),
+    (Page::Pointer, "Mouse & Trackpad", IconName::Mouse, 0x858991),
     (Page::Sound, "Sound", IconName::VolumeHigh, 0xee6269),
 ];
 
@@ -138,6 +140,10 @@ fn matches_search(page: Page, label: &str, query: &str) -> bool {
             "stasis",
         ],
 
+        Page::Pointer => &[
+            "touchpad", "pointer", "cursor", "tracking speed", "acceleration", "scroll",
+            "natural scrolling", "tap to click", "left handed", "drag", "typing",
+        ],
         Page::KeyboardShortcuts => &[
             "keybinds",
             "keybindings",

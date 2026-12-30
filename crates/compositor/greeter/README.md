@@ -5,7 +5,8 @@ a Wayland display on VT1 and greetd owns the PAM conversation and session.
 Ferron is the default. Use the bottom-left menu to choose an installed
 Wayland desktop before authenticating. The menu reads system session entries
 with plain executable paths and literal arguments from /usr/share/wayland-sessions.
-Click the account name to switch users. No Qt, Plasma, KWallet or SDDM package is required by
+The saved account is shown at boot. Click **Sign in** or press Enter to
+start authentication. Click the account name to switch users. No Qt, Plasma, KWallet or SDDM package is required by
 the interface. Authentication methods follow Fedora's greetd PAM policy.
 
 ## Fedora installation

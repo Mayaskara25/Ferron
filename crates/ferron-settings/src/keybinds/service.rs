@@ -1,6 +1,6 @@
 use anyhow::{Context, Result, anyhow, bail};
 use kdl::{KdlDocument, KdlNode, KdlValue};
-use std::{fs, io::Write, path::PathBuf};
+use std::{fs, path::PathBuf};
 
 use super::{
     formatter::describe,
@@ -10,20 +10,6 @@ use super::{
 pub struct Service {
     path: PathBuf,
     original: String,
-}
-
-fn path() -> Result<PathBuf> {
-    let home = std::env::var_os("XDG_CONFIG_HOME")
-        .filter(|value| !value.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| {
-            std::env::var_os("HOME")
-                .map(PathBuf::from)
-                .map(|home| home.join(".config"))
-        })
-        .context("Unable to locate config directory")?;
-
-    Ok(home.join("ferron/config.kdl"))
 }
 
 // KDL slash-dash preserves an unassigned action, including nested triggers,
@@ -47,7 +33,7 @@ impl Service {
     }
 
     pub fn new() -> Result<Self> {
-        let path = path()?;
+        let path = crate::compositor_config::path()?;
 
         let original = fs::read_to_string(&path)
             .with_context(|| format!("Unable to read {}", path.display()))?;
@@ -133,58 +119,14 @@ impl Service {
             .parse::<KdlDocument>()
             .map_err(|e| anyhow!("Invalid updated configuration: {e}"))?;
 
-        self.save(&updated)?;
+        crate::compositor_config::save(
+            &self.path,
+            &self.original,
+            &updated,
+            "config.kdl.keybinds.bak",
+        )?;
 
         self.original = updated;
-
-        Ok(())
-    }
-
-    fn save(&self, updated: &str) -> Result<()> {
-        let parent = self.path.parent().context("Missing config directory")?;
-
-        let metadata = fs::symlink_metadata(&self.path)?;
-
-        if metadata.file_type().is_symlink() {
-            bail!("Refusing to replace a symbolic link");
-        }
-
-        let backup = parent.join("config.kdl.keybinds.bak");
-
-        // Create a private temporary backup.
-        let mut backup_file = tempfile::NamedTempFile::new_in(parent)?;
-
-        backup_file.write_all(self.original.as_bytes())?;
-        backup_file.as_file().sync_all()?;
-        backup_file.persist(&backup)?;
-
-        // Write the new configuration into a temporary file.
-        let mut temporary = tempfile::NamedTempFile::new_in(parent)?;
-
-        temporary.write_all(updated.as_bytes())?;
-
-        temporary
-            .as_file()
-            .set_permissions(metadata.permissions())?;
-
-        temporary.as_file().sync_all()?;
-
-        let result = std::process::Command::new("ferron")
-            .arg("validate")
-            .arg("-c")
-            .arg(temporary.path())
-            .output()
-            .context("Could not run ferron validate")?;
-        if !result.status.success() {
-            bail!("Ferron rejected this shortcut. Your configuration is unchanged.")
-        }
-        // Check again immediately before replacing the file.
-        if fs::read_to_string(&self.path)? != self.original {
-            bail!("Config changed during save. Reload shortcuts first.");
-        }
-
-        // Atomically replace config.kdl.
-        temporary.persist(&self.path)?;
 
         Ok(())
     }
