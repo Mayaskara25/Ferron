@@ -6,10 +6,10 @@ use std::{
     fs, io,
     io::Write,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::{Child, Command, ExitStatus, Stdio},
     sync::mpsc,
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
@@ -740,11 +740,7 @@ fn record(
             break status;
         }
         if stop.recv_timeout(Duration::from_millis(300)) != Err(mpsc::RecvTimeoutError::Timeout) {
-            // Only signal our own unreaped child. SIGINT flushes the MP4 trailer.
-            if run("kill", &["-INT", &child.id().to_string()]).is_err() {
-                let _ = child.kill();
-            }
-            break child.wait()?;
+            break stop_recorder_child(&mut child)?;
         }
     };
     if !status.success() || !path.metadata().is_ok_and(|m| m.len() > 0) {
@@ -757,6 +753,40 @@ fn record(
         )));
     }
     Ok(Some(path))
+}
+
+fn stop_recorder_child(child: &mut Child) -> io::Result<ExitStatus> {
+    stop_recorder_child_with_timeouts(child, Duration::from_secs(3), Duration::from_secs(1))
+}
+
+fn stop_recorder_child_with_timeouts(
+    child: &mut Child,
+    int_timeout: Duration,
+    term_timeout: Duration,
+) -> io::Result<ExitStatus> {
+    // Only signal our own unreaped child. SIGINT flushes the MP4 trailer cleanly.
+    let pid = child.id().to_string();
+    if run("kill", &["-INT", &pid]).is_err() {
+        let _ = child.kill();
+        return child.wait();
+    }
+    let int_deadline = Instant::now() + int_timeout;
+    while Instant::now() < int_deadline {
+        if let Some(status) = child.try_wait()? {
+            return Ok(status);
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    let _ = run("kill", &["-TERM", &pid]);
+    let term_deadline = Instant::now() + term_timeout;
+    while Instant::now() < term_deadline {
+        if let Some(status) = child.try_wait()? {
+            return Ok(status);
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    let _ = child.kill();
+    child.wait()
 }
 
 fn select_region(stop: &mpsc::Receiver<()>) -> io::Result<Option<String>> {
@@ -829,14 +859,34 @@ mod tests {
     use super::{
         BluetoothCommand, BluetoothEvent, BluetoothState, Controls, RecordFps, RecordOptions,
         RecordQuality, RecordResolution, RecorderBackend, State, ThemeKind, Update,
-        build_recorder_command, detect_recorder_in, parse_geometry, window_mode,
+        build_recorder_command, detect_recorder_in, parse_geometry,
+        stop_recorder_child_with_timeouts, window_mode,
     };
     use std::{
         ffi::OsString,
         fs,
         path::Path,
-        time::{SystemTime, UNIX_EPOCH},
+        process::Command,
+        time::{Duration, SystemTime, UNIX_EPOCH},
     };
+
+    #[test]
+    fn stop_recorder_child_escalates_when_sigint_is_ignored() {
+        let mut child = Command::new("sh")
+            .args(["-c", "trap '' INT TERM; sleep 30"])
+            .spawn()
+            .expect("spawn shell");
+        // Give the shell a moment to install traps.
+        std::thread::sleep(Duration::from_millis(80));
+        let status = stop_recorder_child_with_timeouts(
+            &mut child,
+            Duration::from_millis(120),
+            Duration::from_millis(120),
+        )
+        .expect("reaped child");
+        assert!(!status.success());
+        assert!(child.try_wait().unwrap().is_some());
+    }
 
     #[test]
     fn detect_recorder_prefers_wl_screenrec_then_falls_back_to_wf_recorder() {
