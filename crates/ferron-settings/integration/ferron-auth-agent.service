@@ -6,7 +6,21 @@ StartLimitIntervalSec=60
 StartLimitBurst=10
 
 [Service]
-ExecStart=/usr/libexec/polkit-mate-authentication-agent-1
+# Distributions install the agent in different places. Run the first one found:
+# MATE and GNOME first, the heavier KDE agent last.
+ExecStart=/bin/sh -c 'for agent in \
+    /usr/libexec/polkit-mate-authentication-agent-1 \
+    /usr/lib/mate-polkit/polkit-mate-authentication-agent-1 \
+    /usr/libexec/polkit-gnome-authentication-agent-1 \
+    /usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1 \
+    /usr/lib/polkit-kde-authentication-agent-1 \
+    /usr/libexec/kf6/polkit-kde-authentication-agent-1; do \
+    [ -x "$$agent" ] && exec "$$agent"; \
+    done; \
+    echo "No PolicyKit agent found. Install mate-polkit or polkit-gnome." >&2; \
+    exit 78'
+# Status 78 means there is nothing to run, so retrying cannot help.
+RestartPreventExitStatus=78
 Restart=on-failure
 RestartSec=4
 TimeoutStopSec=5s

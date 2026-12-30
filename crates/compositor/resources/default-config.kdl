@@ -706,7 +706,7 @@ layer-rule {
 
 // Keep system authentication dialogs above tiled windows.
 window-rule {
-    match app-id=r#"(?i)^(gcr-prompter|polkit-mate-authentication-agent-1)$"#
+    match app-id=r#"(?i)^(gcr-prompter|polkit-(mate|gnome)-authentication-agent-1|org\.kde\.polkit-kde-authentication-agent-1)$"#
     open-floating true
     background-effect {
         blur true

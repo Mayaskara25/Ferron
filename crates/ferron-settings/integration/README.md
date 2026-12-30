@@ -16,7 +16,7 @@ The watcher requires read access to the bustd journal and a desktop notification
 
 ## oo7 Secret Service
 
-The session uses oo7 as the Secret Service provider. Fedora's pam_oo7 package supplies the SDDM module and login helper. Ferron handles graphical keyring unlock when ferron-keyring is installed beside oo7-daemon. GCR handles other GNOME prompts and serves as a fallback if the helper is absent. The PolicyKit agent handles authorization separately.
+The session uses oo7 as the Secret Service provider. Fedora's pam_oo7 package supplies the SDDM module and login helper. Ferron handles graphical keyring unlock when ferron-keyring is installed beside oo7-daemon. GCR handles other GNOME prompts and serves as a fallback if the helper is absent. The PolicyKit agent handles authorization separately. `ferron-auth-agent.service` starts the first installed MATE, GNOME or KDE agent; on Arch Linux install `polkit-gnome` or `mate-polkit`.
 
 ```sh
 sudo dnf install pam_oo7 gcr3 mate-polkit
