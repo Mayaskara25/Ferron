@@ -1079,6 +1079,20 @@ fn draw_truncated(
 mod tests {
     use super::*;
     #[test]
+    fn launcher_glass_stays_translucent_over_windows() {
+        for theme in [ThemeKind::Black, ThemeKind::White] {
+            let mut pixels = vec![0; 160 * 80];
+            let mut canvas = Canvas::new(&mut pixels, 160, 80);
+            canvas.set_glass_backdrop(ferron_ui::GlassBackdrop::Window);
+            launcher_blur(&mut canvas, Rect::new(4, 4, 152, 72), 20., theme);
+            assert!(!canvas.blur_rects.is_empty());
+            let center = Color(pixels[40 * 160 + 80]);
+            assert!((100..150).contains(&center.a()));
+            assert_eq!(center.r() > 80, theme == ThemeKind::White);
+        }
+    }
+
+    #[test]
     fn rapid_edits_resize_from_the_current_height() {
         use std::time::Duration;
         let mut panel = PanelAnimation::default();

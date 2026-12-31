@@ -97,14 +97,9 @@ impl GlassStyle {
         if matches!(backdrop, GlassBackdrop::Desktop) {
             return self;
         }
-        let is_light =
-            (self.fill_top.r() as u16 + self.fill_top.g() as u16 + self.fill_top.b() as u16) > 384;
-        let (min_top, min_bottom) = if is_light { (216, 226) } else { (196, 210) };
-        self.fill_top = min_alpha(self.fill_top, min_top);
-        self.fill_bottom = min_alpha(self.fill_bottom, min_bottom);
-        self.rim_top = add_alpha(self.rim_top, 24);
-        self.rim_side = add_alpha(self.rim_side, 18);
-        self.rim_bottom = add_alpha(self.rim_bottom, 18);
+        // Retain the preset gradient and let the blurred content show through.
+        self.fill_top = add_alpha(self.fill_top, 24);
+        self.fill_bottom = add_alpha(self.fill_bottom, 24);
         self
     }
 
@@ -114,12 +109,6 @@ impl GlassStyle {
         self.shadow_offset_y = 0.0;
         self
     }
-}
-
-const fn min_alpha(color: Color, min_a: u8) -> Color {
-    let a = color.a() as u8;
-    let a = if a < min_a { min_a } else { a };
-    Color::rgba(color.r() as u8, color.g() as u8, color.b() as u8, a)
 }
 
 const fn add_alpha(color: Color, delta: u8) -> Color {
@@ -390,8 +379,8 @@ mod tests {
             let window = mode.style().for_backdrop(GlassBackdrop::Window);
             assert!(window.fill_top.a() > desktop.fill_top.a());
             assert!(window.fill_bottom.a() > desktop.fill_bottom.a());
-            assert!(window.fill_top.a() < 255);
-            assert!(window.fill_bottom.a() < 255);
+            assert!(window.fill_top.a() < 150);
+            assert!(window.fill_bottom.a() < 150);
         }
     }
 }

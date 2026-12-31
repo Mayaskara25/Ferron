@@ -991,6 +991,7 @@ impl ShellApp {
                 self.bar_hovered,
                 self.quick.state.recording,
                 bar.black_icons,
+                self.theme,
             );
             std::mem::take(&mut cv.blur_rects)
         };

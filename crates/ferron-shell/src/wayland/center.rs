@@ -239,7 +239,7 @@ impl ShellApp {
             .and_then(|o| o.logical_size)
             .map_or(700, |(_, h)| h - bar.h - 84)
             .clamp(154, 1100);
-        let w = bar.w.min(weather::WIDTH + 28 + SCRIM_FADE_LEFT);
+        let w = bar.w.min(weather::WIDTH + 28);
         let x = bar.w - w;
         self.show_popup(id, 0, PopupKind::Center, (w, height), x, 1.);
         self.center = Center {
@@ -521,25 +521,6 @@ impl Center {
         self.limit = (HEADER + history_height + height + footer - h).max(0);
         self.scroll = self.scroll.clamp(0, self.limit);
         let bottom = HEADER + history_height - self.scroll;
-        if cv.glass_backdrop == ferron_ui::GlassBackdrop::Window {
-            let content_bottom = (bottom + height + footer).clamp(HEADER + 76, h);
-            let scrim_tint = if dark {
-                Color::rgba(14, 16, 22, 130)
-            } else {
-                Color::rgba(244, 247, 253, 164)
-            };
-            let scrim_left = (x - SCRIM_FADE_LEFT - 14).max(0);
-            let scrim_bottom = (content_bottom + 44).min(h);
-            draw_feathered_scrim(
-                cv,
-                px(scrim_left),
-                px(scrim_bottom),
-                px(12),
-                px(SCRIM_FADE_LEFT),
-                if scrim_bottom < h { px(80) } else { 0 },
-                scrim_tint,
-            );
-        }
         if show_footer {
             let left = x + offset;
             let lift = if self.editing {
@@ -890,82 +871,6 @@ impl Center {
     }
 }
 
-const SCRIM_FADE_LEFT: i32 = 64;
-
-fn smoothstep(t: f32) -> f32 {
-    let t = t.clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
-}
-
-/// Draws a borderless, content-sized frosted scrim that feathers smoothly to
-/// transparent along its top, left, and (when not reaching the screen bottom)
-/// bottom edges.
-fn draw_feathered_scrim(
-    cv: &mut Canvas<'_>,
-    left: i32,
-    bottom: i32,
-    fade_top: i32,
-    fade_left: i32,
-    fade_bottom: i32,
-    tint: Color,
-) {
-    let x0 = left.clamp(0, cv.w);
-    let y1 = bottom.clamp(0, cv.h);
-    if x0 >= cv.w || y1 <= 0 || tint.a() == 0 {
-        return;
-    }
-
-    let blur_x = (x0 + fade_left / 2).min(cv.w);
-    let blur_y0 = (fade_top / 2).min(y1);
-    let blur_y1 = (y1 - fade_bottom / 2).max(blur_y0);
-    if blur_x < cv.w && blur_y1 > blur_y0 {
-        let radius = (32.0 * cv.scale.max(1.0)).round();
-        cv.add_blur_rounded_rect(
-            Rect::new(blur_x, blur_y0, cv.w - blur_x, blur_y1 - blur_y0),
-            radius,
-        );
-    }
-
-    let r = tint.r() as f32;
-    let g = tint.g() as f32;
-    let b = tint.b() as f32;
-    let peak_a = tint.a() as f32;
-    let w = cv.w as usize;
-
-    for y in 0..y1 {
-        let ft = if fade_top > 0 && y < fade_top {
-            smoothstep(y as f32 / fade_top as f32)
-        } else {
-            1.0
-        };
-        let fy = if fade_bottom > 0 && y > y1 - fade_bottom {
-            smoothstep((y1 - y) as f32 / fade_bottom as f32)
-        } else {
-            1.0
-        };
-        let v = ft * fy;
-        if v <= 0.0 {
-            continue;
-        }
-        let row = y as usize * w;
-        for x in x0..cv.w {
-            let fx = if fade_left > 0 && x < x0 + fade_left {
-                smoothstep((x - x0) as f32 / fade_left as f32)
-            } else {
-                1.0
-            };
-            let a = (peak_a * fx * v).round() as u32;
-            if a == 0 {
-                continue;
-            }
-            let pr = ((r * a as f32) / 255.0).round() as u32;
-            let pg = ((g * a as f32) / 255.0).round() as u32;
-            let pb = ((b * a as f32) / 255.0).round() as u32;
-            cv.buf[row + x as usize] = (a << 24) | (pr << 16) | (pg << 8) | pb;
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1179,17 +1084,20 @@ mod tests {
         store.keep_history = true;
         push(&mut store, 1, "Editor", false);
         for theme in [ThemeKind::White, ThemeKind::Black] {
-            let mut center = Center::default();
-            let mut pixels = vec![0; 408 * 300];
-            let mut cv = Canvas::new(&mut pixels, 408, 300);
-            center.draw(&mut cv, &mut fonts, theme);
-            assert!(cv.blur_rects.iter().all(|r| r.y + r.h <= HEADER));
-            assert!(cv.buf[70 * 408..120 * 408].iter().any(|&p| p != 0));
-            assert_eq!(cv.buf[90 * 408 + 40], 0);
-            center.groups = group(&store.history);
-            center.draw(&mut cv, &mut fonts, theme);
-            assert!(cv.blur_rects.iter().any(|r| r.y >= HEADER && r.w > 300));
-            assert!((1..200).contains(&(cv.buf[90 * 408 + 40] >> 24)));
+            for backdrop in [ferron_ui::GlassBackdrop::Desktop, ferron_ui::GlassBackdrop::Window] {
+                let mut center = Center::default();
+                let mut pixels = vec![0; 408 * 300];
+                let mut cv = Canvas::new(&mut pixels, 408, 300);
+                cv.set_glass_backdrop(backdrop);
+                center.draw(&mut cv, &mut fonts, theme);
+                assert!(cv.blur_rects.iter().all(|r| r.y + r.h <= HEADER));
+                assert!(cv.buf[70 * 408..120 * 408].iter().any(|&p| p != 0));
+                assert_eq!(cv.buf[90 * 408 + 40], 0);
+                center.groups = group(&store.history);
+                center.draw(&mut cv, &mut fonts, theme);
+                assert!(cv.blur_rects.iter().any(|r| r.y >= HEADER && r.w > 300));
+                assert!((1..200).contains(&(cv.buf[90 * 408 + 40] >> 24)));
+            }
         }
     }
 
@@ -1222,25 +1130,5 @@ mod tests {
             );
             assert_eq!(cv.buf[630 * 408 + 150], 0);
         }
-    }
-
-    #[test]
-    fn feathered_scrim_fades_smoothly_at_left_and_bottom_edges() {
-        let (w, h) = (320, 400);
-        let mut buf = vec![0u32; (w * h) as usize];
-        let mut cv = Canvas::new(&mut buf, w, h);
-        draw_feathered_scrim(&mut cv, 40, 260, 12, 64, 80, Color::rgba(14, 16, 22, 130));
-        assert!(!cv.blur_rects.is_empty());
-
-        assert_eq!(cv.buf[(100 * w + 10) as usize] >> 24, 0);
-        assert_eq!(cv.buf[(320 * w + 280) as usize] >> 24, 0);
-
-        let interior_a = cv.buf[(100 * w + 280) as usize] >> 24;
-        assert_eq!(interior_a, 130);
-
-        let left_mid_a = cv.buf[(100 * w + 72) as usize] >> 24;
-        let bottom_mid_a = cv.buf[(220 * w + 280) as usize] >> 24;
-        assert!(left_mid_a > 0 && left_mid_a < interior_a);
-        assert!(bottom_mid_a > 0 && bottom_mid_a < interior_a);
     }
 }

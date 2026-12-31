@@ -1,4 +1,5 @@
 use ferron_services::services::battery::model::BatteryInfo;
+use ferron_themes::ThemeKind;
 use ferron_ui::font::Fonts;
 use ferron_ui::gfx::{Canvas, Color, Rect, SvgCache};
 
@@ -360,8 +361,8 @@ pub fn draw(
     hovered: HoverTarget,
     recording: bool,
     black: bool,
+    theme: ThemeKind,
 ) {
-    cv.transparent_blur(Rect::new(0, 0, cv.w, cv.h), 0.0, Color::TRANSPARENT);
 
     let padding = (12.0 * scale).round() as i32;
     let logo_sz = (16.0 * scale).round().max(1.0) as i32;
@@ -546,7 +547,7 @@ pub fn draw(
     }
     // Extensions may draw their own colors directly. Tint only the bar frame,
     // leaving shared SVGs, popup buffers and the recording indicator intact.
-    tint_foreground(cv.buf, black);
+    composite_bar(cv, black, theme);
     if recording {
         let settings_right = if settings_bounds.w > 0 {
             settings_right
@@ -567,13 +568,39 @@ pub fn draw(
     }
 }
 
-fn tint_foreground(pixels: &mut [u32], black: bool) {
-    let ink = if black { 0 } else { 0x010101 };
+fn composite_bar(cv: &mut Canvas<'_>, black: bool, theme: ThemeKind) {
+    if cv.w <= 0 || cv.h <= 0 {
+        return;
+    }
+    cv.add_blur_rounded_rect(Rect::new(0, 0, cv.w, cv.h), 0.);
+    let style = settings::glass_mode(theme).style().without_shadow();
+    // Keep the wallpaper-driven icon contrast when the theme and wallpaper differ.
+    let soften = black == (theme == ThemeKind::Black);
+    for (y, row) in cv.buf.chunks_exact_mut(cv.w as usize).enumerate() {
+        let t = (y as f32 + 0.5) / cv.h as f32;
+        let mut fill = style.fill_top.lerp(style.fill_bottom, t);
+        if soften {
+            fill = fill.alpha((fill.a() / 2) as u8);
+        }
+        tint_foreground(row, black, fill);
+    }
+}
+
+fn tint_foreground(pixels: &mut [u32], black: bool, fill: Color) {
+    let bg = Color(fill.premul());
     for pixel in pixels {
-        // Premultiplied foreground over the original translucent black bar tint.
         let coverage = *pixel >> 24;
-        let alpha = coverage + 18 * (255 - coverage) / 255;
-        *pixel = (alpha << 24) | (coverage * ink);
+        if coverage == 0 {
+            *pixel = bg.0;
+            continue;
+        }
+        // Composite the antialiased icon mask over the glass, keeping both alphas.
+        let ink = if black { 0 } else { coverage };
+        let behind = |channel| (channel * (255 - coverage) + 127) / 255;
+        *pixel = ((coverage + behind(bg.a())) << 24)
+            | ((ink + behind(bg.r())) << 16)
+            | ((ink + behind(bg.g())) << 8)
+            | (ink + behind(bg.b()));
     }
 }
 
@@ -588,13 +615,29 @@ mod tests {
     }
 
     #[test]
+    fn glass_bar_keeps_opaque_icons_and_a_translucent_gradient() {
+        for theme in [ThemeKind::Black, ThemeKind::White] {
+            for black in [true, false] {
+                let mut buf = [0; 28 * 40];
+                buf[1] = 0xff00ff00;
+                let mut cv = Canvas::new(&mut buf, 40, 28);
+                composite_bar(&mut cv, black, theme);
+                assert!(!cv.blur_rects.is_empty());
+                assert_ne!(buf[0], buf[27 * 40]);
+                assert!((40..120).contains(&(buf[0] >> 24)));
+                assert_eq!(buf[1], if black { 0xff000000 } else { 0xffffffff });
+            }
+        }
+    }
+
+    #[test]
     fn icons_and_extensions_share_coverage_in_both_colors() {
         let mut pixels = [0, 0xff000000, 0xff00ff00, 0x80008000, 0xffffffff];
         let mut dark = pixels;
-        tint_foreground(&mut dark, true);
-        assert_eq!(dark, [0x12000000, 0xff000000, 0xff000000, 0x88000000, 0xff000000]);
-        tint_foreground(&mut pixels, false);
-        assert_eq!(pixels, [0x12000000, 0xffffffff, 0xffffffff, 0x88808080, 0xffffffff]);
+        tint_foreground(&mut dark, true, Color::TRANSPARENT);
+        assert_eq!(dark, [0, 0xff000000, 0xff000000, 0x80000000, 0xff000000]);
+        tint_foreground(&mut pixels, false, Color::TRANSPARENT);
+        assert_eq!(pixels, [0, 0xffffffff, 0xffffffff, 0x80808080, 0xffffffff]);
     }
 
     #[test]
@@ -603,8 +646,8 @@ mod tests {
         let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><circle cx="4" cy="4" r="3.4"/></svg>"#;
         let mut pixels = cache.get_or_render("circle",svg,8,8).unwrap().to_vec();
         let mut white = pixels.clone();
-        tint_foreground(&mut pixels, true);
-        tint_foreground(&mut white, false);
+        tint_foreground(&mut pixels, true, Color::TRANSPARENT);
+        tint_foreground(&mut white, false, Color::TRANSPARENT);
         assert!(pixels.iter().any(|p| (19..255).contains(&(p >> 24))));
         for (black, light) in pixels.iter().zip(white) {
             assert_eq!(black >> 24, light >> 24);

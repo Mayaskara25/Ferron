@@ -53,8 +53,8 @@ impl Gallery {
             || "codex usage quota limit 5h weekly reset".contains(&query);
         let mut selected = None;
         let mut uninstall = None;
-        ui.container(Style::row().w_fill().flex_wrap().gap(16))
-            .children(|ui| {
+        tainer(Style::row().w_fill().flex_wrap().gap(16))
+            .children(|ui| {ui.con
                 for (visible, id, widget, width, preview) in [
                     (
                         calendar,
