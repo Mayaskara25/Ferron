@@ -1,23 +1,19 @@
 use calloop::channel::Sender;
 use ferron_services::services::battery::model::BatteryInfo;
-use ferron_themes::ThemeKind;
 
-use crate::{
-    bar::{
-        components::{
-            battery::battery_service,
-            ethernet::ethernet_service,
-            media::{MediaRequest, MediaUpdate, media_service},
-            quick::{BluetoothCommand, BluetoothEvent, bluetooth_service},
-            settings_control::{ControlRequest, ControlResult, control_service},
-            wifi::{
-                WifiActionRequest, WifiActionResult, WifiInfo, WifiToggleRequest, WifiToggleResult,
-                wifi_action_service, wifi_service, wifi_toggle_service,
-            },
+use crate::bar::{
+    components::{
+        battery::battery_service,
+        ethernet::ethernet_service,
+        media::{MediaRequest, MediaUpdate, media_service},
+        quick::{BluetoothCommand, BluetoothEvent, bluetooth_service},
+        settings_control::{ControlRequest, ControlResult, control_service},
+        wifi::{
+            WifiActionRequest, WifiActionResult, WifiInfo, WifiToggleRequest, WifiToggleResult,
+            wifi_action_service, wifi_service, wifi_toggle_service,
         },
-        global_menu::{GlobalMenuSnapshot, global_menu_service},
     },
-    wayland::theme_service,
+    global_menu::{GlobalMenuSnapshot, global_menu_service},
 };
 
 // --------------------------------------------------
@@ -33,7 +29,6 @@ pub fn spawn_system_services(
     bluetooth_result_tx: Sender<BluetoothEvent>,
     control_result_tx: Sender<ControlResult>,
     media_tx: Sender<MediaUpdate>,
-    theme_tx: Sender<Option<ThemeKind>>,
     menu_tx: Sender<Option<GlobalMenuSnapshot>>,
     windows_tx: Sender<super::global_menu::Windows>,
     tray_tx: Sender<Vec<super::tray::Item>>,
@@ -53,11 +48,6 @@ pub fn spawn_system_services(
     let (control_tx, control_rx) = tokio::sync::mpsc::unbounded_channel::<ControlRequest>();
     let (media_control_tx, media_control_rx) =
         tokio::sync::mpsc::unbounded_channel::<MediaRequest>();
-    let initial_theme = ThemeKind::load_saved().unwrap_or_else(|error| {
-        eprintln!("Ferron: failed to load initial theme: {error}");
-        ThemeKind::default()
-    });
-
     std::thread::Builder::new()
         .name("ferron-shell".into())
         .spawn(move || {
@@ -76,7 +66,6 @@ pub fn spawn_system_services(
                     bluetooth_service(bluetooth_rx, bluetooth_result_tx),
                     control_service(control_rx, control_result_tx),
                     media_service(media_tx, media_control_rx),
-                    theme_service(theme_tx, initial_theme),
                     global_menu_service(menu_tx, windows_tx),
                     super::tray::service(tray_tx, requests),
                 );

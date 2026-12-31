@@ -189,97 +189,184 @@ impl Exits {
 }
 
 fn journal() -> Result<(), Box<dyn std::error::Error>> {
-    use inotify::{EventMask, Inotify, WatchMask};
-    use systemd::journal::{OpenFilesOptions, OpenOptions};
+    use systemd::journal::OpenOptions;
 
     // Avoid mapping every archived system journal just to follow new exits.
     // Keep directory-based discovery for nonstandard journal locations.
     let id = std::fs::read_to_string("/etc/machine-id").unwrap_or_default();
-    let active = ["/var/log", "/run/log"].into_iter().find_map(|root| {
-        let path = format!("{root}/journal/{}/system.journal", id.trim());
+    let paths =
+        ["/var/log", "/run/log"].map(|root| format!("{root}/journal/{}/system.journal", id.trim()));
+    let open_all = || OpenOptions::default().system(true).local_only(true).open();
+    let mut exits = Exits::default();
+    follow(&paths, &open_all, &mut |line| {
+        let Some(name) = exits.parse(line) else {
+            return;
+        };
+        let safe: String = name
+            .chars()
+            .filter(|c| !c.is_control() && !matches!(c, '<' | '>' | '&'))
+            .take(48)
+            .collect();
+        let _ = Command::new("notify-send")
+            .args([
+                "-a",
+                "Ferron",
+                "-i",
+                "dialog-warning",
+                "-t",
+                "8000",
+                "--",
+                "Low memory",
+                &format!("bustd closed {safe} to free memory."),
+            ])
+            .status();
+    })
+}
+
+/// The journal being read: the active file alone, or every system journal.
+struct Source {
+    log: systemd::journal::Journal,
+    active: Option<ActiveFile>,
+}
+
+struct ActiveFile {
+    path: String,
+    inode: u64,
+    watch: inotify::Inotify,
+}
+
+fn inode(path: &str) -> Option<u64> {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::metadata(path).ok().map(|file| file.ino())
+}
+
+fn open_active(paths: &[String]) -> Option<Source> {
+    use inotify::{Inotify, WatchMask};
+    use systemd::journal::OpenFilesOptions;
+
+    paths.iter().find_map(|path| {
+        let before = inode(path)?;
         let watch = Inotify::init().ok()?;
         watch
             .watches()
             .add(
-                &path,
+                path,
                 WatchMask::MODIFY | WatchMask::MOVE_SELF | WatchMask::DELETE_SELF,
             )
             .ok()?;
         let log = OpenFilesOptions::default()
             .open_files([path.as_str()])
             .ok()?;
-        Some((log, Some(watch)))
-    });
-    let (mut log, mut watch) = match active {
-        Some(pair) => pair,
-        None => (
-            OpenOptions::default()
-                .system(true)
-                .local_only(true)
-                .open()?,
-            None,
-        ),
+        // A rotation in between would leave the watch and the reader apart.
+        (inode(path) == Some(before)).then(|| Source {
+            log,
+            active: Some(ActiveFile {
+                path: path.clone(),
+                inode: before,
+                watch,
+            }),
+        })
+    })
+}
+
+#[derive(Debug, PartialEq)]
+enum Step {
+    Wait,
+    /// The followed file was rotated away, or an active file (re)appeared.
+    Switch,
+}
+
+/// `following` is None while reading every journal; `present` is the inode now
+/// at the active journal's path.
+fn next_step(following: Option<u64>, present: Option<u64>) -> Step {
+    if following == present {
+        Step::Wait
+    } else {
+        Step::Switch
+    }
+}
+
+/// Report each new bustd message once, across journal rotations. Only returns
+/// on error.
+fn follow(
+    paths: &[String],
+    open_all: &dyn Fn() -> systemd::Result<systemd::journal::Journal>,
+    report: &mut dyn FnMut(&str),
+) -> Result<(), Box<dyn std::error::Error>> {
+    let all = || open_all().map(|log| Source { log, active: None });
+    let unit = |source: &mut Source| {
+        source
+            .log
+            .match_add("_SYSTEMD_UNIT", "bustd.service")
+            .map(drop)
     };
-    log.match_add("_SYSTEMD_UNIT", "bustd.service")?;
-    log.seek_tail()?;
-    let mut exits = Exits::default();
+    let mut source = match open_active(paths) {
+        Some(source) => source,
+        None => all()?,
+    };
+    unit(&mut source)?;
+    // Time of the newest entry read, for resuming in a different journal set.
+    let mut since = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)?
+        .as_micros() as u64;
+    // Not seek_tail(): a following next() does not see entries appended later.
+    source.log.seek_realtime_usec(since)?;
     loop {
-        while log.next()? != 0 {
-            let Some(field) = log.get_data("MESSAGE")? else {
+        // Look before reading: a file renamed by now receives no more entries,
+        // so the reads below are sure to drain it.
+        let present = match &source.active {
+            Some(file) => inode(&file.path),
+            None => paths.iter().find_map(|path| inode(path)),
+        };
+        while source.log.next()? != 0 {
+            since = source.log.timestamp_usec()?;
+            let Some(field) = source.log.get_data("MESSAGE")? else {
                 continue;
             };
-            let Some(line) = field.value().and_then(|v| std::str::from_utf8(v).ok()) else {
-                continue;
-            };
-            if let Some(name) = exits.parse(line) {
-                let safe: String = name
-                    .chars()
-                    .filter(|c| !c.is_control() && !matches!(c, '<' | '>' | '&'))
-                    .take(48)
-                    .collect();
-                let _ = Command::new("notify-send")
-                    .args([
-                        "-a",
-                        "Ferron",
-                        "-i",
-                        "dialog-warning",
-                        "-t",
-                        "8000",
-                        "--",
-                        "Low memory",
-                        &format!("bustd closed {safe} to free memory."),
-                    ])
-                    .status();
+            if let Some(line) = field.value().and_then(|v| std::str::from_utf8(v).ok()) {
+                report(line);
             }
         }
 
-        if let Some(watcher) = &mut watch {
-            let mut buf = [0; 1024];
-            if watcher.read_events_blocking(&mut buf)?.any(|ev| {
-                ev.mask.intersects(
-                    EventMask::MOVE_SELF
-                        | EventMask::DELETE_SELF
-                        | EventMask::IGNORED
-                        | EventMask::Q_OVERFLOW,
-                )
-            }) {
-                // Follow the replacement through libsystemd after rotation.
-                let cursor = log.cursor().ok();
-                log = OpenOptions::default()
-                    .system(true)
-                    .local_only(true)
-                    .open()?;
-                log.match_add("_SYSTEMD_UNIT", "bustd.service")?;
-                if let Some(cursor) = cursor {
-                    log.seek_cursor(cursor.as_str())?;
-                    log.next()?;
-                } else {
-                    log.seek_tail()?;
+        let following = source.active.as_ref().map(|file| file.inode);
+        if next_step(following, present) == Step::Switch {
+            let mut next = open_active(paths);
+            if following.is_some() {
+                // The replacement may not exist for a moment after a rotation.
+                for _ in 0..50 {
+                    if next.is_some() {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(100));
+                    next = open_active(paths);
                 }
-                watch = None;
+                if next.is_none() {
+                    next = Some(all()?);
+                }
             }
-        } else {
-            log.wait(None)?;
+            if let Some(mut next) = next {
+                unit(&mut next)?;
+                let path = |source: &Source| source.active.as_ref().map(|f| f.path.clone());
+                if following.is_some() && path(&next) == path(&source) {
+                    // Everything in a rotated file's successor is new.
+                    next.log.seek_head()?;
+                } else {
+                    next.log.seek_realtime_usec(since + 1)?;
+                }
+                source = next;
+                continue;
+            }
+        }
+
+        match &mut source.active {
+            Some(file) => {
+                let mut buf = [0; 1024];
+                // The events only wake us; the inode decides what happened.
+                let _ = file.watch.read_events_blocking(&mut buf)?;
+            }
+            None => {
+                source.log.wait(None)?;
+            }
         }
     }
 }
@@ -328,4 +415,105 @@ async fn kill_and_reap_terminates_running_child() {
         .await
         .expect("kill_and_reap should complete promptly");
     assert!(child.is_none());
+}
+
+#[test]
+fn switches_only_when_the_followed_file_changes() {
+    assert_eq!(next_step(Some(1), Some(1)), Step::Wait);
+    // Rotated: a successor exists, or does not yet.
+    assert_eq!(next_step(Some(1), Some(2)), Step::Switch);
+    assert_eq!(next_step(Some(1), None), Step::Switch);
+    // Reading every journal: stay until the active file appears.
+    assert_eq!(next_step(None, None), Step::Wait);
+    assert_eq!(next_step(None, Some(2)), Step::Switch);
+}
+
+/// Writes real journal files, so it is skipped without systemd-journal-remote.
+#[test]
+fn follows_rotations_without_missing_or_repeating_entries() {
+    use std::{io::Write, path::Path, process::Stdio, sync::mpsc};
+    const REMOTE: &str = "/usr/lib/systemd/systemd-journal-remote";
+    if !Path::new(REMOTE).exists() {
+        eprintln!("skipped: {REMOTE} is not installed");
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("ferron-alerts-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir(&dir).unwrap();
+    let active = dir.join("system.journal");
+
+    let append = |message: &str| {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_micros();
+        let mut writer = std::process::Command::new(REMOTE)
+            .arg("--split-mode=none")
+            .arg("-o")
+            .arg(&active)
+            .arg("-")
+            .stdin(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        write!(
+            writer.stdin.take().unwrap(),
+            "__REALTIME_TIMESTAMP={now}\n__MONOTONIC_TIMESTAMP={now}\n\
+             _BOOT_ID=0123456789abcdef0123456789abcdef\n\
+             _SYSTEMD_UNIT=bustd.service\nMESSAGE={message}\n\n"
+        )
+        .unwrap();
+        assert!(writer.wait().unwrap().success());
+    };
+    let rotate = |number: u32| {
+        std::fs::rename(&active, dir.join(format!("system@{number}.journal"))).unwrap();
+    };
+
+    append("before startup");
+
+    let (tx, rx) = mpsc::channel();
+    let paths = [active.to_str().unwrap().to_owned()];
+    let directory = dir.to_str().unwrap().to_owned();
+    // follow() never returns; the thread ends with the test process.
+    std::thread::spawn(move || {
+        let open_all =
+            || systemd::journal::OpenDirectoryOptions::default().open_directory(directory.as_str());
+        follow(&paths, &open_all, &mut |line| {
+            let _ = tx.send(line.to_owned());
+        })
+        .unwrap();
+    });
+    let settle = || std::thread::sleep(Duration::from_millis(500));
+    let expect = |message: &str| {
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(10)).as_deref(),
+            Ok(message)
+        );
+    };
+
+    settle();
+    append("live");
+    expect("live");
+
+    // The successor is written before the follower can open it.
+    rotate(1);
+    append("first after rotation");
+    expect("first after rotation");
+    append("second after rotation");
+    expect("second after rotation");
+
+    // No successor for long enough to fall back to the whole directory.
+    rotate(2);
+    std::thread::sleep(Duration::from_secs(7));
+    append("after fallback");
+    expect("after fallback");
+    settle();
+    append("back on the active file");
+    expect("back on the active file");
+    rotate(3);
+    append("rotated again");
+    expect("rotated again");
+
+    assert!(rx.recv_timeout(Duration::from_millis(500)).is_err());
+    std::fs::remove_dir_all(&dir).unwrap();
 }

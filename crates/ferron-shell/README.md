@@ -73,6 +73,9 @@ shell service sets `FERRON_RECORD_SOFTWARE_ENCODER` (for example `h264_nvenc`
 or `libx264`). **High** and **Ultra** modes use `libx264` (`yuv420p`) at CRF 18
 and CRF 14 respectively for sharper desktop UI and text capture.
 
+With NVENC encoders, `wl-screenrec` may hang during shutdown after saving
+the recording, so stopping can take about 4 seconds.
+
 ```ini
 [Service]
 Environment=FERRON_RECORD_SOFTWARE_ENCODER=libopenh264

@@ -6,6 +6,7 @@ mod dock;
 mod dock_settings;
 mod mirror;
 mod osd;
+mod theme_watch;
 mod wallpaper;
 mod weather;
 #[path = "../../ferron-settings/src/widget_settings.rs"]
@@ -1218,32 +1219,6 @@ fn should_preserve_popup_menu(popup_open: bool, focused_window_id: Option<u64>) 
     popup_open && focused_window_id.is_none()
 }
 
-pub async fn theme_service(tx: Sender<Option<ThemeKind>>, initial_theme: ThemeKind) {
-    let mut last_theme = Some(initial_theme);
-
-    loop {
-        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
-
-        let theme = match ThemeKind::load_saved() {
-            Ok(theme) => theme,
-            Err(error) => {
-                eprintln!("Ferron theme: failed to reload saved theme: {error}");
-                continue;
-            }
-        };
-
-        if last_theme.as_ref() == Some(&theme) {
-            continue;
-        }
-
-        if tx.send(Some(theme.clone())).is_err() {
-            return;
-        }
-
-        last_theme = Some(theme);
-    }
-}
-
 fn frame_hash(buf: &[u32], dims: [i32; 4]) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     dims.hash(&mut h);
@@ -1259,7 +1234,6 @@ pub fn run(
     windows_rx: channel::Channel<global_menu::Windows>,
     tray_rx: channel::Channel<Vec<tray::Item>>,
     tray_tx: tray::Tx,
-    theme_rx: channel::Channel<Option<ThemeKind>>,
     wifi_rx: channel::Channel<Option<WifiInfo>>,
     ethernet_rx: channel::Channel<bool>,
     wifi_toggle_tx: tokio::sync::mpsc::UnboundedSender<WifiToggleRequest>,
@@ -1306,6 +1280,8 @@ pub fn run(
     let (agent_tx, agent_rx) = channel::channel();
     let (contrast_tx, contrast_rx) = channel::channel();
     let wallpaper = wallpaper::start(contrast_tx);
+    let (theme_tx, theme_rx) = channel::channel();
+    let theme = ThemeKind::load_saved().expect("failed to load saved Ferron theme");
     dock::watch_settings(
         wallpaper.clone(),
         crate::agent::start(agent_tx),
@@ -1314,6 +1290,8 @@ pub fn run(
         status_tx,
         widgets_tx,
         files_tx,
+        theme_tx,
+        theme,
     );
     let audio_state = AudioBackend::get().ok();
     let mut app = ShellApp {
@@ -1366,7 +1344,7 @@ pub fn run(
         dock_settings,
         tray: Vec::new(),
         tray_tx,
-        theme: ThemeKind::load_saved().expect("failed to load saved Ferron theme"),
+        theme,
         bar_hovered: HoverTarget::None,
         pointer: None,
         keyboard: None,
@@ -1758,7 +1736,7 @@ pub fn run(
 
     loop_handle
         .insert_source(theme_rx, |event, _, app| {
-            if let ChannelEvent::Msg(Some(theme)) = event {
+            if let ChannelEvent::Msg(theme) = event {
                 if app.theme != theme {
                     app.theme = theme;
                     app.mark_all_dirty();
