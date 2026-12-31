@@ -239,7 +239,7 @@ impl ShellApp {
             .and_then(|o| o.logical_size)
             .map_or(700, |(_, h)| h - bar.h - 84)
             .clamp(154, 1100);
-        let w = bar.w.min(weather::WIDTH + 28);
+        let w = bar.w.min(weather::WIDTH + 28 + SCRIM_FADE_LEFT);
         let x = bar.w - w;
         self.show_popup(id, 0, PopupKind::Center, (w, height), x, 1.);
         self.center = Center {
@@ -422,26 +422,28 @@ impl Center {
         let px = |n: i32| (n as f32 * s).round() as i32;
         let w = (cv.w as f32 / s).round() as i32;
         let h = (cv.h as f32 / s).round() as i32;
+        let pad_left = (w - (weather::WIDTH + 28)).max(0);
         let slide = progress(self.slide);
-        let x = 14 + ((if self.closing { slide } else { 1. - slide }) * w as f32).round() as i32;
-        let width = w - 28;
+        let x = pad_left
+            + 14
+            + ((if self.closing { slide } else { 1. - slide }) * w as f32).round() as i32;
+        let width = w - pad_left - 28;
         let dark = theme == ThemeKind::Black;
         let fg = if dark {
             Color::WHITE
         } else {
             Color::rgb(24, 26, 34)
         };
-        let panel = if dark {
-            Color::rgba(9, 11, 17, 102)
+        let glass_style = if dark {
+            ferron_ui::GlassMode::Dark
         } else {
-            Color::rgba(253, 254, 255, 132)
-        };
+            ferron_ui::GlassMode::Light
+        }
+        .style()
+        .for_backdrop(cv.glass_backdrop);
+        let panel = glass_style.fill_top;
 
-        let border = if dark {
-            Color::rgba(255, 255, 255, 35)
-        } else {
-            Color::rgba(255, 255, 255, 100)
-        };
+        let border = glass_style.rim_side;
 
         let button_bg = if dark {
             Color::rgba(0, 0, 0, 86)
@@ -519,6 +521,25 @@ impl Center {
         self.limit = (HEADER + history_height + height + footer - h).max(0);
         self.scroll = self.scroll.clamp(0, self.limit);
         let bottom = HEADER + history_height - self.scroll;
+        if cv.glass_backdrop == ferron_ui::GlassBackdrop::Window {
+            let content_bottom = (bottom + height + footer).clamp(HEADER + 76, h);
+            let scrim_tint = if dark {
+                Color::rgba(14, 16, 22, 130)
+            } else {
+                Color::rgba(244, 247, 253, 164)
+            };
+            let scrim_left = (x - SCRIM_FADE_LEFT - 14).max(0);
+            let scrim_bottom = (content_bottom + 44).min(h);
+            draw_feathered_scrim(
+                cv,
+                px(scrim_left),
+                px(scrim_bottom),
+                px(12),
+                px(SCRIM_FADE_LEFT),
+                if scrim_bottom < h { px(80) } else { 0 },
+                scrim_tint,
+            );
+        }
         if show_footer {
             let left = x + offset;
             let lift = if self.editing {
@@ -869,6 +890,82 @@ impl Center {
     }
 }
 
+const SCRIM_FADE_LEFT: i32 = 64;
+
+fn smoothstep(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Draws a borderless, content-sized frosted scrim that feathers smoothly to
+/// transparent along its top, left, and (when not reaching the screen bottom)
+/// bottom edges.
+fn draw_feathered_scrim(
+    cv: &mut Canvas<'_>,
+    left: i32,
+    bottom: i32,
+    fade_top: i32,
+    fade_left: i32,
+    fade_bottom: i32,
+    tint: Color,
+) {
+    let x0 = left.clamp(0, cv.w);
+    let y1 = bottom.clamp(0, cv.h);
+    if x0 >= cv.w || y1 <= 0 || tint.a() == 0 {
+        return;
+    }
+
+    let blur_x = (x0 + fade_left / 2).min(cv.w);
+    let blur_y0 = (fade_top / 2).min(y1);
+    let blur_y1 = (y1 - fade_bottom / 2).max(blur_y0);
+    if blur_x < cv.w && blur_y1 > blur_y0 {
+        let radius = (32.0 * cv.scale.max(1.0)).round();
+        cv.add_blur_rounded_rect(
+            Rect::new(blur_x, blur_y0, cv.w - blur_x, blur_y1 - blur_y0),
+            radius,
+        );
+    }
+
+    let r = tint.r() as f32;
+    let g = tint.g() as f32;
+    let b = tint.b() as f32;
+    let peak_a = tint.a() as f32;
+    let w = cv.w as usize;
+
+    for y in 0..y1 {
+        let ft = if fade_top > 0 && y < fade_top {
+            smoothstep(y as f32 / fade_top as f32)
+        } else {
+            1.0
+        };
+        let fy = if fade_bottom > 0 && y > y1 - fade_bottom {
+            smoothstep((y1 - y) as f32 / fade_bottom as f32)
+        } else {
+            1.0
+        };
+        let v = ft * fy;
+        if v <= 0.0 {
+            continue;
+        }
+        let row = y as usize * w;
+        for x in x0..cv.w {
+            let fx = if fade_left > 0 && x < x0 + fade_left {
+                smoothstep((x - x0) as f32 / fade_left as f32)
+            } else {
+                1.0
+            };
+            let a = (peak_a * fx * v).round() as u32;
+            if a == 0 {
+                continue;
+            }
+            let pr = ((r * a as f32) / 255.0).round() as u32;
+            let pg = ((g * a as f32) / 255.0).round() as u32;
+            let pb = ((b * a as f32) / 255.0).round() as u32;
+            cv.buf[row + x as usize] = (a << 24) | (pr << 16) | (pg << 8) | pb;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1125,5 +1222,25 @@ mod tests {
             );
             assert_eq!(cv.buf[630 * 408 + 150], 0);
         }
+    }
+
+    #[test]
+    fn feathered_scrim_fades_smoothly_at_left_and_bottom_edges() {
+        let (w, h) = (320, 400);
+        let mut buf = vec![0u32; (w * h) as usize];
+        let mut cv = Canvas::new(&mut buf, w, h);
+        draw_feathered_scrim(&mut cv, 40, 260, 12, 64, 80, Color::rgba(14, 16, 22, 130));
+        assert!(!cv.blur_rects.is_empty());
+
+        assert_eq!(cv.buf[(100 * w + 10) as usize] >> 24, 0);
+        assert_eq!(cv.buf[(320 * w + 280) as usize] >> 24, 0);
+
+        let interior_a = cv.buf[(100 * w + 280) as usize] >> 24;
+        assert_eq!(interior_a, 130);
+
+        let left_mid_a = cv.buf[(100 * w + 72) as usize] >> 24;
+        let bottom_mid_a = cv.buf[(220 * w + 280) as usize] >> 24;
+        assert!(left_mid_a > 0 && left_mid_a < interior_a);
+        assert!(bottom_mid_a > 0 && bottom_mid_a < interior_a);
     }
 }
