@@ -265,6 +265,9 @@ fn main() {
         }
         let value = entry.text().to_string();
         let request = if account.is_visible() {
+            if value.is_empty() {
+                return;
+            }
             Input::Reply(value)
         } else {
             let user = value.trim();

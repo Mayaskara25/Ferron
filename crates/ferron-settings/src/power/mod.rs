@@ -8,7 +8,7 @@ use service::{
 };
 use std::sync::mpsc::{Receiver, TryRecvError};
 
-const SUSPEND_MINUTES: &[(u32, &str)] = &[
+pub(crate) const SUSPEND_MINUTES: &[(u32, &str)] = &[
     (0, "Never"),
     (5, "5 minutes"),
     (10, "10 minutes"),

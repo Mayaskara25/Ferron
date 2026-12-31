@@ -57,6 +57,13 @@ if [[ ${1:-} == --uninstall ]]; then
     fi
 
     rm -f -- "$units/ferron-greeter-sync.path" "$units/ferron-greeter-sync.service"
+    if [[ -f $prefix/etc/ferron-login/greetd.pam ]]; then
+        # Never delete a locally edited PAM configuration.
+        if cmp -s "$prefix/etc/ferron-login/greetd.pam" "$prefix/etc/pam.d/greetd"; then
+            "${admin[@]}" rm -f -- "$prefix/etc/pam.d/greetd"
+        fi
+        "${admin[@]}" rm -f -- "$prefix/etc/ferron-login/greetd.pam"
+    fi
     restore_or_remove_admin /etc/greetd/ferron.toml
     restore_or_remove_admin /etc/systemd/system/greetd.service.d/50-ferron.conf
     if [[ -d $prefix/etc/systemd/system/greetd.service.d ]]; then
@@ -110,6 +117,33 @@ if [[ ${1:-} == --preview ]]; then
     "$bin" --preview "$work"
     exit
 fi
+# Fedora's system-auth may accept a fingerprint before ever prompting
+# for a password. Only change the auth substack for greetd, keeping
+# vendor account, session, keyring and SELinux rules intact.
+vendor=/usr/lib/pam.d/greetd
+pam=$prefix/etc/pam.d/greetd
+if [[ -e $pam || -L $pam ]]; then
+    if [[ -L $pam ]] || ! cmp -s "$pam" "$prefix/etc/ferron-login/greetd.pam"; then
+        echo "Existing local greetd PAM policy found. Refusing to replace it." >&2
+        exit 1
+    fi
+fi
+if [[ ! -r $vendor || ! -r /etc/pam.d/password-auth ]] ||
+    grep -Eq '^[[:space:]]*-?auth[[:space:]].*pam_fprintd[.]so' /etc/pam.d/password-auth; then
+    echo "Ferron Login needs Fedora's password-auth stack without fingerprint prompts." >&2
+    exit 1
+fi
+awk '
+    $1 == "auth" && $2 == "substack" && $3 == "system-auth" {
+        $3 = "password-auth"
+        replaced++
+    }
+    { print }
+    END { if (replaced != 1) exit 1 }
+' "$vendor" > "$work/greetd.pam" || {
+    echo "Unknown greetd PAM layout. No login files changed." >&2
+    exit 1
+}
 cache=$prefix/var/cache/ferron-greeter/desktop
 admin=()
 if [[ -z $prefix ]]; then
@@ -123,6 +157,8 @@ python3 greeter/sync.py "$cache"
 put() { "${admin[@]}" install -Dm"$1" "$2" "$prefix$3"; }
 id -un > "$work/account"
 put 644 "$work/account" /etc/ferron-login/account
+put 644 "$work/greetd.pam" /etc/ferron-login/greetd.pam
+put 644 "$work/greetd.pam" /etc/pam.d/greetd
 put 755 "$bin" /usr/local/bin/ferron-greeter
 put 755 greeter/sync.py /usr/local/libexec/ferron-greeter-sync
 backup_admin_once greeter/ferron.toml /etc/greetd/ferron.toml
@@ -156,7 +192,7 @@ if [[ -n $prefix ]]; then
     exit
 fi
 if command -v restorecon >/dev/null; then
-    sudo restorecon -R /etc/greetd /etc/ferron-login /var/cache/ferron-greeter /usr/local/bin/ferron-greeter /usr/local/libexec/ferron-greeter-sync /etc/systemd/system/greetd.service.d
+    sudo restorecon -R /etc/pam.d/greetd /etc/greetd /etc/ferron-login /var/cache/ferron-greeter /usr/local/bin/ferron-greeter /usr/local/libexec/ferron-greeter-sync /etc/systemd/system/greetd.service.d
 fi
 sudo -u greetd test -x /usr/local/bin/ferron-greeter
 for file in "$cache"/wallpaper.jpg "$cache"/profile.png; do
