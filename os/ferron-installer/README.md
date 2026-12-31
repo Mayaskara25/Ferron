@@ -16,6 +16,18 @@ Choose **Continue** on Keyboard layout to open Wi-Fi. The live ISO uses iwd for 
 
 Desktop preview shows a live-ISO notice. In virt-manager, the default virtual NIC provides Ethernet. Pass through a USB Wi-Fi adapter to test scanning and joining a network.
 
+## Disk configuration
+
+Click **Continue** on Wi-Fi, even when offline. The installer reads drive sizes and partitions using `lsblk` from util-linux. Select a drive and choose **Current partitions** or preview a whole-drive ext4 or Btrfs layout. The estimate includes an EFI system partition on UEFI machines or a BIOS boot partition on BIOS machines. Mounted, USB, removable and read-only drives are view-only.
+
+**Rescan drives** refreshes the inventory and clears the proposed layout. The preview never formats, mounts or writes to a drive.
+
+## Create account
+
+Choose **Continue** on Disk configuration. You can preview account setup without a disk. Enter your full name, then accept the suggested username or edit it. Start with a lowercase letter and use up to 32 lowercase ASCII letters, digits, hyphens or underscores.
+
+Use a test password of at least 8 characters and repeat it. **Check details** validates the form locally. Successful validation and **Back** both clear the password fields. **Edit details** returns to the form. The preview does not check username availability on a target system or create a Linux account.
+
 ## Create an x86_64 ISO
 
 Use an Arch builder with archiso and grub, or a Fedora builder with Podman. Install ImageMagick 7, Rust, a C compiler, pkg-config and the fontconfig, Wayland and xkbcommon development packages. On Fedora:
@@ -33,7 +45,7 @@ Run the script as a normal user. Cargo builds on the host. On Fedora the packagi
 
 1. Connect to QEMU/KVM and choose **Create a new virtual machine → Local install media (ISO image or CDROM)**.
 2. Browse to the generated ISO. If the system connection cannot read your home directory, import the ISO into the default libvirt storage pool. Select Arch Linux manually if detection fails.
-3. Allocate 2 CPUs and 4096 MiB of memory. Disable VM storage for this preview. Select **Customize configuration before install**.
+3. Allocate 2 CPUs and 4096 MiB of memory. Attach a blank virtual disk to test the layout previews. Select **Customize configuration before install**.
 4. Use **Video → Virtio** with 3D acceleration and **Display Spice → OpenGL** on a supported host to test Ferron. Disable 3D to test the software fallback. Keep the CD-ROM first in Boot Options. BIOS or UEFI without Secure Boot works with the profile. Start the VM and select **Ferron OS**.
 5. Check the splash in both UEFI (GRUB) and BIOS (Syslinux). Choose **Install Ferron OS**, select a layout, then go back and verify that reopening the page preserves the selection. Power off the VM when finished.
 

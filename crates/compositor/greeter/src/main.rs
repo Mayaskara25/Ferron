@@ -127,9 +127,9 @@ fn main() {
     field.set_icon_from_icon_name(gtk::EntryIconPosition::Secondary, Some("go-next-symbolic"));
     field.set_input_hints(gtk::InputHints::NO_SPELLCHECK | gtk::InputHints::NO_EMOJI);
     login.add(&field);
-    let retry = gtk::Button::with_label("Try again");
-    retry.set_no_show_all(true);
-    login.add(&retry);
+    let sign_in = gtk::Button::with_label("Sign in");
+    sign_in.set_no_show_all(true);
+    login.add(&sign_in);
     let hint = gtk::Label::new(None);
     hint.set_max_width_chars(40);
     hint.set_ellipsize(gtk::pango::EllipsizeMode::End);
@@ -212,10 +212,20 @@ fn main() {
     });
     win.connect_destroy(|_| gtk::main_quit());
     win.show_all();
-    field.grab_focus();
-    field.set_visibility(false);
-    field.set_placeholder_text(Some("Enter password"));
-    hint.set_text("Enter password to sign in");
+    // A saved account is a display preference. Starting PAM here can let
+    // a fingerprint reader complete login before the greeter is visible.
+    if owner.is_empty() {
+        name.hide();
+        avatar.hide();
+        field.set_placeholder_text(Some("Username"));
+        hint.set_text("Enter username");
+        field.grab_focus();
+    } else {
+        field.hide();
+        sign_in.show();
+        sign_in.grab_focus();
+        hint.set_text("Press Enter to sign in");
+    }
     if preview {
         field.set_editable(false);
         hint.set_text("Preview · Esc to close");
@@ -255,6 +265,9 @@ fn main() {
         }
         let value = entry.text().to_string();
         let request = if account.is_visible() {
+            if value.is_empty() {
+                return;
+            }
             Input::Reply(value)
         } else {
             let user = value.trim();
@@ -271,32 +284,26 @@ fn main() {
         account.set_sensitive(false);
         let _ = submit.send(request);
     });
-    let retry_tx = tx.clone();
+    let sign_in_tx = tx.clone();
+    let status = hint.clone();
     let current = name.clone();
-    retry.connect_clicked(move |btn| {
+    sign_in.connect_clicked(move |btn| {
         btn.set_sensitive(false);
+        status.set_text("Authenticating…");
         current.set_sensitive(false);
-        let _ = retry_tx.send(Input::Account(
+        let _ = sign_in_tx.send(Input::Account(
             current.label().unwrap_or_default().to_string(),
         ));
     });
-    let cancel = tx.clone();
+    let cancel = tx;
+    let action = sign_in.clone();
     let edit = field.clone();
     name.connect_clicked(move |button| {
         button.set_sensitive(false);
         edit.set_sensitive(false);
+        action.set_sensitive(false);
         let _ = cancel.send(Input::Cancel);
     });
-    if !owner.is_empty() {
-        field.set_sensitive(false);
-        name.set_sensitive(false);
-        tx.send(Input::Account(owner)).unwrap();
-    } else {
-        name.hide();
-        field.set_visibility(true);
-        field.set_placeholder_text(Some("Username"));
-        hint.set_text("Enter username");
-    }
     events.attach(None, move |event| {
         match event {
             Event::Status(text) => {
@@ -312,13 +319,14 @@ fn main() {
                 if !message.is_empty() {
                     field.hide();
                     name.set_sensitive(true);
-                    retry.set_sensitive(true);
-                    retry.show();
-                    retry.grab_focus();
+                    sign_in.set_label("Try again");
+                    sign_in.set_sensitive(true);
+                    sign_in.show();
+                    sign_in.grab_focus();
                     hint.set_text(&message);
                     return glib::ControlFlow::Continue;
                 }
-                retry.hide();
+                sign_in.hide();
                 field.show();
                 field.set_visibility(true);
                 field.set_input_purpose(gtk::InputPurpose::FreeForm);
@@ -328,7 +336,7 @@ fn main() {
                 hint.set_text("Enter username");
             }
             Event::Prompt(prompt, secret) => {
-                retry.hide();
+                sign_in.hide();
                 field.show();
                 field.set_visibility(!secret);
                 field.set_input_purpose(if secret {

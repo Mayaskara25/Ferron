@@ -37,13 +37,15 @@ Our next goal is to carry your setup choices into your first desktop session.
 
 > **Live preview · x86_64**
 >
-> Setup ends at Wi-Fi. The preview leaves your disks untouched.
+> Setup ends at Create account. The preview leaves your disks untouched.
 
 | Screen | What you can try |
 | --- | --- |
 | Welcome | Boot **Ferron OS** and select **Install Ferron OS** on the Vernazza welcome screen. |
 | Keyboard | Compare US, UK, Dvorak and Colemak layouts. The preview leaves the active keyboard layout unchanged. |
 | Wi-Fi | Choose **Continue**, scan for networks and connect. A virtual machine normally provides Ethernet. Pass through a USB Wi-Fi adapter to test wireless setup. |
+| Disk configuration | Continue with or without Wi-Fi. Review partitions and preview an ext4 or Btrfs layout on an unused drive. |
+| Create account | Enter a name, edit the suggested username and check a matching test password. No system account is created. |
 
 ### Try the installer
 
@@ -65,7 +67,7 @@ so use a trusted build machine, image and profile.
 ```
 
 In virt-manager, open the ISO from `~/Ferron-ISO/`. Assign **2 CPUs** and
-**4 GiB RAM**. Skip disk creation. Choose UEFI with Secure Boot disabled
+**4 GiB RAM**. Add a blank virtual disk to preview partition layouts. Choose UEFI with Secure Boot disabled
 for GRUB or BIOS for Syslinux. Enable Virtio 3D and Spice OpenGL to test
 the Ferron compositor. Software-only VMs use Cage.
 

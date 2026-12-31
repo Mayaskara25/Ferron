@@ -5,8 +5,10 @@ a Wayland display on VT1 and greetd owns the PAM conversation and session.
 Ferron is the default. Use the bottom-left menu to choose an installed
 Wayland desktop before authenticating. The menu reads system session entries
 with plain executable paths and literal arguments from /usr/share/wayland-sessions.
-Click the account name to switch users. No Qt, Plasma, KWallet or SDDM package is required by
-the interface. Authentication methods follow Fedora's greetd PAM policy.
+The saved account is shown at boot. Click **Sign in** or press Enter to
+start authentication. Click the account name to switch users. No Qt, Plasma, KWallet or SDDM package is required by
+the interface. Login requires a password. Fingerprint unlock inside an existing Ferron session
+is independent of this setting.
 
 ## Fedora installation
 
@@ -22,7 +24,11 @@ Press Escape to exit.
 The installer expects the installed Ferron session, Rust, Python 3.11+,
 pkg-config, ffmpeg and systemd. It installs Cage, greetd, its SELinux policy
 and GTK 3 development files through dnf. It leaves the vendor greetd PAM file
-and default configuration intact. A systemd drop-in selects the Ferron config.
+and default configuration intact. It generates a local /etc/pam.d/greetd
+override from the vendor file using Fedora's password-auth authentication
+substack. This affects all greetd logins on the machine. The installer refuses
+to overwrite a custom policy. Uninstall removes the override only if unchanged.
+A systemd drop-in selects the Ferron config.
 Without --activate it installs files without switching the display-manager
 alias. With --activate the change takes effect on reboot. Keep the previous
 manager installed until you verify login and logout on the physical machine.

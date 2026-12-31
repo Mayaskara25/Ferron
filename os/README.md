@@ -7,7 +7,7 @@ installer and system defaults that we can test together.
 ![Ferron OS welcome card on the blurred Vernazza coastline](../docs/ferron-docs/public/screenshots/os.png)
 
 **Current milestone · x86_64 live preview**
-The installer reaches Wi-Fi setup. It does not partition drives, install
+The installer ends at Create account. It does not partition drives, install
 packages onto a target disk or create an installed user account.
 
 [Desktop guide](../README.md#install-ferron-desktop) ·
@@ -32,6 +32,12 @@ rtk cargo run --locked --manifest-path os/ferron-installer/Cargo.toml
 Choose **Install Ferron OS**, preview an English keyboard layout, then click
 **Continue**. The layout stays in memory. Wi-Fi scanning requires the live ISO.
 
+Choose **Continue** on Wi-Fi to review drives and partitions, even offline.
+Preview an ext4 or Btrfs layout on an unused virtual disk without writing to it.
+
+Continue to **Create account** with or without a virtual disk. Use a test password
+and select **Check details** to validate the form. No user is created.
+
 ## Boot the live image
 
 1. Install the [build dependencies](ferron-installer/README.md#create-an-x86_64-iso).
@@ -44,7 +50,7 @@ Choose **Install Ferron OS**, preview an English keyboard layout, then click
    ```
 
 3. In virt-manager, create a VM from the ISO in `~/Ferron-ISO/`. Allocate
-   2 CPUs and 4 GiB RAM. Leave the virtual disk out. Choose UEFI with Secure
+   2 CPUs and 4 GiB RAM. Add a blank virtual disk for layout previews. Choose UEFI with Secure
    Boot disabled for GRUB, or BIOS for Syslinux.
 4. Select Virtio video with 3D acceleration and Spice OpenGL to test the
    Ferron compositor. A software-only VM uses Cage with the same installer.
@@ -58,7 +64,7 @@ Choose **Install Ferron OS**, preview an English keyboard layout, then click
 | --- | --- |
 | [archiso/](archiso/) | Live packages, boot menus, splash and system services |
 | [installer.kdl](archiso/airootfs/etc/ferron/installer.kdl) | Fullscreen compositor session for setup |
-| [ferron-installer/](ferron-installer/) | Welcome, keyboard preview and Wi-Fi controls |
+| [ferron-installer/](ferron-installer/) | Welcome, keyboard, Wi-Fi, disk and account previews |
 | [build-welcome-iso.sh](../scripts/build-welcome-iso.sh) | Staging and ISO packaging |
 
 If the screen stays black, send **Ctrl+Alt+F2** through virt-manager and

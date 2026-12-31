@@ -1,7 +1,9 @@
 const steps = [
-  ["Welcome", "Boot Ferron OS and choose Install Ferron OS to start the preview. No virtual disk is required."],
+  ["Welcome", "Boot Ferron OS and choose Install Ferron OS to start the preview. Attach a blank virtual disk to try layout options."],
   ["Keyboard layout", "Compare US, UK, Dvorak and Colemak. Your active keyboard layout still controls password input."],
   ["Wi-Fi", "Choose Continue to scan and connect. In a VM, pass through a USB Wi-Fi adapter to test wireless setup."],
+  ["Disk configuration", "Continue even when offline. Review existing partitions or preview a whole-drive ext4 or Btrfs layout on an unused disk."],
+  ["Create account", "Edit the suggested username and confirm a test password. Choose Check details to validate the form without creating a user."],
 ];
 
 export default function InstallerSteps() {

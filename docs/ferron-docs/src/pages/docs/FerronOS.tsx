@@ -15,7 +15,7 @@ export default function FerronOS() {
     <DocPage
       eyebrow="Arch Linux · x86_64"
       title="Ferron OS"
-      description="Ferron OS pairs Ferron Desktop with an Arch Linux base. The live image gives you a first look at the graphical installer, from boot to Wi-Fi setup."
+      description="Ferron OS pairs Ferron Desktop with an Arch Linux base. The live image gives you a first look at the graphical installer, from boot to account setup."
       sections={sections}
     >
       <Section id="preview" index="01" title="Live preview">
@@ -25,7 +25,7 @@ export default function FerronOS() {
           caption="The installer opens in a dedicated fullscreen session."
         />
         <Note>
-          The preview ends at Wi-Fi. It does not partition disks or install an operating system.
+          The preview ends at Create account. It leaves disks and system accounts unchanged.
           To use Ferron on your current distribution, follow the{" "}
           <Link className="text-ink underline underline-offset-4" to="/docs/installation">desktop guide</Link>.
         </Note>
@@ -51,7 +51,7 @@ cd Ferron
       </Section>
       <Section id="boot" index="03" title="Boot in virt-manager">
         <ol className="list-decimal space-y-3 pl-5 marker:text-emphasis">
-          <li>Create a virtual machine using the ISO as local installation media. Give it 2 CPUs and 4 GiB of RAM. Skip virtual disk creation.</li>
+          <li>Create a virtual machine using the ISO as local installation media. Give it 2 CPUs and 4 GiB of RAM. Attach a blank virtual disk to preview a layout.</li>
           <li>Choose UEFI with Secure Boot disabled for GRUB, or BIOS for Syslinux.</li>
           <li>Enable Virtio 3D acceleration and Spice OpenGL to run Ferron on a supported host. Software-only VMs use Cage as a fallback.</li>
           <li>Boot from the ISO and select <strong>Ferron OS</strong>.</li>
@@ -59,6 +59,7 @@ cd Ferron
       </Section>
       <Section id="setup" index="04" title="Explore setup">
         <InstallerSteps />
+        <p>You can continue to account setup without a virtual disk. Use a test password of at least eight characters. A successful check clears both password fields. Choose <strong>Edit details</strong> to return to the form.</p>
         <p>The default VM network adapter provides Ethernet. Power off the VM when you finish exploring the preview.</p>
         <p>If the screen stays black, send Ctrl+Alt+F2 from virt-manager and inspect the session log.</p>
         <CodeBlock label="Live console">{`journalctl -b -u ferron-welcome.service`}</CodeBlock>

@@ -641,16 +641,17 @@ fn build_recorder_command(
                 }
             }
         }
-        RecorderBackend::WfRecorder => {
-            cmd.arg("-f").arg(path).args(["-r", options.fps.as_str()]);
-            // Without --no-damage it waits for the screen to change, and ignores
-            // SIGINT and SIGTERM for as long as it does not.
-            cmd.arg("-D");
-            if let Some(geometry) = geometry {
-                cmd.arg("-g").arg(geometry);
-            } else if let Some(name) = output {
-                cmd.arg("-o").arg(name);
-            }
+       RecorderBackend::WfRecorder => {
+    cmd.arg("-f").arg(path).args(["-r", options.fps.as_str()]);
+
+    // Prevent the recorder from hanging on a static screen.
+    cmd.arg("-D");
+
+    if let Some(geometry) = geometry {
+        cmd.arg("-g").arg(geometry);
+    } else if let Some(name) = output {
+        cmd.arg("-o").arg(name);
+    }
             if let Some(filter) = options.resolution.wf_recorder_filter() {
                 cmd.args(["-F", filter]);
             }
@@ -739,14 +740,17 @@ fn record(
     let mut child = cmd
         .spawn()
         .map_err(|e| io::Error::other(format!("Cannot start {}: {e}", backend.name())))?;
-    let (status, stop_requested) = loop {
-        if let Some(status) = child.try_wait()? {
-            break (status, false);
-        }
-        if stop.recv_timeout(Duration::from_millis(300)) != Err(mpsc::RecvTimeoutError::Timeout) {
-            break (stop_recorder_child(&mut child)?, true);
-        }
-    };
+let (status, stop_requested) = loop {
+    if let Some(status) = child.try_wait()? {
+        break (status, false);
+    }
+
+    if stop.recv_timeout(Duration::from_millis(300))
+        != Err(mpsc::RecvTimeoutError::Timeout)
+    {
+        break (stop_recorder_child(&mut child)?, true);
+    }
+};
     if !recording_saved(status, stop_requested, &path) {
         if path.metadata().is_ok_and(|m| m.len() == 0) {
             let _ = fs::remove_file(&path);
@@ -1133,6 +1137,9 @@ mod tests {
             ]
         );
     }
+
+
+
 
     #[test]
     fn reads_target_even_when_popup_has_focus() {

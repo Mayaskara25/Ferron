@@ -271,6 +271,7 @@ impl Catalog {
 pub(super) struct Apps {
     entries: Vec<Entry>,
     pinned_apps: Vec<String>,
+    pinned_count: usize,
     catalog: Catalog,
     running_apps: Vec<(u64, String)>,
     focused: Option<u64>,
@@ -285,6 +286,7 @@ impl Default for Apps {
         let mut apps = Self {
             entries: Vec::new(),
             pinned_apps: DockSettings::default().pinned_apps,
+            pinned_count: 0,
             catalog: Catalog::default(),
             running_apps: Vec::new(),
             focused: None,
@@ -365,15 +367,21 @@ impl Apps {
             windows: Vec::new(),
             launcher: true,
         }];
+        let filter_uninstalled = !self.catalog.apps.is_empty();
         let mut pinned_keys = HashSet::new();
+        let mut pinned_count = 0;
         for desktop_id in &self.pinned_apps {
             let app = self.catalog.apps.iter().find(|app| app.id == *desktop_id);
             let id = app
                 .map(|app| app.id.clone())
                 .unwrap_or_else(|| desktop_id.clone());
             let key = app_key(&id);
+            if filter_uninstalled && app.is_none() && !windows_by_app.contains_key(&key) {
+                continue;
+            }
             let name = app.map_or_else(|| fallback_app_name(&id), |app| app.name.clone());
             pinned_keys.insert(key.clone());
+            pinned_count += 1;
             entries.push(Entry {
                 id,
                 desktop_id: Some(desktop_id.clone()),
@@ -383,6 +391,7 @@ impl Apps {
                 launcher: false,
             });
         }
+        self.pinned_count = pinned_count;
 
         for (key, app_id, app) in running {
             if pinned_keys.contains(&key) {
@@ -404,6 +413,12 @@ impl Apps {
 
     pub(super) fn entry_count(&self) -> usize {
         self.entries.len()
+    }
+
+    pub(super) fn has_visible_window(&self) -> bool {
+        self.running_apps
+            .iter()
+            .any(|(id, _)| !self.minimized.contains(id))
     }
 
     fn target(&self, index: usize) -> Option<u64> {
@@ -1454,7 +1469,7 @@ fn draw(
         let x = cx - size / 2;
         let y = offset + px((46. - t * 13.) * size_factor) - size / 2;
         let r = size as f32 * 0.235;
-        if i == apps.pinned_apps.len() + 1 {
+        if i == apps.pinned_count + 1 {
             cv.fill_rect(
                 Rect::new(
                     cx - px(step / 2.),
@@ -1798,6 +1813,37 @@ mod tests {
             .unwrap();
         assert!(firefox < other);
         assert_eq!(apps.entries[firefox].windows, vec![27]);
+    }
+
+    #[test]
+    fn uninstalled_pinned_apps_are_hidden_when_catalog_is_loaded() {
+        let mut apps = Apps::default();
+        apps.replace_catalog(vec![application("ferron-settings-cpui", "ferron-settings")]);
+
+        assert_eq!(apps.pinned_count, 1);
+        assert_eq!(apps.entries.len(), 2);
+        assert!(apps.entries[0].launcher);
+        assert_eq!(
+            apps.entries[1].desktop_id.as_deref(),
+            Some("ferron-settings-cpui.desktop")
+        );
+        assert!(
+            !apps
+                .entries
+                .iter()
+                .any(|entry| entry.desktop_id.as_deref() == Some("vscode.desktop"))
+        );
+
+        apps.replace_catalog(vec![
+            application("ferron-settings-cpui", "ferron-settings"),
+            application("vscode", "code"),
+        ]);
+        assert_eq!(apps.pinned_count, 2);
+        assert!(
+            apps.entries
+                .iter()
+                .any(|entry| entry.desktop_id.as_deref() == Some("vscode.desktop"))
+        );
     }
 
     #[test]

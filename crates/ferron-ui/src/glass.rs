@@ -6,6 +6,16 @@ pub enum GlassMode {
     Dark,
 }
 
+/// What sits behind a glass overlay surface.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum GlassBackdrop {
+    /// Floating over the desktop wallpaper: airy translucent glass.
+    #[default]
+    Desktop,
+    /// Floating over an open application window: higher opacity for legibility.
+    Window,
+}
+
 impl GlassMode {
     pub const fn style(self) -> GlassStyle {
         match self {
@@ -48,8 +58,8 @@ impl GlassStyle {
     /// Clean milky-white frosted glass preset (light mode).
     pub const fn light() -> Self {
         Self {
-            fill_top: Color::rgba(255, 255, 255, 82),
-            fill_bottom: Color::rgba(244, 247, 252, 62),
+            fill_top: Color::rgba(246, 249, 255, 108),
+            fill_bottom: Color::rgba(232, 238, 248, 96),
             rim_top: Color::rgba(255, 255, 255, 215),
             rim_side: Color::rgba(255, 255, 255, 110),
             rim_bottom: Color::rgba(255, 255, 255, 150),
@@ -65,11 +75,11 @@ impl GlassStyle {
     /// Clean deep-black frosted glass preset (dark mode).
     pub const fn dark() -> Self {
         Self {
-            fill_top: Color::rgba(12, 14, 18, 72),
-            fill_bottom: Color::rgba(8, 9, 13, 52),
-            rim_top: Color::rgba(255, 255, 255, 82),
-            rim_side: Color::rgba(255, 255, 255, 34),
-            rim_bottom: Color::rgba(255, 255, 255, 48),
+            fill_top: Color::rgba(12, 14, 18, 96),
+            fill_bottom: Color::rgba(8, 9, 13, 112),
+            rim_top: Color::rgba(255, 255, 255, 86),
+            rim_side: Color::rgba(255, 255, 255, 38),
+            rim_bottom: Color::rgba(255, 255, 255, 52),
             rim_width: 1.5,
             outer_border: Color::rgba(0, 0, 0, 56),
             shadow_color: Color::rgba(0, 0, 0, 64),
@@ -79,12 +89,42 @@ impl GlassStyle {
         }
     }
 
+    /// Adapts glass opacity for the backdrop behind the surface.
+    ///
+    /// Over an open application window, raises fill opacity so text and controls
+    /// stay legible while keeping the surface translucent (never solid).
+    pub const fn for_backdrop(mut self, backdrop: GlassBackdrop) -> Self {
+        if matches!(backdrop, GlassBackdrop::Desktop) {
+            return self;
+        }
+        let is_light =
+            (self.fill_top.r() as u16 + self.fill_top.g() as u16 + self.fill_top.b() as u16) > 384;
+        let (min_top, min_bottom) = if is_light { (216, 226) } else { (196, 210) };
+        self.fill_top = min_alpha(self.fill_top, min_top);
+        self.fill_bottom = min_alpha(self.fill_bottom, min_bottom);
+        self.rim_top = add_alpha(self.rim_top, 24);
+        self.rim_side = add_alpha(self.rim_side, 18);
+        self.rim_bottom = add_alpha(self.rim_bottom, 18);
+        self
+    }
+
     /// Disables the drop shadow (useful for full-bleed edge-to-edge bars).
     pub const fn without_shadow(mut self) -> Self {
         self.shadow_blur = 0.0;
         self.shadow_offset_y = 0.0;
         self
     }
+}
+
+const fn min_alpha(color: Color, min_a: u8) -> Color {
+    let a = color.a() as u8;
+    let a = if a < min_a { min_a } else { a };
+    Color::rgba(color.r() as u8, color.g() as u8, color.b() as u8, a)
+}
+
+const fn add_alpha(color: Color, delta: u8) -> Color {
+    let a = (color.a() as u8).saturating_add(delta);
+    Color::rgba(color.r() as u8, color.g() as u8, color.b() as u8, a)
 }
 
 /// Renders a plain transparent compositor-blurred region with a subtle tint (no glass rim/shadow).
@@ -121,6 +161,7 @@ pub fn draw_glass(cv: &mut Canvas<'_>, rect: Rect, radius: f32, style: &GlassSty
         return;
     }
 
+    let style = style.for_backdrop(cv.glass_backdrop);
     let r = clamp_radius(rect, radius);
     let scale = cv.scale.max(1.0);
 
@@ -340,5 +381,17 @@ mod tests {
     fn glass_mode_provides_contrasting_text_colors() {
         assert!(GlassMode::Light.text_color().r() < 50);
         assert!(GlassMode::Dark.text_color().r() > 220);
+    }
+
+    #[test]
+    fn window_backdrop_raises_opacity_while_staying_translucent() {
+        for mode in [GlassMode::Dark, GlassMode::Light] {
+            let desktop = mode.style().for_backdrop(GlassBackdrop::Desktop);
+            let window = mode.style().for_backdrop(GlassBackdrop::Window);
+            assert!(window.fill_top.a() > desktop.fill_top.a());
+            assert!(window.fill_bottom.a() > desktop.fill_bottom.a());
+            assert!(window.fill_top.a() < 255);
+            assert!(window.fill_bottom.a() < 255);
+        }
     }
 }

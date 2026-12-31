@@ -18,6 +18,7 @@ pub struct Display {
     monitors: monitors::Panel,
     lock: u32,
     screen: u32,
+    suspend: u32,
     media: bool,
     custom: bool,
     agent: bool,
@@ -30,6 +31,7 @@ impl Default for Display {
             monitors: Default::default(),
             lock: 0,
             screen: 10,
+            suspend: 0,
             media: true,
             custom: false,
             agent: false,
@@ -51,6 +53,7 @@ impl Display {
         } else {
             self.lock = loaded.config.lock_minutes;
             self.screen = loaded.config.dpms_minutes;
+            self.suspend = loaded.config.suspend_minutes;
             self.media = loaded.config.monitor_media;
             self.message.clear();
         }
@@ -61,6 +64,7 @@ impl Display {
         stasis_config::StasisConfig {
             lock_minutes: self.lock,
             dpms_minutes: self.screen,
+            suspend_minutes: self.suspend,
             monitor_media: self.media,
             ..stasis_config::StasisConfig::default()
         }
@@ -68,9 +72,10 @@ impl Display {
     }
 
     fn save(&mut self) -> Result<(), String> {
-        let saved = stasis_config::save_display(self.lock, self.screen, self.media)?;
+        let saved = stasis_config::save_display(self.lock, self.screen, self.suspend, self.media)?;
         self.lock = saved.lock_minutes;
         self.screen = saved.dpms_minutes;
+        self.suspend = saved.suspend_minutes;
         self.media = saved.monitor_media;
         self.custom = false;
         Ok(())
@@ -79,7 +84,7 @@ impl Display {
     pub fn show(&mut self, ui: &mut Ui<'_>) {
         self.monitors.show(ui);
         ui.heading("Screen lock and energy saving").text_size(16);
-        ui.text("Stasis manages idle time on this computer.")
+        ui.text("Locking, turning off the display and suspending are separate timers.")
             .muted();
         let custom = self.custom;
         ui.card().w_fill().disabled(custom).gap(14).children(|ui| {
@@ -95,13 +100,22 @@ impl Display {
                 &mut self.screen,
             );
             ui.separator();
+            ui.row().w_fill().items_center().children(|ui| {
+                ui.text(if self.screen > 0 {
+                    "Suspend after displays turn off"
+                } else if self.lock > 0 {
+                    "Suspend after locking"
+                } else {
+                    "Suspend after inactivity"
+                })
+                .w_fill();
+                ui.select(&mut self.suspend, crate::power::SUSPEND_MINUTES)
+                    .w(142);
+            });
+            ui.separator();
             ui.switch(&mut self.media, "Pause idle timers while media plays");
         });
-        if ui
-            .button("Apply changes")
-            .disabled(custom || self.lock + self.screen == 0)
-            .clicked()
-        {
+        if ui.button("Apply changes").disabled(custom).clicked() {
             match self.save() {
                 Ok(()) => {
                     self.message.clear();
@@ -119,8 +133,14 @@ impl Display {
                 }
             }
         }
-        if self.lock + self.screen == 0 {
-            ui.text("Choose a timer to enable Stasis.");
+        if !custom && self.suspend == 0 {
+            ui.text(if self.screen == 0 {
+                "The display and computer will stay on during inactivity."
+            } else {
+                "The screen will turn off, but the computer will stay awake."
+            })
+            .muted()
+            .text_sm();
         }
         if !self.message.is_empty() {
             ui.text(&self.message);
@@ -145,7 +165,8 @@ impl Display {
                 .muted()
                 .text_sm();
             if custom && self.agent {
-                ui.text("Custom Stasis rules may still suspend this laptop.").text_sm();
+                ui.text("Custom Stasis rules may still suspend this laptop.")
+                    .text_sm();
             }
             if before != self.agent {
                 let path = agent_config::path();
@@ -180,6 +201,7 @@ fn sequential_timers() {
         monitors: Default::default(),
         lock: 10,
         screen: 1,
+        suspend: 0,
         media: true,
         custom: false,
         agent: false,

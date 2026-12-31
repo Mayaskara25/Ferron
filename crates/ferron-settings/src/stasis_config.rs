@@ -195,9 +195,7 @@ where
     let mut config = match fs::read_to_string(path) {
         Ok(existing) => {
             if !existing.starts_with(HEADER) {
-                return Err(
-                    "Custom Stasis configuration detected. Edit it in stasis.rune.".into(),
-                );
+                return Err("Custom Stasis configuration detected. Edit it in stasis.rune.".into());
             }
             parse(&existing)
         }
@@ -226,6 +224,7 @@ where
 pub fn save_display(
     lock_minutes: u32,
     dpms_minutes: u32,
+    suspend_minutes: u32,
     monitor_media: bool,
 ) -> Result<StasisConfig, String> {
     let locker = binary_path("ferron-shell");
@@ -235,6 +234,7 @@ pub fn save_display(
     let updated = save_to_path(&config_path(), &locker, |cfg| {
         cfg.lock_minutes = lock_minutes;
         cfg.dpms_minutes = dpms_minutes;
+        cfg.suspend_minutes = suspend_minutes;
         cfg.monitor_media = monitor_media;
     })?;
     reload_stasis()?;
@@ -322,6 +322,31 @@ mod tests {
         assert!(text.contains("lid_close_action \"/usr/local/bin/ferron-shell --lock\""));
         assert!(text.contains("low_power_when_idle true"));
         assert!(text.contains("suspend:\n    timeout 1800\n    command \"systemctl suspend\""));
+    }
+
+    #[test]
+    fn never_clears_all_idle_actions_and_preserves_lid_policy() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("stasis.rune");
+        let locker = Path::new("/usr/bin/ferron-shell");
+        save_to_path(&path, locker, |cfg| {
+            cfg.lock_minutes = 5;
+            cfg.suspend_minutes = 30;
+            cfg.lid_action = LidAction::Lock;
+        })
+        .unwrap();
+        save_to_path(&path, locker, |cfg| {
+            cfg.lock_minutes = 0;
+            cfg.dpms_minutes = 0;
+            cfg.suspend_minutes = 0;
+        })
+        .unwrap();
+        let text = fs::read_to_string(path).unwrap();
+        assert!(!text.contains("timeout "));
+        assert!(!text.contains("power-off-monitors"));
+        assert!(!text.contains("systemctl suspend"));
+        assert_eq!(parse(&text).lid_action, LidAction::Lock);
+        assert_eq!(parse(&text).dpms_minutes, 0);
     }
 
     #[test]

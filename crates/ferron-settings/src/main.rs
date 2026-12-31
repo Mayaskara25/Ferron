@@ -9,6 +9,8 @@ mod appearance;
 mod bluetooth;
 mod blur;
 mod credentials;
+mod compositor_config;
+mod pointer;
 mod desktop_dock;
 mod topbar;
 mod display;
@@ -50,6 +52,7 @@ struct Settings {
     ethernet: ethernet::Ethernet,
     bluetooth: bluetooth::Bluetooth,
     power: power::Power,
+    pointer: Option<pointer::Pointer>,
     keybinds: keybinds::Keybinds,
     users: users::Users,
     animations: bool,
@@ -73,6 +76,7 @@ impl Default for Settings {
             ethernet: Default::default(),
             bluetooth: Default::default(),
             power: Default::default(),
+            pointer: None,
             keybinds: Default::default(),
             animations: true,
             notifications: Default::default(),
@@ -123,6 +127,7 @@ impl App for Settings {
                     Page::Power => self.power.leave(),
                     Page::Sound => self.sound.leave(),
                     Page::Credentials => self.credentials.leave(),
+                    Page::Pointer => self.pointer = None,
                     Page::KeyboardShortcuts => self.keybinds.leave(),
                     _ => {}
                 }
@@ -206,6 +211,7 @@ impl Settings {
                 self.notifications.show(ui);
             }
 
+            Page::Pointer => self.pointer.get_or_insert_with(pointer::Pointer::load).show(ui),
             Page::KeyboardShortcuts => {
                 self.keybinds.show(ui);
             }
@@ -256,6 +262,7 @@ fn main() -> Result<(), cpui::Error> {
         Some("--sound" | "--audio") => Page::Sound,
         Some("--appearance") => Page::Appearance,
         Some("--users" | "--accounts") => Page::Users,
+        Some("--mouse" | "--trackpad" | "--touchpad" | "--pointer") => Page::Pointer,
         Some("--keybinds" | "--keyboard-shortcuts") => Page::KeyboardShortcuts,
         Some("--desktop-dock" | "--dock") => Page::DesktopDock,
         Some("--topbar" | "--menubar") => Page::TopBar,

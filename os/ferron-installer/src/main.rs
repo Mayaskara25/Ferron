@@ -1,5 +1,7 @@
 //! Welcome preview only. No installer backend or privileges are needed.
+mod account;
 mod artwork;
+mod disk;
 mod wifi;
 
 use cpui::{Align, App, Appearance, Bitmap, Color, Options, Style, Theme, Ui};
@@ -34,11 +36,15 @@ enum Page {
     Welcome,
     Keyboard,
     Wifi,
+    Disk,
+    Account,
 }
 
 struct Welcome {
     page: Page,
     wifi: wifi::Wifi,
+    disk: disk::Disks,
+    account: account::Account,
     layout: Layout,
     background: Bitmap,
     logo: Bitmap,
@@ -149,13 +155,20 @@ impl App for Welcome {
                         let (title, subtitle) = match self.page {
                             Page::Welcome => (
                                 "Welcome to Ferron OS",
-                                "Let’s set up your keyboard and Wi-Fi.",
+                                "Preview setup from keyboard to account.",
                             ),
                             Page::Keyboard => (
                                 "Keyboard layout",
                                 "Choose the layout that matches your keyboard.",
                             ),
-                            Page::Wifi => ("Wi-Fi", "Select a wireless network to connect."),
+                            Page::Wifi => ("Wi-Fi", "Connect to a network or continue offline."),
+                            Page::Disk => (
+                                "Disk configuration",
+                                "Preview only. No changes will be written.",
+                            ),
+                            Page::Account => {
+                                ("Create account", "Preview only. Use a test password.")
+                            }
                         };
                         ui.column().items_center().gap(8).w_fill().children(|ui| {
                             ui.text(title)
@@ -184,8 +197,21 @@ impl App for Welcome {
                             }
                             Page::Keyboard => self.keyboard(ui, compact),
                             Page::Wifi => {
-                                if self.wifi.show(ui, compact) {
-                                    self.page = Page::Keyboard;
+                                if let Some(next) = self.wifi.show(ui, compact) {
+                                    if matches!(next, Page::Disk) {
+                                        self.disk.scan();
+                                    }
+                                    self.page = next;
+                                }
+                            }
+                            Page::Disk => {
+                                if let Some(next) = self.disk.show(ui, compact) {
+                                    self.page = next;
+                                }
+                            }
+                            Page::Account => {
+                                if self.account.show(ui, compact) {
+                                    self.page = Page::Disk;
                                 }
                             }
                         }
@@ -215,6 +241,8 @@ fn main() -> Result<(), cpui::Error> {
         Welcome {
             page: Page::Welcome,
             wifi: wifi::Wifi::default(),
+            disk: disk::Disks::default(),
+            account: account::Account::default(),
             layout: Layout::Us,
             logo: artwork::logo(),
             background: artwork::background(),
