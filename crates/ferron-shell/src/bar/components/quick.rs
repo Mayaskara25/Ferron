@@ -1,17 +1,96 @@
 use calloop::channel::Sender;
 use ferron_themes::ThemeKind;
 use std::{
-    env, fs, io,
-    path::PathBuf,
-    process::{Command, Stdio},
+    env,
+    ffi::OsStr,
+    fs, io,
+    io::Write,
+    path::{Path, PathBuf},
+    process::{Child, Command, ExitStatus, Stdio},
     sync::mpsc,
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
 use crate::clients::bluetooth::BluetoothClient;
 pub use crate::clients::bluetooth::BluetoothState;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RecorderBackend {
+    WlScreenrec,
+    WfRecorder,
+}
+
+impl RecorderBackend {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::WlScreenrec => "wl-screenrec",
+            Self::WfRecorder => "wf-recorder",
+        }
+    }
+}
+
+pub const WL_SCREENREC_INSTALL_CMD: &str = r#"cargo install --locked --git https://github.com/rosalyntg/wl-screenrec.git --rev cd5d5a9f75369c48f22cc17f7f531f5ebf9a634c --root "$HOME/.local" wl-screenrec"#;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RecordQuality {
+    #[default]
+    Fast,
+    High,
+    Ultra,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RecordFps {
+    Fps30,
+    #[default]
+    Fps60,
+    Fps120,
+}
+
+impl RecordFps {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Fps30 => "30",
+            Self::Fps60 => "60",
+            Self::Fps120 => "120",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RecordResolution {
+    #[default]
+    Native,
+    P1080,
+    P720,
+}
+
+impl RecordResolution {
+    pub fn wl_screenrec_arg(self) -> Option<&'static str> {
+        match self {
+            Self::Native => None,
+            Self::P1080 => Some("1920x1080"),
+            Self::P720 => Some("1280x720"),
+        }
+    }
+
+    pub fn wf_recorder_filter(self) -> Option<&'static str> {
+        match self {
+            Self::Native => None,
+            Self::P1080 => Some("scale=-2:1080"),
+            Self::P720 => Some("scale=-2:720"),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct RecordOptions {
+    pub quality: RecordQuality,
+    pub fps: RecordFps,
+    pub resolution: RecordResolution,
+}
 
 #[derive(Default, Clone, Copy)]
 pub struct State {
@@ -21,6 +100,9 @@ pub struct State {
     pub recording: bool,
     pub stopping: bool,
     pub record_options: bool,
+    pub recorder: Option<RecorderBackend>,
+    pub has_slurp: bool,
+    pub record_settings: RecordOptions,
 }
 pub enum Update {
     Layout(u64, bool),
@@ -288,7 +370,43 @@ impl Controls {
     }
     pub fn refresh(&mut self) {
         self.state.quiet = quiet_file().exists();
+        self.refresh_recorder();
         self.request_bluetooth_refresh();
+    }
+    pub fn refresh_recorder(&mut self) -> bool {
+        let recorder = detect_recorder().map(|(backend, _)| backend);
+        let has_slurp = detect_slurp();
+        let changed = self.state.recorder != recorder || self.state.has_slurp != has_slurp;
+        self.state.recorder = recorder;
+        self.state.has_slurp = has_slurp;
+        changed
+    }
+    pub fn copy_setup_command(&self) {
+        thread::spawn(|| {
+            let copied = Command::new("wl-copy")
+                .stdin(Stdio::piped())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .and_then(|mut child| {
+                    if let Some(mut stdin) = child.stdin.take() {
+                        stdin.write_all(WL_SCREENREC_INSTALL_CMD.as_bytes())?;
+                    }
+                    child.wait()
+                })
+                .is_ok_and(|status| status.success());
+            if copied {
+                notify(
+                    "Install command copied",
+                    "Paste in a terminal to build wl-screenrec, or install wf-recorder via your package manager.",
+                );
+            } else {
+                notify(
+                    "Screen recording setup",
+                    "Install wf-recorder via your package manager, or build wl-screenrec with cargo.",
+                );
+            }
+        });
     }
     pub fn request_bluetooth_refresh(&mut self) -> bool {
         let Some(tx) = &self.bluetooth_tx else {
@@ -389,6 +507,9 @@ impl Controls {
 
     pub fn toggle_record_options(&mut self) {
         if !self.state.recording && !self.state.stopping {
+            if !self.state.record_options {
+                self.refresh_recorder();
+            }
             self.state.record_options = !self.state.record_options;
         }
     }
@@ -406,9 +527,10 @@ impl Controls {
         self.stop = Some(stop);
         self.state.recording = true;
         self.state.record_options = false;
+        let options = self.state.record_settings;
         let tx = self.tx.clone();
         std::thread::spawn(move || {
-            let result = record(target, rx);
+            let result = record(target, options, rx);
             let _ = tx.send(Update::Finished);
             match result {
                 Ok(Some(path)) => notify("Recording saved", &path.display().to_string()),
@@ -419,7 +541,162 @@ impl Controls {
     }
 }
 
-fn record(target: RecordTarget, stop: mpsc::Receiver<()>) -> io::Result<Option<PathBuf>> {
+fn find_executable_in(name: &str, local_bin: &Path, path_env: Option<&OsStr>) -> Option<PathBuf> {
+    let local = local_bin.join(name);
+    if local.is_file() {
+        return Some(local);
+    }
+    let path_env = path_env?;
+    for dir in env::split_paths(path_env) {
+        let candidate = dir.join(name);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+fn detect_recorder_in(
+    local_bin: &Path,
+    path_env: Option<&OsStr>,
+) -> Option<(RecorderBackend, PathBuf)> {
+    if let Some(path) = find_executable_in("wl-screenrec", local_bin, path_env) {
+        return Some((RecorderBackend::WlScreenrec, path));
+    }
+    if let Some(path) = find_executable_in("wf-recorder", local_bin, path_env) {
+        return Some((RecorderBackend::WfRecorder, path));
+    }
+    None
+}
+
+fn detect_recorder() -> Option<(RecorderBackend, PathBuf)> {
+    let local_bin = home().join(".local/bin");
+    let path_env = env::var_os("PATH");
+    detect_recorder_in(&local_bin, path_env.as_deref())
+}
+
+fn detect_slurp() -> bool {
+    let local_bin = home().join(".local/bin");
+    let path_env = env::var_os("PATH");
+    find_executable_in("slurp", &local_bin, path_env.as_deref()).is_some()
+}
+
+fn build_recorder_command(
+    backend: RecorderBackend,
+    binary: &Path,
+    path: &Path,
+    output: Option<&str>,
+    geometry: Option<&str>,
+    options: RecordOptions,
+    software_encoder: Option<&str>,
+) -> Command {
+    let mut cmd = Command::new(binary);
+    match backend {
+        RecorderBackend::WlScreenrec => {
+            cmd.arg("--filename")
+                .arg(path)
+                .args(["--max-fps", options.fps.as_str()]);
+            if let Some(geometry) = geometry {
+                cmd.arg("--geometry").arg(geometry);
+            } else if let Some(name) = output {
+                cmd.arg("--output").arg(name);
+            }
+            if let Some(resolution) = options.resolution.wl_screenrec_arg() {
+                cmd.args(["--encode-resolution", resolution]);
+            }
+            match options.quality {
+                RecordQuality::Fast => {
+                    if let Some(encoder) = software_encoder {
+                        cmd.args([
+                            "--no-hw",
+                            "--ffmpeg-encoder",
+                            encoder,
+                            "--encode-pixfmt",
+                            "yuv420p",
+                        ]);
+                    }
+                }
+                RecordQuality::High => {
+                    cmd.args([
+                        "--no-hw",
+                        "--ffmpeg-encoder",
+                        "libx264",
+                        "--encode-pixfmt",
+                        "yuv420p",
+                        "--ffmpeg-encoder-options",
+                        "crf=18,preset=veryfast",
+                    ]);
+                }
+                RecordQuality::Ultra => {
+                    cmd.args([
+                        "--no-hw",
+                        "--ffmpeg-encoder",
+                        "libx264",
+                        "--encode-pixfmt",
+                        "yuv420p",
+                        "--ffmpeg-encoder-options",
+                        "crf=14,preset=fast",
+                    ]);
+                }
+            }
+        }
+        RecorderBackend::WfRecorder => {
+            cmd.arg("-f").arg(path).args(["-r", options.fps.as_str()]);
+            if let Some(geometry) = geometry {
+                cmd.arg("-g").arg(geometry);
+            } else if let Some(name) = output {
+                cmd.arg("-o").arg(name);
+            }
+            if let Some(filter) = options.resolution.wf_recorder_filter() {
+                cmd.args(["-F", filter]);
+            }
+            match options.quality {
+                RecordQuality::Fast => {
+                    if let Some(encoder) = software_encoder {
+                        cmd.args(["-c", encoder, "-x", "yuv420p"]);
+                    }
+                }
+                RecordQuality::High => {
+                    cmd.args([
+                        "-c",
+                        "libx264",
+                        "-x",
+                        "yuv420p",
+                        "-p",
+                        "crf=18",
+                        "-p",
+                        "preset=veryfast",
+                    ]);
+                }
+                RecordQuality::Ultra => {
+                    cmd.args([
+                        "-c",
+                        "libx264",
+                        "-x",
+                        "yuv420p",
+                        "-p",
+                        "crf=14",
+                        "-p",
+                        "preset=fast",
+                    ]);
+                }
+            }
+        }
+    }
+    cmd
+}
+
+fn record(
+    target: RecordTarget,
+    options: RecordOptions,
+    stop: mpsc::Receiver<()>,
+) -> io::Result<Option<PathBuf>> {
+    let Some((backend, binary)) = detect_recorder() else {
+        return Err(io::Error::other(
+            "No screen recorder installed. Install wf-recorder or wl-screenrec.",
+        ));
+    };
+
     let (output, geometry) = match target {
         RecordTarget::FullScreen(output) => (output, None),
         RecordTarget::Region => {
@@ -441,55 +718,75 @@ fn record(target: RecordTarget, stop: mpsc::Receiver<()>) -> io::Result<Option<P
         "Ferron {}.mp4",
         chrono::Local::now().format("%Y-%m-%d %H-%M-%S%.3f")
     ));
-    let local = home().join(".local/bin/wl-screenrec");
-    let mut cmd = Command::new(if local.is_file() {
-        local
-    } else {
-        PathBuf::from("wl-screenrec")
-    });
-    cmd.arg("--filename").arg(&path).args(["--max-fps", "30"]);
-    if let Some(geometry) = geometry {
-        cmd.arg("--geometry").arg(geometry);
-    } else if let Some(name) = output {
-        cmd.arg("--output").arg(name);
-    }
-    if let Ok(encoder) = env::var("FERRON_RECORD_SOFTWARE_ENCODER") {
-        cmd.args([
-            "--no-hw",
-            "--ffmpeg-encoder",
-            &encoder,
-            "--encode-pixfmt",
-            "yuv420p",
-        ]);
-    }
+    let software_encoder = env::var("FERRON_RECORD_SOFTWARE_ENCODER").ok();
+    let mut cmd = build_recorder_command(
+        backend,
+        &binary,
+        &path,
+        output.as_deref(),
+        geometry.as_deref(),
+        options,
+        software_encoder.as_deref(),
+    );
     // Let the control panel close before the first frame.
     if stop.recv_timeout(Duration::from_millis(300)) != Err(mpsc::RecvTimeoutError::Timeout) {
         return Ok(None);
     }
     let mut child = cmd
         .spawn()
-        .map_err(|e| io::Error::other(format!("Cannot start wl-screenrec: {e}")))?;
+        .map_err(|e| io::Error::other(format!("Cannot start {}: {e}", backend.name())))?;
     let status = loop {
         if let Some(status) = child.try_wait()? {
             break status;
         }
         if stop.recv_timeout(Duration::from_millis(300)) != Err(mpsc::RecvTimeoutError::Timeout) {
-            // Only signal our own unreaped child. SIGINT flushes the MP4 trailer.
-            if run("kill", &["-INT", &child.id().to_string()]).is_err() {
-                let _ = child.kill();
-            }
-            break child.wait()?;
+            break stop_recorder_child(&mut child)?;
         }
     };
     if !status.success() || !path.metadata().is_ok_and(|m| m.len() > 0) {
         if path.metadata().is_ok_and(|m| m.len() == 0) {
             let _ = fs::remove_file(&path);
         }
-        return Err(io::Error::other(
-            "wl-screenrec could not finish recording. Check the Ferron shell log.",
-        ));
+        return Err(io::Error::other(format!(
+            "{} could not finish recording. Check the Ferron shell log.",
+            backend.name()
+        )));
     }
     Ok(Some(path))
+}
+
+fn stop_recorder_child(child: &mut Child) -> io::Result<ExitStatus> {
+    stop_recorder_child_with_timeouts(child, Duration::from_secs(3), Duration::from_secs(1))
+}
+
+fn stop_recorder_child_with_timeouts(
+    child: &mut Child,
+    int_timeout: Duration,
+    term_timeout: Duration,
+) -> io::Result<ExitStatus> {
+    // Only signal our own unreaped child. SIGINT flushes the MP4 trailer cleanly.
+    let pid = child.id().to_string();
+    if run("kill", &["-INT", &pid]).is_err() {
+        let _ = child.kill();
+        return child.wait();
+    }
+    let int_deadline = Instant::now() + int_timeout;
+    while Instant::now() < int_deadline {
+        if let Some(status) = child.try_wait()? {
+            return Ok(status);
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    let _ = run("kill", &["-TERM", &pid]);
+    let term_deadline = Instant::now() + term_timeout;
+    while Instant::now() < term_deadline {
+        if let Some(status) = child.try_wait()? {
+            return Ok(status);
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    let _ = child.kill();
+    child.wait()
 }
 
 fn select_region(stop: &mpsc::Receiver<()>) -> io::Result<Option<String>> {
@@ -498,7 +795,15 @@ fn select_region(stop: &mpsc::Receiver<()>) -> io::Result<Option<String>> {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|error| io::Error::other(format!("Cannot start region selector: {error}")))?;
+        .map_err(|error| {
+            if error.kind() == io::ErrorKind::NotFound {
+                io::Error::other(
+                    "slurp is not installed. Install slurp to record a selected region.",
+                )
+            } else {
+                io::Error::other(format!("Cannot start region selector: {error}"))
+            }
+        })?;
 
     loop {
         match stop.try_recv() {
@@ -552,9 +857,180 @@ fn parse_geometry(value: &str) -> io::Result<String> {
 #[cfg(test)]
 mod tests {
     use super::{
-        BluetoothCommand, BluetoothEvent, BluetoothState, Controls, State, ThemeKind, Update,
-        parse_geometry, window_mode,
+        BluetoothCommand, BluetoothEvent, BluetoothState, Controls, RecordFps, RecordOptions,
+        RecordQuality, RecordResolution, RecorderBackend, State, ThemeKind, Update,
+        build_recorder_command, detect_recorder_in, parse_geometry,
+        stop_recorder_child_with_timeouts, window_mode,
     };
+    use std::{
+        ffi::OsString,
+        fs,
+        path::Path,
+        process::Command,
+        time::{Duration, SystemTime, UNIX_EPOCH},
+    };
+
+    #[test]
+    fn stop_recorder_child_escalates_when_sigint_is_ignored() {
+        let mut child = Command::new("sh")
+            .args(["-c", "trap '' INT TERM; sleep 30"])
+            .spawn()
+            .expect("spawn shell");
+        // Give the shell a moment to install traps.
+        std::thread::sleep(Duration::from_millis(80));
+        let status = stop_recorder_child_with_timeouts(
+            &mut child,
+            Duration::from_millis(120),
+            Duration::from_millis(120),
+        )
+        .expect("reaped child");
+        assert!(!status.success());
+        assert!(child.try_wait().unwrap().is_some());
+    }
+
+    #[test]
+    fn detect_recorder_prefers_wl_screenrec_then_falls_back_to_wf_recorder() {
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("ferron-recorder-test-{unique}"));
+        let local_bin = root.join("local-bin");
+        let path_dir = root.join("path-bin");
+        fs::create_dir_all(&local_bin).unwrap();
+        fs::create_dir_all(&path_dir).unwrap();
+        let path_env = OsString::from(&path_dir);
+
+        assert_eq!(detect_recorder_in(&local_bin, Some(&path_env)), None);
+
+        let wf = path_dir.join("wf-recorder");
+        fs::write(&wf, b"").unwrap();
+        assert_eq!(
+            detect_recorder_in(&local_bin, Some(&path_env)),
+            Some((RecorderBackend::WfRecorder, wf))
+        );
+
+        let wl = local_bin.join("wl-screenrec");
+        fs::write(&wl, b"").unwrap();
+        assert_eq!(
+            detect_recorder_in(&local_bin, Some(&path_env)),
+            Some((RecorderBackend::WlScreenrec, wl))
+        );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn build_recorder_command_formats_args_for_each_backend() {
+        let wl_cmd = build_recorder_command(
+            RecorderBackend::WlScreenrec,
+            Path::new("/usr/bin/wl-screenrec"),
+            Path::new("/tmp/out.mp4"),
+            Some("eDP-1"),
+            None,
+            RecordOptions {
+                quality: RecordQuality::Fast,
+                fps: RecordFps::Fps30,
+                resolution: RecordResolution::P1080,
+            },
+            Some("h264_nvenc"),
+        );
+        let wl_args: Vec<_> = wl_cmd
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(
+            wl_args,
+            vec![
+                "--filename",
+                "/tmp/out.mp4",
+                "--max-fps",
+                "30",
+                "--output",
+                "eDP-1",
+                "--encode-resolution",
+                "1920x1080",
+                "--no-hw",
+                "--ffmpeg-encoder",
+                "h264_nvenc",
+                "--encode-pixfmt",
+                "yuv420p",
+            ]
+        );
+
+        let wl_ultra = build_recorder_command(
+            RecorderBackend::WlScreenrec,
+            Path::new("/usr/bin/wl-screenrec"),
+            Path::new("/tmp/out.mp4"),
+            None,
+            None,
+            RecordOptions {
+                quality: RecordQuality::Ultra,
+                fps: RecordFps::Fps60,
+                resolution: RecordResolution::Native,
+            },
+            None,
+        );
+        let wl_ultra_args: Vec<_> = wl_ultra
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(
+            wl_ultra_args,
+            vec![
+                "--filename",
+                "/tmp/out.mp4",
+                "--max-fps",
+                "60",
+                "--no-hw",
+                "--ffmpeg-encoder",
+                "libx264",
+                "--encode-pixfmt",
+                "yuv420p",
+                "--ffmpeg-encoder-options",
+                "crf=14,preset=fast",
+            ]
+        );
+
+        let wf_cmd = build_recorder_command(
+            RecorderBackend::WfRecorder,
+            Path::new("/usr/bin/wf-recorder"),
+            Path::new("/tmp/out.mp4"),
+            None,
+            Some("10,20 640x480"),
+            RecordOptions {
+                quality: RecordQuality::High,
+                fps: RecordFps::Fps60,
+                resolution: RecordResolution::P720,
+            },
+            None,
+        );
+        let wf_args: Vec<_> = wf_cmd
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(
+            wf_args,
+            vec![
+                "-f",
+                "/tmp/out.mp4",
+                "-r",
+                "60",
+                "-g",
+                "10,20 640x480",
+                "-F",
+                "scale=-2:720",
+                "-c",
+                "libx264",
+                "-x",
+                "yuv420p",
+                "-p",
+                "crf=18",
+                "-p",
+                "preset=veryfast",
+            ]
+        );
+    }
 
     #[test]
     fn reads_target_even_when_popup_has_focus() {

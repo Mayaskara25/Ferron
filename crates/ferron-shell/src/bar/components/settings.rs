@@ -7,6 +7,7 @@ use ferron_ui::{
     glass::GlassMode,
 };
 
+use super::quick::{RecordFps, RecordQuality, RecordResolution};
 use crate::{
     bar::components::wifi::{self, WifiInfo},
     clients::{bluetooth::BluetoothState, media::MediaInfo},
@@ -15,6 +16,15 @@ use crate::{
 const POPUP_OUTER_PAD: i32 = 4;
 
 pub const PICKER_SIZE: (i32, i32) = (344, 188);
+pub const RECORD_PICKER_SIZE: (i32, i32) = (344, 286);
+
+pub fn picker_size(state: super::quick::State) -> (i32, i32) {
+    if state.recorder.is_some() {
+        RECORD_PICKER_SIZE
+    } else {
+        PICKER_SIZE
+    }
+}
 const DISPLAY_X: i32 = 12;
 const DISPLAY_WIDTH: i32 = 320;
 const DISPLAY_Y: i32 = 178;
@@ -163,13 +173,59 @@ pub fn tiling_toggle_at(x: f64, y: f64) -> bool {
     hit(x, y, 258, 94, 74, 74)
 }
 pub fn full_screen_record_at(x: f64, y: f64) -> bool {
-    hit(x, y, 16, 50, 152, 94)
+    hit(x, y, 16, 50, 152, 86)
 }
 pub fn region_record_at(x: f64, y: f64) -> bool {
-    hit(x, y, 176, 50, 152, 94)
+    hit(x, y, 176, 50, 152, 86)
 }
 pub fn cancel_record_at(x: f64, y: f64) -> bool {
     hit(x, y, 112, 146, 120, 36)
+}
+pub fn cancel_record_picker_at(x: f64, y: f64) -> bool {
+    hit(x, y, 112, 248, 120, 34)
+}
+pub fn setup_copy_command_at(x: f64, y: f64) -> bool {
+    hit(x, y, 16, 72, 152, 68)
+}
+pub fn setup_recheck_at(x: f64, y: f64) -> bool {
+    hit(x, y, 176, 72, 152, 68)
+}
+
+const OPTION_PILL_XS: [i32; 3] = [104, 178, 252];
+const OPTION_PILL_W: i32 = 70;
+const OPTION_PILL_H: i32 = 24;
+
+fn option_pill_index(x: f64, y: f64, row_y: i32) -> Option<usize> {
+    OPTION_PILL_XS
+        .iter()
+        .position(|&px| hit(x, y, px, row_y, OPTION_PILL_W, OPTION_PILL_H))
+}
+
+pub fn record_quality_at(x: f64, y: f64) -> Option<RecordQuality> {
+    match option_pill_index(x, y, 154)? {
+        0 => Some(RecordQuality::Fast),
+        1 => Some(RecordQuality::High),
+        2 => Some(RecordQuality::Ultra),
+        _ => None,
+    }
+}
+
+pub fn record_fps_at(x: f64, y: f64) -> Option<RecordFps> {
+    match option_pill_index(x, y, 186)? {
+        0 => Some(RecordFps::Fps30),
+        1 => Some(RecordFps::Fps60),
+        2 => Some(RecordFps::Fps120),
+        _ => None,
+    }
+}
+
+pub fn record_resolution_at(x: f64, y: f64) -> Option<RecordResolution> {
+    match option_pill_index(x, y, 218)? {
+        0 => Some(RecordResolution::Native),
+        1 => Some(RecordResolution::P1080),
+        2 => Some(RecordResolution::P720),
+        _ => None,
+    }
 }
 
 /// Returns the brightness slider bounds in popup coordinates.
@@ -352,30 +408,6 @@ pub fn draw_popup_with_audio(
         Color::rgba(24, 27, 33, 22)
     };
     let card = |x, y, w, h| Rect::new(px(x), px(y), px(w), px(h));
-    if state.record_options {
-        let title = "Screen Recording";
-        let font = px(16) as u16;
-        let left = (cv.w - fonts.measure_styled(true, font, title).0) / 2;
-        fonts.draw_styled(cv, left, px(34), true, font, text, title);
-        for (x, icon, label) in [
-            (16, FULL_SCREEN, "Full Screen"),
-            (176, SELECT_REGION, "Select Region"),
-        ] {
-            let rect = card(x, 50, 152, 94);
-            draw_control_card(cv, theme, rect, scale);
-            draw_tinted_svg(cv, svgs, icon, px(x + 59), px(63), px(34), text);
-            let font = px(14) as u16;
-            let left = rect.x + (rect.w - fonts.measure_styled(true, font, label).0) / 2;
-            fonts.draw_styled(cv, left, px(125), true, font, text, label);
-        }
-        let font = px(13) as u16;
-        let left = (cv.w - fonts.measure(font, "Cancel").0) / 2;
-        fonts.draw(cv, left, px(171), font, text, "Cancel");
-        return;
-    }
-    draw_control_card(cv, theme, card(12, 12, 156, 156), scale);
-    draw_control_card(cv, theme, card(176, 12, 156, 74), scale);
-    let bt = bluetooth_tile(state.bluetooth);
     let dim_icon = if dark {
         Color::rgba(255, 255, 255, 110)
     } else {
@@ -386,6 +418,138 @@ pub fn draw_popup_with_audio(
     } else {
         Color::rgba(24, 27, 33, 105)
     };
+    if state.record_options {
+        if state.recorder.is_none() {
+            let title = "Screen Recording Setup";
+            let font = px(16) as u16;
+            let left = (cv.w - fonts.measure_styled(true, font, title).0) / 2;
+            fonts.draw_styled(cv, left, px(32), true, font, text, title);
+
+            let subtitle = "Install wf-recorder or wl-screenrec.";
+            let sub_font = px(12) as u16;
+            let sub_left = (cv.w - fonts.measure(sub_font, subtitle).0) / 2;
+            fonts.draw(cv, sub_left, px(55), sub_font, muted, subtitle);
+
+            for (x, label, detail) in [
+                (16, "Copy Command", "wl-screenrec"),
+                (176, "Check Again", "After installing"),
+            ] {
+                let rect = card(x, 72, 152, 68);
+                draw_control_card(cv, theme, rect, scale);
+                let label_font = px(13) as u16;
+                let label_left =
+                    rect.x + (rect.w - fonts.measure_styled(true, label_font, label).0) / 2;
+                fonts.draw_styled(cv, label_left, px(102), true, label_font, text, label);
+
+                let detail_font = px(11) as u16;
+                let detail_left = rect.x + (rect.w - fonts.measure(detail_font, detail).0) / 2;
+                fonts.draw(cv, detail_left, px(122), detail_font, muted, detail);
+            }
+            let font = px(13) as u16;
+            let left = (cv.w - fonts.measure(font, "Cancel").0) / 2;
+            fonts.draw(cv, left, px(171), font, text, "Cancel");
+            return;
+        }
+        let title = "Screen Recording";
+        let font = px(16) as u16;
+        let left = (cv.w - fonts.measure_styled(true, font, title).0) / 2;
+        fonts.draw_styled(cv, left, px(34), true, font, text, title);
+        for (x, icon, label, dimmed, hint) in [
+            (16, FULL_SCREEN, "Full Screen", false, None),
+            (
+                176,
+                SELECT_REGION,
+                "Select Region",
+                !state.has_slurp,
+                (!state.has_slurp).then_some("Needs slurp"),
+            ),
+        ] {
+            let rect = card(x, 50, 152, 86);
+            draw_control_card(cv, theme, rect, scale);
+            let fg = if dimmed { dim_icon } else { text };
+            draw_tinted_svg(cv, svgs, icon, px(x + 59), px(58), px(32), fg);
+            let font = px(14) as u16;
+            let left = rect.x + (rect.w - fonts.measure_styled(true, font, label).0) / 2;
+            fonts.draw_styled(
+                cv,
+                left,
+                px(if hint.is_some() { 114 } else { 120 }),
+                true,
+                font,
+                fg,
+                label,
+            );
+            if let Some(hint) = hint {
+                let hint_font = px(11) as u16;
+                let hint_left = rect.x + (rect.w - fonts.measure(hint_font, hint).0) / 2;
+                fonts.draw(cv, hint_left, px(129), hint_font, dim_detail, hint);
+            }
+        }
+        draw_control_card(cv, theme, card(16, 146, 312, 102), scale);
+        let opts = state.record_settings;
+        let option_rows = [
+            (
+                "Quality",
+                154,
+                ["Fast", "High", "Ultra"],
+                match opts.quality {
+                    RecordQuality::Fast => 0,
+                    RecordQuality::High => 1,
+                    RecordQuality::Ultra => 2,
+                },
+            ),
+            (
+                "FPS",
+                186,
+                ["30", "60", "120"],
+                match opts.fps {
+                    RecordFps::Fps30 => 0,
+                    RecordFps::Fps60 => 1,
+                    RecordFps::Fps120 => 2,
+                },
+            ),
+            (
+                "Size",
+                218,
+                ["Native", "1080p", "720p"],
+                match opts.resolution {
+                    RecordResolution::Native => 0,
+                    RecordResolution::P1080 => 1,
+                    RecordResolution::P720 => 2,
+                },
+            ),
+        ];
+        let row_label_font = px(12) as u16;
+        let pill_font = px(11) as u16;
+        for (row_label, row_y, labels, selected) in option_rows {
+            fonts.draw_styled(
+                cv,
+                px(28),
+                px(row_y + 16),
+                true,
+                row_label_font,
+                muted,
+                row_label,
+            );
+            for (idx, (&pill_x, label)) in OPTION_PILL_XS.iter().zip(labels).enumerate() {
+                let pill = card(pill_x, row_y, OPTION_PILL_W, OPTION_PILL_H);
+                let active = idx == selected;
+                cv.fill_rounded_rect(pill, 7. * scale, if active { blue } else { off });
+                let fg = if active { Color::WHITE } else { text };
+                let label_left =
+                    pill.x + (pill.w - fonts.measure_styled(active, pill_font, label).0) / 2;
+                fonts.draw_styled(cv, label_left, px(row_y + 16), active, pill_font, fg, label);
+            }
+        }
+        let font = px(13) as u16;
+        let left = (cv.w - fonts.measure(font, "Cancel").0) / 2;
+        fonts.draw(cv, left, px(269), font, text, "Cancel");
+        return;
+    }
+    draw_control_card(cv, theme, card(12, 12, 156, 156), scale);
+    draw_control_card(cv, theme, card(176, 12, 156, 74), scale);
+    let bt = bluetooth_tile(state.bluetooth);
+    let recorder_missing = !state.recording && !state.stopping && state.recorder.is_none();
     let rows = [
         (
             12,
@@ -414,11 +578,13 @@ pub fn draw_popup_with_audio(
                 "Saving…"
             } else if state.recording {
                 "Stop recording"
+            } else if recorder_missing {
+                "Set up"
             } else {
                 "Choose area"
             },
             state.recording.then_some(red),
-            false,
+            recorder_missing,
         ),
         (
             176,
@@ -1112,11 +1278,68 @@ mod tests {
     }
     #[test]
     fn picker_buttons_are_separate() {
-        assert!(full_screen_record_at(92., 97.));
-        assert!(region_record_at(252., 97.));
+        assert!(full_screen_record_at(92., 93.));
+        assert!(region_record_at(252., 93.));
         assert!(cancel_record_at(172., 162.));
-        assert!(!region_record_at(172., 97.));
-        assert!(!full_screen_record_at(172., 97.));
+        assert!(cancel_record_picker_at(172., 265.));
+        assert!(!region_record_at(172., 93.));
+        assert!(!full_screen_record_at(172., 93.));
+        assert_eq!(record_quality_at(139., 166.), Some(RecordQuality::Fast));
+        assert_eq!(record_quality_at(213., 166.), Some(RecordQuality::High));
+        assert_eq!(record_quality_at(287., 166.), Some(RecordQuality::Ultra));
+        assert_eq!(record_fps_at(139., 198.), Some(RecordFps::Fps30));
+        assert_eq!(record_fps_at(213., 198.), Some(RecordFps::Fps60));
+        assert_eq!(record_fps_at(287., 198.), Some(RecordFps::Fps120));
+        assert_eq!(
+            record_resolution_at(139., 230.),
+            Some(RecordResolution::Native)
+        );
+        assert_eq!(
+            record_resolution_at(213., 230.),
+            Some(RecordResolution::P1080)
+        );
+        assert_eq!(
+            record_resolution_at(287., 230.),
+            Some(RecordResolution::P720)
+        );
+    }
+
+    #[test]
+    fn setup_prompt_buttons_are_separate() {
+        assert!(setup_copy_command_at(92., 106.));
+        assert!(setup_recheck_at(252., 106.));
+        assert!(cancel_record_at(172., 162.));
+        assert!(!setup_copy_command_at(172., 106.));
+        assert!(!setup_recheck_at(172., 106.));
+        assert!(!setup_copy_command_at(92., 162.));
+    }
+
+    #[test]
+    fn setup_prompt_renders_when_recorder_missing() {
+        let (w, h) = PICKER_SIZE;
+        for theme in ThemeKind::ALL {
+            let mut pixels = vec![0xff777777; (w * h) as usize];
+            let state = super::super::quick::State {
+                record_options: true,
+                recorder: None,
+                ..Default::default()
+            };
+            draw_popup(
+                &mut Canvas::new(&mut pixels, w, h),
+                &mut Fonts::new(),
+                &mut SvgCache::default(),
+                theme,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                state,
+                1.,
+            );
+            assert_ne!(pixels[(h * w / 2 + w / 2) as usize], 0xff777777);
+        }
     }
 
     #[test]
