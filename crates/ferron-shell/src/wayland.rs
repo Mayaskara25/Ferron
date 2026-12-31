@@ -135,6 +135,7 @@ enum PopupKind {
     Wifi,
     Battery,
     Codex,
+    Claude,
     Usage,
     Settings,
 }
@@ -576,6 +577,7 @@ impl ShellApp {
                 (PopupKind::Usage, ferron_cpu_topbar::monitor::popup_size(&self.usage.snapshot))
             }
             HoverTarget::Codex => (PopupKind::Codex, crate::bar::codex::POPUP_SIZE),
+            HoverTarget::Claude => (PopupKind::Claude, crate::bar::claude::POPUP_SIZE),
             HoverTarget::Battery => (PopupKind::Battery, battery::status_popup_size()),
             _ => return,
         };
@@ -668,7 +670,7 @@ impl ShellApp {
         };
         let top_margin = if kind == PopupKind::Desktop {
             self.selected_file.as_ref().map_or(0, |(_, top)| *top)
-        } else if matches!(kind, PopupKind::Battery | PopupKind::Codex | PopupKind::Usage) {
+        } else if matches!(kind, PopupKind::Battery | PopupKind::Codex | PopupKind::Claude | PopupKind::Usage) {
             battery::status_popup_top_margin()
         } else {
             menu_popup::top_margin_for_bar()
@@ -899,11 +901,12 @@ impl ShellApp {
         if let Some(popup) = self
             .popup
             .as_mut()
-            .filter(|p| p.bar_id == id && matches!(p.kind, PopupKind::Battery | PopupKind::Codex | PopupKind::Usage))
+            .filter(|p| p.bar_id == id && matches!(p.kind, PopupKind::Battery | PopupKind::Codex | PopupKind::Claude | PopupKind::Usage))
         {
             let target = match popup.kind {
                 PopupKind::Usage => HoverTarget::Usage,
                 PopupKind::Codex => HoverTarget::Codex,
+                PopupKind::Claude => HoverTarget::Claude,
                 _ => HoverTarget::Battery,
             };
             match topbar::status_anchor_logical_x(
@@ -967,6 +970,7 @@ impl ShellApp {
                 .map_or(HoverTarget::None, |p| match p.kind {
                     PopupKind::System => HoverTarget::Logo,
                     PopupKind::Codex => HoverTarget::Codex,
+                    PopupKind::Claude => HoverTarget::Claude,
                     PopupKind::Usage => HoverTarget::Usage,
                     PopupKind::GlobalMenu => HoverTarget::Menu(p.menu_index),
                     _ => HoverTarget::None,
@@ -1091,6 +1095,9 @@ impl ShellApp {
                     &mut cv, &mut self.fonts, &self.usage.snapshot, scale as f32, self.theme,
                 ),
                 PopupKind::Codex => self.usage.codex.card.draw_popup(
+                    &mut cv, &mut self.fonts, self.theme, 5, 5, popup.w - 10,
+                ),
+                PopupKind::Claude => self.usage.claude.card.draw_popup(
                     &mut cv, &mut self.fonts, self.theme, 5, 5, popup.w - 10,
                 ),
                 PopupKind::Battery => battery::draw_status(
@@ -2272,10 +2279,11 @@ impl PointerHandler for ShellApp {
                                     self.open_wifi_popup(bar_id);
                                 }
                             }
-                            target @ (HoverTarget::Battery | HoverTarget::Codex | HoverTarget::Usage) => {
+                            target @ (HoverTarget::Battery | HoverTarget::Codex | HoverTarget::Claude | HoverTarget::Usage) => {
                                 let kind = match target {
                                     HoverTarget::Usage => PopupKind::Usage,
                                     HoverTarget::Codex => PopupKind::Codex,
+                                    HoverTarget::Claude => PopupKind::Claude,
                                     _ => PopupKind::Battery,
                                 };
                                 if self.popup.as_ref().is_some_and(|p| {
@@ -2413,7 +2421,7 @@ impl PointerHandler for ShellApp {
                     }
                     continue;
                 }
-                Some(PopupKind::Codex | PopupKind::Usage) => continue,
+                Some(PopupKind::Codex | PopupKind::Claude | PopupKind::Usage) => continue,
                 Some(PopupKind::Battery) => {
                     let hit = !matches!(event.kind, PointerEventKind::Leave { .. })
                         && battery::settings_at(event.position.0, event.position.1);

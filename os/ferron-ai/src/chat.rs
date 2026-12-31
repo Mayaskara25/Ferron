@@ -1,0 +1,467 @@
+//! Session-only command chat. Replies describe observable desktop state.
+use crate::preview;
+use ferron_ai::{Action, Desktop, Ferron, Mode, Result, Target, dispatch};
+use std::io::{self, BufRead, Write};
+use std::time::{Duration, Instant};
+
+const HELP: &str = "Try: Open Firefox · What apps are open? · Minimize it · Restore it · Make it fullscreen · Float this window. Ask questions directly. Type forget to clear memory or exit to leave.";
+const EXECUTE: Mode = Mode::Execute {
+    confirmed_close: None,
+};
+
+#[derive(Default)]
+struct Chat {
+    last: Option<u64>,
+    conversation: crate::conversation::Conversation,
+}
+
+fn app_label(w: &Target) -> &str {
+    w.app_id.as_deref().unwrap_or("Unknown app")
+}
+fn matches_app(app: &str, w: &Target) -> bool {
+    let id = app.trim_end_matches(".desktop");
+    let alias = match id {
+        "org.mozilla.firefox" => "firefox",
+        "vscode" => "code",
+        "rustyfiles" => "com.rustyfiles.linux",
+        "ferron-settings-cpui" => "ferron-settings",
+        _ => id,
+    };
+    w.app_id
+        .as_deref()
+        .is_some_and(|v| v.eq_ignore_ascii_case(id) || v.eq_ignore_ascii_case(alias))
+}
+
+fn follow_up(text: &str, last: Option<u64>) -> Result<Option<Action>> {
+    let command = match text {
+        "make it fullscreen" | "make it full screen" => "fullscreen it",
+        "restore it" | "focus it" | "bring it back" => {
+            return last
+                .map(|id| Some(Action::Focus { id }))
+                .ok_or("Which window? Open an app first.".into());
+        }
+        "exit fullscreen for it" => {
+            return last
+                .map(|id| Some(Action::Fullscreen { id, enabled: false }))
+                .ok_or("Which window? Open an app first.".into());
+        }
+        other => other,
+    };
+    if let Some(verb) = command.strip_suffix(" it") {
+        let phrase = format!("{verb} this window");
+        if preview::window_action(&phrase, 0).is_some() {
+            return Ok(preview::window_action(
+                &phrase,
+                last.ok_or("Which window? Open an app first.")?,
+            ));
+        }
+    }
+    Ok(None)
+}
+
+fn describe(action: &Action) -> String {
+    use Action::*;
+    match action {
+        Open { app } => format!("open {app}"),
+        Focus { id } => format!("focus window {id}"),
+        Close { id } => format!("close window {id}"),
+        Minimize { id } => format!("minimize window {id}"),
+        Maximize { id, enabled } => format!(
+            "{} window {id}",
+            if *enabled { "maximize" } else { "unmaximize" }
+        ),
+        Fullscreen { id, enabled } => format!(
+            "{} fullscreen for window {id}",
+            if *enabled { "enable" } else { "disable" }
+        ),
+        Floating { id, enabled } => {
+            format!("{} window {id}", if *enabled { "float" } else { "tile" })
+        }
+        Split { left, right } => format!("tile window {left} to the left of window {right}"),
+        Volume { percent } => format!("set volume to {percent}%"),
+        Brightness { percent } => format!("set brightness to {percent}%"),
+    }
+}
+// Only clear conversational turns may cross the provider boundary.
+// Ambiguous commands stay local even when the user phrases them as questions.
+fn conversational(cmd: &str) -> bool {
+    let words: Vec<_> = cmd
+        .split(|c: char| !c.is_alphanumeric() && c != '\'')
+        .filter(|w| !w.is_empty())
+        .collect();
+    if words.iter().any(|w| {
+        matches!(
+            *w,
+            "open"
+                | "launch"
+                | "start"
+                | "close"
+                | "quit"
+                | "run"
+                | "focus"
+                | "minimize"
+                | "minimise"
+                | "restore"
+                | "maximize"
+                | "maximise"
+                | "unmaximize"
+                | "fullscreen"
+                | "tile"
+                | "split"
+                | "float"
+                | "move"
+                | "resize"
+                | "switch"
+                | "volume"
+                | "brightness"
+                | "mute"
+                | "shutdown"
+                | "restart"
+                | "delete"
+                | "install"
+                | "window"
+                | "windows"
+                | "desktop"
+                | "screen"
+                | "password"
+                | "clipboard"
+                | "cancel"
+                | "stop"
+                | "oen"
+                | "pen"
+                | "opne"
+                | "unlock"
+                | "lock"
+                | "send"
+                | "save"
+                | "click"
+                | "type"
+                | "set"
+                | "enable"
+                | "disable"
+                | "turn"
+                | "apps"
+        )
+    }) {
+        return false;
+    }
+    matches!(
+        words.first().copied(),
+        Some(
+            "what"
+                | "what's"
+                | "who"
+                | "who's"
+                | "where"
+                | "when"
+                | "why"
+                | "how"
+                | "which"
+                | "is"
+                | "are"
+                | "does"
+                | "do"
+                | "explain"
+                | "tell"
+                | "describe"
+                | "write"
+                | "summarize"
+                | "compare"
+                | "translate"
+                | "give"
+                | "elaborate"
+                | "continue"
+        )
+    ) || [
+        "can you explain ",
+        "could you explain ",
+        "can you tell ",
+        "could you tell ",
+        "can you write ",
+        "please explain ",
+        "more details",
+        "go on",
+    ]
+    .iter()
+    .any(|p| cmd.starts_with(p))
+}
+
+impl Chat {
+    fn turn(&mut self, d: &mut impl Desktop, text: &str) -> Result<String> {
+        // Keep legacy /ask text-only. Stripping it must never turn a question into an action.
+        let legacy = text == "/ask" || text.starts_with("/ask ");
+        let text = if legacy { text[4..].trim() } else { text };
+        let normalized = text
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .to_lowercase()
+            .replace('’', "'");
+        let cmd = normalized.trim_end_matches(['.', '!']);
+        match cmd.trim_end_matches('?') {
+            "help" => return Ok(HELP.into()),
+            "hi" | "hey" | "hello" | "hi ferron" | "hello ferron" => {
+                return Ok("Hi! What can I help you with?".into());
+            }
+            "how are you" => return Ok("I'm ready to help. What would you like to do?".into()),
+            "thanks" | "thank you" => return Ok("You're welcome!".into()),
+            "what can you do" | "what can you do for me" | "what are your capabilities" | "how can you help me" | "what can you help me with" =>
+                return Ok("I can open apps, list windows, minimize or restore them, and switch between tiled, floating and fullscreen modes. Try “Open Firefox”, then “Minimize it”.".into()),
+            "who are you" | "what is your name" | "what's your name" =>
+                return Ok("I'm Ferron, your desktop assistant.".into()),
+            "how do i open an app" | "how do i open apps" =>
+                return Ok("Say “Open” followed by the app name, for example “Open Firefox”.".into()),
+            "cancel" | "stop" => return Ok("No action pending.".into()),
+            "forget" => {
+                self.last = None;
+                self.conversation = Default::default();
+                return Ok("Cleared this session's conversation and window reference.".into());
+            }
+            "windows"
+            | "list windows"
+            | "what apps are open"
+            | "what applications are running"
+            | "what's open"
+            | "what windows are open" => {
+                let ws = d.windows()?;
+                if ws.is_empty() {
+                    return Ok("No windows are open.".into());
+                }
+                return Ok(ws
+                    .iter()
+                    .map(|w| {
+                        format!(
+                            "{} #{}{}",
+                            app_label(w),
+                            w.id,
+                            if w.focused {
+                                " (focused)"
+                            } else if w.minimized {
+                                " (minimized)"
+                            } else {
+                                ""
+                            }
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", "));
+            }
+            _ => {}
+        }
+        if let Some(("pen" | "oen" | "opne", name)) = cmd.split_once(' ') {
+            return Ok(format!("Did you mean “open {name}”?"));
+        }
+        if conversational(cmd) {
+            return self.conversation.ask(text);
+        }
+        if legacy {
+            return Ok("I kept that local. Type the desktop command directly to use it.".into());
+        }
+        let polite = ["can you ", "could you ", "would you "]
+            .iter()
+            .find_map(|prefix| cmd.strip_prefix(prefix));
+        let phrase = polite.map(|s| s.trim_end_matches('?')).unwrap_or(cmd);
+        let phrase = phrase.strip_prefix("please ").unwrap_or(phrase);
+        let phrase = match phrase {
+            "make this window full screen" | "make this window fullscreen" => {
+                "fullscreen this window"
+            }
+            "make it fullscreen" | "make it full screen" => "fullscreen it",
+            other => other,
+        };
+        let action = if let Some(a) = follow_up(phrase, self.last)? {
+            a
+        } else if let Some(a) = preview::native(d, phrase)? {
+            a
+        } else {
+            if text.contains('?')
+                || matches!(
+                    cmd.split_whitespace().next(),
+                    Some("what" | "why" | "how" | "who" | "when" | "where")
+                )
+            {
+                return Ok("I couldn't identify a desktop action. Type help for examples.".into());
+            }
+            let proposal = preview::propose(d, text)
+                .map_err(|_| "I couldn't match that to a command. Type help for examples.")?;
+            return Ok(format!(
+                "Preview only. I would {}. Nothing was changed.",
+                describe(&proposal)
+            ));
+        };
+        self.last = None;
+        if let Action::Open { app } = action {
+            let name = d
+                .apps()?
+                .into_iter()
+                .find(|a| a.id == app)
+                .ok_or("App is no longer installed.")?
+                .name;
+            let before = d.windows()?;
+            dispatch(d, Action::Open { app: app.clone() }, EXECUTE)?;
+            let start = Instant::now();
+            loop {
+                let ws = d.windows()?;
+                let matches: Vec<_> = ws.iter().filter(|w| matches_app(&app, w)).collect();
+                let new: Vec<_> = matches
+                    .iter()
+                    .filter(|w| !before.iter().any(|old| old.id == w.id))
+                    .collect();
+                if new.len() == 1 {
+                    self.last = Some(new[0].id);
+                    return Ok(format!("{name} is open."));
+                }
+                if let Some(w) = matches.iter().find(|w| w.focused) {
+                    self.last = Some(w.id);
+                    return Ok(format!("{name} is focused."));
+                }
+                if start.elapsed() >= Duration::from_secs(3) {
+                    return Ok(format!(
+                        "I requested {name}, but couldn't verify its window."
+                    ));
+                }
+                std::thread::sleep(Duration::from_millis(75));
+            }
+        }
+        let id = match &action {
+            Action::Focus { id }
+            | Action::Minimize { id }
+            | Action::Maximize { id, .. }
+            | Action::Fullscreen { id, .. }
+            | Action::Floating { id, .. } => *id,
+            _ => return Err("That action isn't enabled in chat.".into()),
+        };
+        let action = dispatch(d, action, EXECUTE)?;
+        let start = Instant::now();
+        loop {
+            let ws = d.windows()?;
+            let w = ws
+                .iter()
+                .find(|w| w.id == id)
+                .ok_or("That window is no longer open.")?;
+            let name = app_label(w);
+            let reply = match action {
+                Action::Focus { .. } if w.focused && !w.minimized => {
+                    Some(format!("{name} is focused."))
+                }
+                Action::Minimize { .. } if w.minimized => Some(format!("Minimized {name}.")),
+                Action::Floating { enabled, .. } if w.floating == enabled => Some(format!(
+                    "{name} is {}.",
+                    if enabled { "floating" } else { "tiled" }
+                )),
+                // Ferron IPC doesn't expose these state flags.
+                Action::Maximize { .. } | Action::Fullscreen { .. } => Some(format!(
+                    "Sent the request to {} ({name}).",
+                    describe(&action)
+                )),
+                _ => None,
+            };
+            if let Some(reply) = reply {
+                self.last = Some(id);
+                return Ok(reply);
+            }
+            if start.elapsed() >= Duration::from_secs(1) {
+                return Ok(format!(
+                    "I couldn't verify the request to {}.",
+                    describe(&action)
+                ));
+            }
+            std::thread::sleep(Duration::from_millis(40));
+        }
+    }
+}
+
+pub fn run() -> io::Result<()> {
+    let mut chat = Chat::default();
+    let mut desktop = Ferron::default();
+    let mut lines = io::stdin().lock().lines();
+    println!("Ferron: Hi! Desktop commands run locally. Type help for examples.");
+    if crate::conversation::configured() {
+        println!("Ferron: General questions go to your configured chat provider automatically.");
+    }
+    loop {
+        print!("You: ");
+        io::stdout().flush()?;
+        let Some(line) = lines.next() else { break };
+        let line = line?;
+        let text = line.trim();
+        if text.is_empty() {
+            continue;
+        }
+        if matches!(
+            text.to_ascii_lowercase().as_str(),
+            "quit" | "exit" | "/exit"
+        ) {
+            break;
+        }
+        let reply = chat.turn(&mut desktop, text).unwrap_or_else(|e| e);
+        println!("Ferron: {}", reply.replace(char::is_control, " "));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn routes_questions_without_sending_commands() {
+        for q in [
+            "explain rust",
+            "what is rust?",
+            "can you explain gravity?",
+            "tell me more",
+        ] {
+            assert!(conversational(q));
+        }
+        for q in [
+            "open firefox",
+            "can you open firefox?",
+            "could you close it",
+            "what windows are open?",
+            "what is my password?",
+            "make it fullscreen",
+            "minimize it",
+            "what is rust and open firefox",
+        ] {
+            assert!(!conversational(q));
+        }
+    }
+    #[test]
+    fn friendly_local_replies() {
+        let mut chat = Chat::default();
+        let mut desktop = Ferron::default();
+        for (input, expected) in [
+            ("Hi!", "Hi!"),
+            ("how are you?", "I'm ready"),
+            ("oen firefox", "Did you mean"),
+            ("what can you do?", "I can open apps"),
+            ("/ask what can you do", "I can open apps"),
+            ("/ask open Firefox", "I kept that local"),
+            ("forget", "Cleared"),
+        ] {
+            assert!(
+                chat.turn(&mut desktop, input)
+                    .unwrap()
+                    .starts_with(expected)
+            );
+        }
+    }
+    #[test]
+    fn pronouns_require_previous_target() {
+        assert!(follow_up("minimize it", None).is_err());
+        assert_eq!(
+            follow_up("make it fullscreen", Some(12)).unwrap(),
+            Some(Action::Fullscreen {
+                id: 12,
+                enabled: true
+            })
+        );
+        assert_eq!(
+            follow_up("restore it", Some(12)).unwrap(),
+            Some(Action::Focus { id: 12 })
+        );
+        for s in ["don't minimize it", "close it", "minimize it?", "delete it"] {
+            assert_eq!(follow_up(s, Some(12)).unwrap(), None);
+        }
+    }
+}

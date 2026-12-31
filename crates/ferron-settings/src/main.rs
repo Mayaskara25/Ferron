@@ -16,6 +16,7 @@ mod topbar;
 mod display;
 mod ethernet;
 mod gallery;
+mod claude;
 mod general;
 mod keybinds;
 mod notifications;

@@ -1,6 +1,7 @@
 use super::desktop_widget::Kind;
 use super::*;
 use crate::bar::codex;
+use crate::bar::claude;
 use chrono::{DateTime, Local};
 use ferron_notifications::center_text::{CenterText, Line};
 use ferron_services::services::notifications::model::HistoryItem;
@@ -66,6 +67,7 @@ enum Alignment {
 struct WidgetLayout {
     calendar: Alignment,
     codex: Option<Alignment>,
+    claude: Option<Alignment>,
     weather_first: bool,
     codex_first: bool,
 }
@@ -110,6 +112,12 @@ impl WidgetLayout {
             };
         }
         if drag.kind == Kind::Weather {
+            return;
+        }
+        if drag.kind == Kind::Claude {
+            if dx.abs() >= 4 && room > 0 {
+                self.claude = Some(Alignment::snap((drag.column + dx).clamp(0, room), room));
+            }
             return;
         }
         if both && !weather && dy.abs() > 60 {
@@ -171,6 +179,7 @@ impl Alignment {
 pub(super) struct Center {
     pub(super) calendar_hidden: bool,
     pub(super) codex: Option<codex::Card>,
+    pub(super) claude: Option<claude::Card>,
     pub(super) weather: Option<Arc<weather::Card>>,
     editing: bool,
     lift: Option<Instant>,
@@ -245,6 +254,7 @@ impl ShellApp {
         self.center = Center {
             calendar_hidden: !self.widgets.center,
             codex: self.widgets.codex_center.then_some(self.usage.codex.card),
+            claude: self.widgets.claude_center.then_some(self.usage.claude.card),
             weather: if self.widgets.weather_center {
                 self.weather.card.clone()
             } else {
@@ -304,7 +314,7 @@ impl Center {
     }
 
     pub(super) fn scrollable(&self) -> bool {
-        (!self.calendar_hidden || self.weather.is_some() || self.codex.is_some()) && self.limit > 0
+        (!self.calendar_hidden || self.weather.is_some() || self.codex.is_some() || self.claude.is_some()) && self.limit > 0
     }
 
     pub(super) fn handles(&self, event: &PointerEvent) -> bool {
@@ -468,7 +478,8 @@ impl Center {
         let has_calendar = show_footer && !self.calendar_hidden;
         let has_weather = show_footer && self.weather.is_some();
         let has_codex = show_footer && self.codex.is_some();
-        let has_widgets = has_calendar || has_weather || has_codex;
+        let has_claude = show_footer && self.claude.is_some();
+        let has_widgets = has_calendar || has_weather || has_codex || has_claude;
         let calendar = Calendar::current();
         let calendar_height = if has_calendar { calendar.height() } else { 0 };
         self.room = (width - 212).max(0);
@@ -498,6 +509,17 @@ impl Center {
         } else {
             calendar_height
         };
+        // Fill a free column if possible. Otherwise give Claude its own row.
+        let free_column = |col:i32| (!has_calendar || (offset-col).abs() >= claude::WIDTH + 12)
+            && (!has_codex || (column-col).abs() >= claude::WIDTH + 12);
+        let desired = self.layout.claude.map(|a| a.offset(self.room));
+        let claude_col = desired.unwrap_or_else(|| {
+            if has_calendar || has_codex {
+                [0,self.room].into_iter().find(|&c| free_column(c)).unwrap_or(self.room/2)
+            } else {self.room/2}
+        });
+        let claude_top = if has_claude && !free_column(claude_col) {small_height+12} else {0};
+        let small_height = if has_claude { small_height.max(claude_top+calendar.height()) } else {small_height};
         let weather_height = if has_weather { weather::HEIGHT } else { 0 };
         let gap = if has_weather && small_height > 0 {
             12
@@ -556,6 +578,7 @@ impl Center {
                     codex::WIDTH,
                     calendar.height(),
                 ),
+                (Kind::Claude, has_claude, claude_col, small_top + claude_top, claude::WIDTH, calendar.height()),
                 (
                     Kind::Weather,
                     has_weather,
@@ -571,7 +594,7 @@ impl Center {
                     .iter()
                     .position(|&(kind, visible, ..)| kind == drag.kind && visible)
                 {
-                    cards.swap(index, 2);
+                    cards.swap(index, 3);
                 } else {
                     self.drag = None;
                 }
@@ -614,6 +637,11 @@ impl Center {
                             card.draw(cv, fonts, theme, cx, cy, ch);
                         }
                     }
+                    Kind::Claude => {
+                        if let Some(card) = &self.claude {
+                            card.draw(cv, fonts, theme, cx, cy, ch);
+                        }
+                    }
                     Kind::Weather => {
                         if let Some(card) = &self.weather {
                             card.draw(cv, fonts, cx, cy, cw);
@@ -621,7 +649,7 @@ impl Center {
                     }
                 }
             }
-            let left = if has_weather || has_codex || !has_calendar {
+            let left = if has_weather || has_codex || has_claude || !has_calendar {
                 x + (width - 212) / 2
             } else {
                 left
@@ -963,6 +991,32 @@ mod tests {
         center.draw(&mut cv, &mut fonts, ThemeKind::Black);
         assert!(!center.scrollable());
         assert_eq!((center.scroll, center.limit), (0, 0));
+    }
+
+    #[test]
+    fn claude_and_codex_remain_separate_with_and_without_calendar() {
+        let mut fonts = Fonts::new();
+        for calendar_hidden in [true, false] {
+            let mut center = Center {
+                calendar_hidden,
+                codex: Some(Default::default()),
+                claude: Some(Default::default()),
+                editing: true,
+                ..Default::default()
+            };
+            let mut pixels = vec![0;464 * 920];
+            let mut cv = Canvas::new(&mut pixels,464,920);
+            center.draw(&mut cv,&mut fonts,ThemeKind::White);
+            let cards:Vec<_> = center.hits.iter().filter_map(|(r,a)| {
+                matches!(a,Action::MoveWidget(..)).then_some(*r)
+            }).collect();
+            assert_eq!(cards.len(), if calendar_hidden {2} else {3});
+            for (i,a) in cards.iter().enumerate() {
+                for b in &cards[i+1..] {
+                    assert!(a.x+a.w <= b.x || b.x+b.w <= a.x || a.y+a.h <= b.y || b.y+b.h <= a.y);
+                }
+            }
+        }
     }
 
     #[test]

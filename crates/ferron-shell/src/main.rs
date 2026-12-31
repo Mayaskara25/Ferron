@@ -2,6 +2,13 @@ mod lock;
 use ferron_shell::{bar::spawn_listener, wayland};
 
 fn main() {
+    if std::env::args_os().nth(1).is_some_and(|arg| arg == "--claude-status") {
+        if let Err(error) = ferron_claude_widget::status_line() {
+            eprintln!("Claude status unavailable ({error})");
+            std::process::exit(1);
+        }
+        return;
+    }
     if std::env::args_os()
         .nth(1)
         .is_some_and(|arg| arg == "--notifications")

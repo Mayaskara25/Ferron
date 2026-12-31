@@ -20,10 +20,12 @@ fn bundled() -> Vec<Manifest> {
     manifests!(
         "calendar-widget",
         "codex-widget",
+        "claude-widget",
         "weather-widget",
         "cpu-topbar",
         "ram-topbar",
-        "codex-topbar"
+        "codex-topbar",
+        "claude-topbar"
     )
     .iter()
     .map(|m| toml::from_str(m).expect("Invalid bundled manifest"))

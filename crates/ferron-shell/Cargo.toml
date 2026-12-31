@@ -6,7 +6,9 @@ edition = "2024"
 [dependencies]
 ferron-calendar-widget = { path = "../../../ferron-extension/extensions/crates/calendar-widget" }
 ferron-codex-topbar = { path = "../../../ferron-extension/extensions/crates/codex-topbar" }
+ferron-claude-topbar = { path = "../../../ferron-extension/extensions/crates/claude-topbar" }
 ferron-codex-widget = { path = "../../../ferron-extension/extensions/crates/codex-widget" }
+ferron-claude-widget = { path = "../../../ferron-extension/extensions/crates/claude-widget" }
 ferron-cpu-topbar = { path = "../../../ferron-extension/extensions/crates/cpu-topbar" }
 ferron-ram-topbar = { path = "../../../ferron-extension/extensions/crates/ram-topbar" }
 ferron-weather-widget = { path = "../../../ferron-extension/extensions/crates/weather-widget" }

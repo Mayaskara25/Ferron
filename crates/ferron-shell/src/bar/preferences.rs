@@ -10,6 +10,7 @@ pub enum Item {
     Cpu,
     Ram,
     Codex,
+    Claude,
 }
 
 impl Item {
@@ -18,6 +19,7 @@ impl Item {
             Self::Cpu => Some("cpu-topbar"),
             Self::Ram => Some("ram-topbar"),
             Self::Codex => Some("codex-topbar"),
+            Self::Claude => Some("claude-topbar"),
             _ => None,
         }
     }

@@ -9,6 +9,7 @@ enum Widget {
     Calendar,
     Weather,
     Codex,
+    Claude,
 }
 
 #[derive(Default)]
@@ -25,6 +26,8 @@ const PLACEMENT: &str = "widget-placement";
 mod calendar;
 #[path = "../../../../ferron-extension/extensions/crates/codex-widget/src/preview.rs"]
 mod codex;
+#[path = "../../../../ferron-extension/extensions/crates/claude-widget/src/preview.rs"]
+mod claude;
 #[path = "../../../../ferron-extension/extensions/crates/weather-widget/src/preview.rs"]
 mod weather;
 
@@ -51,10 +54,12 @@ impl Gallery {
             || "weather forecast temperature".contains(&query);
         let codex = market.name("codex-widget").to_lowercase().contains(&query)
             || "codex usage quota limit 5h weekly reset".contains(&query);
+        let claude = market.name("claude-widget").to_lowercase().contains(&query)
+            || "claude code usage quota limit 5h weekly reset".contains(&query);
         let mut selected = None;
         let mut uninstall = None;
-        tainer(Style::row().w_fill().flex_wrap().gap(16))
-            .children(|ui| {ui.con
+        ui.container(Style::row().w_fill().flex_wrap().gap(16))
+            .children(|ui| {
                 for (visible, id, widget, width, preview) in [
                     (
                         calendar,
@@ -63,6 +68,7 @@ impl Gallery {
                         176,
                         calendar::preview as fn(&mut Ui) -> bool,
                     ),
+                    (claude, "claude-widget", Widget::Claude, 176, claude::preview),
                     (codex, "codex-widget", Widget::Codex, 176, codex::preview),
                     (
                         weather,
@@ -94,7 +100,7 @@ impl Gallery {
                 }
             });
         let more = market.additional(ui, "widget", &query);
-        if !more && !calendar && !weather && !codex {
+        if !more && !calendar && !weather && !codex && !claude {
             ui.text("No matching widgets").muted();
         }
         if let Some((widget, id)) = uninstall {
@@ -104,6 +110,10 @@ impl Gallery {
                         Widget::Calendar => {
                             settings.center = false;
                             settings.desktop = false;
+                        }
+                        Widget::Claude => {
+                            settings.claude_desktop = false;
+                            settings.claude_center = false;
                         }
                         Widget::Codex => {
                             settings.codex_center = false;
@@ -142,9 +152,14 @@ impl Gallery {
         }
         if let Some(draft) = &mut self.draft {
             ui.dialog(PLACEMENT)
-                .title(match self.widget {Widget::Calendar=>"Calendar",Widget::Weather=>"Weather",Widget::Codex=>"Codex usage"})
+                .title(match self.widget {Widget::Calendar=>"Calendar",Widget::Weather=>"Weather",Widget::Codex=>"Codex usage",Widget::Claude=>"Claude Code usage"})
                 .children(|ui| {
-                    if self.widget==Widget::Codex {
+                    if self.widget==Widget::Claude {
+                        ui.switch(&mut draft.claude_desktop,"Desktop");
+                        ui.switch(&mut draft.claude_center,"Notification Center");
+                        ui.separator();
+                        crate::claude::connection(ui);
+                    } else if self.widget==Widget::Codex {
                         ui.text("Shows the percentage left and reset time for each limit from local Codex session logs. Refreshes every minute.").text_sm().muted().w_fill();
                         ui.switch(&mut draft.codex_desktop,"Desktop");
                         ui.switch(&mut draft.codex_center,"Notification Center");

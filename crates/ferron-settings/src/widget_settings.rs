@@ -14,6 +14,10 @@ pub struct Widgets {
     pub codex_desktop: bool,
     #[serde(default)]
     pub codex_center: bool,
+    #[serde(default)]
+    pub claude_center: bool,
+    #[serde(default)]
+    pub claude_desktop: bool,
 }
 
 fn path() -> PathBuf {
@@ -41,6 +45,10 @@ impl Widgets {
         if !crate::extension::installed("codex-widget") {
             widgets.codex_center = false;
             widgets.codex_desktop = false;
+        }
+        if !crate::extension::installed("claude-widget") {
+            widgets.claude_center = false;
+            widgets.claude_desktop = false;
         }
         Ok(widgets)
     }

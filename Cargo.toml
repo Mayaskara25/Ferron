@@ -19,6 +19,7 @@ futures-timer = "3"
 
 members = [
     "crates/*",
+    "os/ferron-ai",
 ]
 
 exclude = ["crates/compositor", "crates/oo7","crates/ferron-settings", "crates/stasis", "crates/ferron-files", "os/ferron-installer"]

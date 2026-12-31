@@ -19,6 +19,7 @@ fn label(item: Item) -> (&'static str, IconName) {
         Item::Controls => ("Control Center", IconName::Settings),
         Item::Cpu => ("CPU usage", IconName::Cpu),
         Item::Ram => ("RAM usage", IconName::Layers),
+        Item::Claude => ("Claude Code · 5h & weekly resets", IconName::Clock),
         Item::Codex => ("Codex · 5h & weekly resets", IconName::Clock),
     }
 }
@@ -77,7 +78,11 @@ impl TopBar {
                     )
                     .children(|ui| {
                         ui.icon(IconName::GripVertical).size(16).text_color(muted);
-                        ui.icon(icon).size(18);
+                        if *item == Item::Claude {
+                            crate::claude::icon(ui);
+                        } else {
+                            ui.icon(icon).size(18);
+                        }
                         ui.text(name).font_medium().w_fill();
                         if let Some(id) = item.extension() {
                             if ui.button("Uninstall").small().ghost().clicked() {
@@ -108,9 +113,10 @@ impl TopBar {
         if let Some(item) = remove {
             items.retain(|i| *i != item);
         }
-        let available = DEFAULT
-            .into_iter()
-            .chain([Item::Cpu, Item::Ram, Item::Codex]);
+        let available =
+            DEFAULT
+                .into_iter()
+                .chain([Item::Cpu, Item::Ram, Item::Codex, Item::Claude]);
         if available.clone().any(|item| !items.contains(&item)) {
             ui.card().w_fill().gap(8).children(|ui| {
                 ui.heading("Available add-ons").text_size(14);
@@ -133,7 +139,11 @@ impl TopBar {
                     }
                     let install = id.filter(|id| !market.installed(id));
                     ui.row().items_center().w_fill().gap(12).children(|ui| {
-                        ui.icon(icon).size(18);
+                        if item == Item::Claude {
+                            crate::claude::icon(ui);
+                        } else {
+                            ui.icon(icon).size(18);
+                        }
                         ui.text(&name).w_fill();
                         if let Some(id) = id.filter(|id| market.installed(id)) {
                             if ui.key(("uninstall", id), |ui| {
@@ -159,6 +169,9 @@ impl TopBar {
                     });
                 }
             });
+        }
+        if items.contains(&Item::Claude) {
+            crate::claude::connection(ui);
         }
         market.additional(ui, "topbar", &self.search.trim().to_lowercase());
         if let Some((item, id)) = uninstall {

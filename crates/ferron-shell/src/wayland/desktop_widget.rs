@@ -1,5 +1,5 @@
 use super::*;
-use crate::bar::{codex, preferences::Item};
+use crate::bar::{claude, codex, preferences::Item};
 use center::Calendar;
 
 const WIDTH: i32 = 212;
@@ -10,6 +10,7 @@ pub(super) enum Kind {
     Calendar,
     Weather,
     Codex,
+    Claude,
 }
 impl Kind {
     fn size(self) -> (i32, i32) {
@@ -17,6 +18,7 @@ impl Kind {
             Self::Calendar => (WIDTH, HEIGHT),
             Self::Weather => (weather::WIDTH, weather::HEIGHT),
             Self::Codex => (codex::WIDTH, HEIGHT),
+            Self::Claude => (claude::WIDTH, HEIGHT),
         }
     }
     fn name(self) -> &'static str {
@@ -24,6 +26,7 @@ impl Kind {
             Self::Calendar => "calendar",
             Self::Weather => "weather",
             Self::Codex => "codex",
+            Self::Claude => "claude",
         }
     }
 }
@@ -130,6 +133,7 @@ impl DesktopWidget {
         shm: &Shm,
         weather: &weather::Weather,
         codex: &codex::Tracker,
+        claude: &claude::Tracker,
     ) {
         let calendar = Calendar::current();
         let (width, height) = self.kind.size();
@@ -141,6 +145,7 @@ impl DesktopWidget {
                 Kind::Calendar => 0,
                 Kind::Weather => weather.revision,
                 Kind::Codex => codex.revision,
+                Kind::Claude => claude.revision,
             },
         );
         if !self.configured || self.painted == Some(key) {
@@ -192,6 +197,7 @@ impl DesktopWidget {
         let mut cv = Canvas::with_scale(pixels, w, h, scale as f32);
         cv.clear(Color::TRANSPARENT);
         match self.kind {
+            Kind::Claude => claude.card.draw(&mut cv, fonts, theme, 0, 0, calendar.height()),
             Kind::Codex => codex
                 .card
                 .draw(&mut cv, fonts, theme, 0, 0, calendar.height()),
@@ -235,6 +241,20 @@ impl ShellApp {
             }
         }
         let codex_card = self.widgets.codex_center.then_some(self.usage.codex.card);
+        let bar_enabled = self.status_items.contains(&Item::Claude);
+        let changed_claude = self
+            .usage
+            .claude
+            .update(bar_enabled || self.widgets.claude_center || self.widgets.claude_desktop);
+        if bar_enabled && changed_claude {
+            if let Some(popup) = self.popup.as_mut().filter(|p| p.kind == PopupKind::Claude) {
+                popup.dirty = true;
+            }
+            for bar in self.bars.values_mut() {
+                bar.dirty = true;
+            }
+        }
+        let claude_card = self.widgets.claude_center.then_some(self.usage.claude.card);
         let changed = self.weather.update(
             if self.widgets.weather_center || self.widgets.weather_desktop {
                 &self.widgets.city
@@ -250,8 +270,10 @@ impl ShellApp {
         if changed
             || self.center.weather.is_some() != center_card.is_some()
             || self.center.codex != codex_card
+            || self.center.claude != claude_card
         {
             self.center.codex = codex_card;
+            self.center.claude = claude_card;
             self.center.weather = center_card;
             if let Some(p) = self.popup.as_mut().filter(|p| p.kind == PopupKind::Center) {
                 p.dirty = true;
@@ -260,11 +282,12 @@ impl ShellApp {
         let enabled = |kind: Kind| match kind {
             Kind::Calendar => self.widgets.desktop,
             Kind::Codex => self.widgets.codex_desktop,
+            Kind::Claude => self.widgets.claude_desktop,
             Kind::Weather => self.widgets.weather_desktop && self.weather.card.is_some(),
         };
         self.desktop_widgets
             .retain(|(id, kind), _| enabled(*kind) && self.bars.contains_key(id));
-        for kind in [Kind::Calendar, Kind::Weather, Kind::Codex] {
+        for kind in [Kind::Calendar, Kind::Weather, Kind::Codex, Kind::Claude] {
             if !enabled(kind) {
                 continue;
             }
@@ -289,6 +312,7 @@ impl ShellApp {
                             Kind::Calendar => "ferron-calendar",
                             Kind::Weather => "ferron-weather",
                             Kind::Codex => "ferron-codex",
+                            Kind::Claude => "ferron-claude",
                         }),
                         Some(&bar.output),
                     );
@@ -328,8 +352,10 @@ impl ShellApp {
                         .ok()
                         .and_then(|data| serde_json::from_slice(&data).ok())
                         .unwrap_or((
-                            24,
-                            if kind == Kind::Codex {
+                            if kind == Kind::Claude && self.widgets.codex_desktop {
+                                24 + WIDTH + 16
+                            } else { 24 },
+                            if matches!(kind, Kind::Codex | Kind::Claude) {
                                 24 + i32::from(self.widgets.desktop) * (HEIGHT + 16)
                                     + i32::from(self.widgets.weather_desktop)
                                         * (weather::HEIGHT + 16)
@@ -355,6 +381,7 @@ impl ShellApp {
                         &self.shm,
                         &self.weather,
                         &self.usage.codex,
+                        &self.usage.claude,
                     );
                 }
             }

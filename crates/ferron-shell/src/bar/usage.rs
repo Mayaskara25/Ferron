@@ -55,6 +55,7 @@ impl Meter {
 #[derive(Default)]
 pub struct Usage {
     pub codex: super::codex::Tracker,
+    pub claude: super::claude::Tracker,
     pub cpu: Meter,
     pub ram: Meter,
     sampler: ferron_cpu_topbar::Cpu,

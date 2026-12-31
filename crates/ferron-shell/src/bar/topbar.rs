@@ -19,6 +19,7 @@ pub enum HoverTarget {
     Tray(usize),
     Battery,
     Codex,
+    Claude,
     Usage,
     Wifi,
     Settings,
@@ -40,6 +41,7 @@ struct Slots {
     cpu: Rect,
     ram: Rect,
     codex: Rect,
+    claude: Rect,
     wifi: Rect,
     battery: Rect,
     settings: Rect,
@@ -56,6 +58,7 @@ impl Layout<'_> {
             cpu: hidden,
             ram: hidden,
             codex: hidden,
+            claude: hidden,
             wifi: hidden,
             battery: hidden,
             settings: hidden,
@@ -78,7 +81,7 @@ impl Layout<'_> {
             let step = px(26).max(1);
             let width = match item {
                 Item::Cpu | Item::Ram => px(61),
-                Item::Codex => px(24),
+                Item::Codex | Item::Claude => px(24),
                 Item::Network => px(18),
                 Item::Battery => battery,
                 Item::Controls => px(14),
@@ -93,6 +96,7 @@ impl Layout<'_> {
                 Item::Cpu => slots.cpu = rect,
                 Item::Ram => slots.ram = rect,
                 Item::Codex => slots.codex = rect,
+                Item::Claude => slots.claude = rect,
                 Item::Network => slots.wifi = rect,
                 Item::Battery => slots.battery = rect,
                 Item::Controls => slots.settings = rect,
@@ -232,6 +236,7 @@ pub fn status_anchor_logical_x(
             (Rect::new(left, 0, span, physical_height), span)
         }
         HoverTarget::Codex => (slots.codex, slots.codex.w),
+        HoverTarget::Claude => (slots.claude, slots.claude.w),
         HoverTarget::Battery => (slots.battery, battery::icon_size(scale)),
         _ => return None,
     };
@@ -309,6 +314,7 @@ pub fn hover_target(
         cpu,
         ram,
         codex,
+        claude,
         wifi: wifi_bounds,
         battery: battery_bounds,
         settings: settings_bounds,
@@ -331,7 +337,9 @@ pub fn hover_target(
     {
         return HoverTarget::Tray(index);
     }
-    if x >= codex.x as f64 && x < (codex.x + codex.w) as f64 {
+    if x >= claude.x as f64 && x < (claude.x + claude.w) as f64 {
+        HoverTarget::Claude
+    } else if x >= codex.x as f64 && x < (codex.x + codex.w) as f64 {
         HoverTarget::Codex
     } else if x >= wifi_bounds.x as f64 && x < (wifi_bounds.x + wifi_bounds.w) as f64 {
         HoverTarget::Wifi
@@ -449,6 +457,7 @@ pub fn draw(
         cpu,
         ram,
         codex,
+        claude,
         eye,
         ..
     } = layout.bounds(cv.w, cv.h, clock_width, battery_width, scale);
@@ -508,6 +517,7 @@ pub fn draw(
         )),
         HoverTarget::Wifi => Some(wifi_bounds),
         HoverTarget::Codex => Some(codex),
+        HoverTarget::Claude => Some(claude),
         HoverTarget::Battery => Some(battery_bounds),
         HoverTarget::Settings => Some(settings_bounds),
         _ => None,
@@ -548,6 +558,7 @@ pub fn draw(
     // Extensions may draw their own colors directly. Tint only the bar frame,
     // leaving shared SVGs, popup buffers and the recording indicator intact.
     composite_bar(cv, black, theme);
+    ferron_claude_topbar::draw_bar(&usage.claude.card, cv, svgs, claude);
     if recording {
         let settings_right = if settings_bounds.w > 0 {
             settings_right
@@ -708,6 +719,37 @@ mod tests {
             )
             .unwrap();
             assert_eq!(anchor + width / 2, (x as f32 / scale).round() as i32);
+        }
+    }
+
+    #[test]
+    fn claude_badge_has_its_own_hit_target_beside_codex() {
+        let mut fonts = Fonts::new();
+        let layout = Layout {
+            items: &[Item::Claude, Item::Codex, Item::Ram],
+            tray_count: 0,
+        };
+        for scale in [1., 1.25, 2.] {
+            let (w, h) = ((1200. * scale) as i32, (28. * scale) as i32);
+            let slots = layout.bounds(w, h, clock::measure(&mut fonts, scale), 0, scale);
+            let slot = slots.claude;
+            assert!(slot.x + slot.w < slots.codex.x);
+            let x = slot.x + slot.w / 2;
+            assert_eq!(
+                hover_target(x as f64, 10., w, h, &mut fonts, None,
+                    &GlobalMenuSnapshot::default(), layout, scale),
+                HoverTarget::Claude
+            );
+            let width = crate::bar::claude::POPUP_SIZE.0;
+            let anchor = status_anchor_logical_x(HoverTarget::Claude,1200,28,
+                &mut fonts,None,layout,width,scale).unwrap();
+            assert_eq!(anchor + width / 2, (x as f32 / scale).round() as i32);
+            let mut buf = vec![0; (w * h) as usize];
+            let mut cv = Canvas::with_scale(&mut buf,w,h,scale);
+            ferron_claude_topbar::draw_bar(&Default::default(), &mut cv,
+                &mut SvgCache::icon_masks(), slot);
+            assert!(buf.contains(&crate::bar::claude::ORANGE.0));
+            assert!(buf.iter().any(|p| p & 0xff > 190));
         }
     }
 

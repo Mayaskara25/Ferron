@@ -1667,12 +1667,42 @@ dependencies = [
 ]
 
 [[package]]
+name = "ferron-ai"
+version = "0.1.0"
+dependencies = [
+ "ferron-ipc",
+ "reqwest",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "ferron-calendar-widget"
 version = "0.1.0"
 dependencies = [
  "chrono",
  "ferron-themes",
  "ferron-ui",
+]
+
+[[package]]
+name = "ferron-claude-topbar"
+version = "0.1.0"
+dependencies = [
+ "ferron-claude-widget",
+ "ferron-ui",
+]
+
+[[package]]
+name = "ferron-claude-widget"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "ferron-codex-widget",
+ "ferron-themes",
+ "ferron-ui",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -1702,6 +1732,14 @@ dependencies = [
  "ferron-themes",
  "ferron-ui",
  "libc",
+]
+
+[[package]]
+name = "ferron-ipc"
+version = "26.4.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -1760,6 +1798,8 @@ dependencies = [
  "calloop-wayland-source",
  "chrono",
  "ferron-calendar-widget",
+ "ferron-claude-topbar",
+ "ferron-claude-widget",
  "ferron-codex-topbar",
  "ferron-codex-widget",
  "ferron-cpu-topbar",
@@ -6189,7 +6229,9 @@ checksum = "eddd3ca559203180a307f12d114c268abf583f59b03cb906fd0b3ff8646c1147"
 dependencies = [
  "base64 0.22.1",
  "bytes",
+ "futures-channel",
  "futures-core",
+ "futures-util",
  "http",
  "http-body",
  "http-body-util",
