@@ -131,11 +131,11 @@ pub fn load() -> io::Result<Preferences> {
     }
 }
 
-pub fn save(items: &[Item]) -> io::Result<()> {
+pub fn save(prefs: &Preferences) -> io::Result<()> {
     let path = path();
     fs::create_dir_all(path.parent().unwrap())?;
     let temp = path.with_extension(format!("{}.tmp", std::process::id()));
-    fs::write(&temp, serde_json::to_vec(items)?)?;
+    fs::write(&temp, prefs.to_json()?)?;
     fs::rename(temp, path)
 }
 

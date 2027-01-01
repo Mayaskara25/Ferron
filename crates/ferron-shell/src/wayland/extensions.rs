@@ -196,15 +196,16 @@ pub(super) fn draw_remove(
 impl ShellApp {
     pub(super) fn remove_topbar_extension(&mut self, id: &'static str) {
         use crate::bar::preferences;
-        let result = preferences::load().and_then(|mut items| {
-            items.retain(|item| *item != Item::Extension(id));
-            preferences::save(&items)?;
-            Ok(items)
+        let result = preferences::load().and_then(|mut prefs| {
+            prefs.items.retain(|item| *item != Item::Extension(id));
+            preferences::save(&prefs)?;
+            Ok(prefs)
         });
         match result {
-            Ok(items) => {
+            Ok(prefs) => {
                 self.close_popup();
-                self.status_items = items;
+                self.status_items = prefs.items;
+                self.show_app_menu = prefs.show_app_menu;
                 self.bar_hovered = HoverTarget::None;
                 self.request_extensions();
                 self.mark_all_dirty();

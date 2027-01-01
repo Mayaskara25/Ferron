@@ -346,6 +346,7 @@ mod tests {
                 &[preferences::Item::Tray],
                 &[],
                 crate::dynamic_island::Placement::Hidden,
+                true,
                 HoverTarget::None,
                 1.,
                 HoverTarget::Tray(0),
