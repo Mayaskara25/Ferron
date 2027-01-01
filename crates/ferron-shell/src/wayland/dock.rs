@@ -27,12 +27,15 @@ const HIDE_DELAY: Duration = Duration::from_millis(650);
 const PIN_MENU_WIDTH: i32 = 160;
 const PIN_MENU_HEIGHT: i32 = 36;
 
+use crate::dynamic_island::Placement;
+
 pub(super) fn watch_settings(
     wallpaper: std::sync::mpsc::Sender<super::wallpaper::Request>,
     agent: futures::channel::mpsc::UnboundedSender<bool>,
     tx: Sender<DockSettings>,
     catalog: Sender<Vec<ApplicationInfo>>,
     status: Sender<Vec<crate::bar::preferences::Item>>,
+    ai: Sender<Placement>,
     widgets: Sender<super::widget_settings::Widgets>,
     files: Sender<Vec<super::desktop_files::Entry>>,
     theme: Sender<ThemeKind>,
@@ -76,6 +79,7 @@ pub(super) fn watch_settings(
             }
             let _ = wallpaper.send(super::wallpaper::Request::Reload);
             let _ = agent.unbounded_send(crate::agent_config::path().is_file());
+            let _ = ai.send(Placement::load());
 
             // Listen for package-manager and per-user installs on the same
             // thread as the dock preferences. A fresh helper avoids stale GIO caches.
@@ -142,6 +146,9 @@ pub(super) fn watch_settings(
                     }
                     if name == crate::agent_config::FILE {
                         let _ = agent.unbounded_send(crate::agent_config::path().is_file());
+                    }
+                    if name == crate::dynamic_island::FILE {
+                        let _ = ai.send(Placement::load());
                     }
                     if name == "widgets.json" {
                         if let Ok(config) = super::widget_settings::Widgets::load() {

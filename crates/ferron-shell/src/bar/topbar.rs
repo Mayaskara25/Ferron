@@ -22,10 +22,12 @@ pub enum HoverTarget {
     Extension(&'static str),
     Wifi,
     Settings,
+    Ai,
     Clock,
 }
 
 use super::preferences::Item;
+use crate::dynamic_island::Placement;
 
 #[derive(Clone, Copy)]
 pub struct Layout<'a> {
@@ -33,18 +35,23 @@ pub struct Layout<'a> {
     pub tray_count: usize,
     /// Logical widths of the extensions that have a picture.
     pub extensions: &'a [(&'static str, i32)],
+    pub ai: Placement,
 }
 
 pub(crate) static AGENT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 struct Slots {
     eye: Rect,
+    ai: Rect,
+    island: Rect,
     extensions: Vec<(&'static str, Rect)>,
     wifi: Rect,
     battery: Rect,
     settings: Rect,
     tray: Vec<Rect>,
     left: i32,
+    /// Where application menus must end.
+    menu_right: i32,
 }
 
 impl Layout<'_> {
@@ -53,16 +60,23 @@ impl Layout<'_> {
         let hidden = Rect::new(0, 0, 0, h);
         let mut slots = Slots {
             eye: hidden,
+            ai: hidden,
+            island: hidden,
             extensions: vec![],
             wifi: hidden,
             battery: hidden,
             settings: hidden,
             tray: vec![],
             left: w - px(12) - clock,
+            menu_right: 0,
         };
         if AGENT.load(std::sync::atomic::Ordering::Relaxed) {
             slots.left -= px(34);
             slots.eye = Rect::new(slots.left, (h - px(18)) / 2, px(18), px(18));
+        }
+        if self.ai == Placement::Button {
+            slots.left -= px(34);
+            slots.ai = Rect::new(slots.left, 0, px(18), h);
         }
         let mut next = None;
         for &item in self.items.iter().rev() {
@@ -103,6 +117,16 @@ impl Layout<'_> {
             }
             next = Some(item);
         }
+        slots.menu_right = slots.left - px(16);
+        if self.ai == Placement::Island {
+            let (width, inset) = (px(120), px(3));
+            let island = Rect::new((w - width) / 2, inset, width, h - 2 * inset);
+            // Status icons and the logo win on crowded or narrow screens.
+            if island.x >= px(48) && island.x + width + px(12) <= slots.left {
+                slots.menu_right = island.x - px(12);
+                slots.island = island;
+            }
+        }
         slots
     }
 }
@@ -117,15 +141,14 @@ pub fn menu_item_bounds(
     scale: f32,
 ) -> Vec<(usize, Rect)> {
     let padding = (12.0 * scale).round() as i32;
-    let spacing = (16.0 * scale).round() as i32;
     let logo_sz = (16.0 * scale).round().max(1.0) as i32;
 
     let clock_width = clock::measure(fonts, scale);
     let battery_width = battery::content_width(fonts, battery_info, scale);
-    let left = layout
+    let menu_right = layout
         .bounds(bar_width, bar_height, clock_width, battery_width, scale)
-        .left;
-    let max_right = (left - spacing).max(padding + logo_sz);
+        .menu_right;
+    let max_right = menu_right.max(padding + logo_sz);
 
     let font_px = (13.0 * scale).round().clamp(8.0, 256.0) as u16;
     let pill_pad_x = (8.0 * scale).round() as i32;
@@ -301,6 +324,7 @@ pub fn hover_target(
         battery: battery_bounds,
         settings: settings_bounds,
         tray: icons,
+        ai: ai_bounds,
         ..
     } = layout.bounds(bar_width, bar_height, clock_width, battery_width, scale);
 
@@ -319,7 +343,9 @@ pub fn hover_target(
     {
         return HoverTarget::Tray(index);
     }
-    if x >= wifi_bounds.x as f64 && x < (wifi_bounds.x + wifi_bounds.w) as f64 {
+    if x >= ai_bounds.x as f64 && x < (ai_bounds.x + ai_bounds.w) as f64 {
+        HoverTarget::Ai
+    } else if x >= wifi_bounds.x as f64 && x < (wifi_bounds.x + wifi_bounds.w) as f64 {
         HoverTarget::Wifi
     } else if x >= battery_bounds.x as f64 && x < (battery_bounds.x + battery_bounds.w) as f64 {
         HoverTarget::Battery
@@ -335,6 +361,7 @@ pub fn draw(
     cv: &mut Canvas<'_>,
     fonts: &mut Fonts,
     svgs: &mut SvgCache,
+    color_svgs: &mut SvgCache,
     wifi_info: Option<&WifiInfo>,
     ethernet: bool,
     battery_info: Option<&BatteryInfo>,
@@ -342,6 +369,7 @@ pub fn draw(
     tray: &[super::tray::Item],
     items: &[Item],
     frames: &[(&'static str, &Frame)],
+    ai: Placement,
     open_menu: HoverTarget,
     scale: f32,
     hovered: HoverTarget,
@@ -384,6 +412,7 @@ pub fn draw(
         items,
         tray_count: tray.len(),
         extensions: &widths,
+        ai,
     };
     let menu_bounds = menu_item_bounds(cv.w, cv.h, fonts, battery_info, menu, layout, scale);
     let font_px = (13.0 * scale).round().clamp(8.0, 256.0) as u16;
@@ -436,6 +465,8 @@ pub fn draw(
         tray: icons,
         extensions,
         eye,
+        ai: ai_bounds,
+        island,
         ..
     } = layout.bounds(cv.w, cv.h, clock_width, battery_width, scale);
 
@@ -496,6 +527,7 @@ pub fn draw(
         HoverTarget::Wifi => Some(wifi_bounds),
         HoverTarget::Battery => Some(battery_bounds),
         HoverTarget::Settings => Some(settings_bounds),
+        HoverTarget::Ai => Some(ai_bounds),
         _ => None,
     };
 
@@ -535,6 +567,28 @@ pub fn draw(
     // extensions and the recording indicator intact.
     composite_bar(cv, black, theme);
     draw_extensions(cv, false);
+    if island.w > 0 {
+        cv.fill_rounded_rect(island, island.h as f32 / 2., Color::rgb(0, 0, 0));
+    }
+    const ORB: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+        <defs>
+            <linearGradient id="a" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0" stop-color="#36d6ff"/><stop offset=".5" stop-color="#6a5cff"/>
+                <stop offset="1" stop-color="#ff4fa3"/>
+            </linearGradient>
+            <radialGradient id="b" cx=".38" cy=".32" r=".5">
+                <stop offset="0" stop-color="#fff" stop-opacity=".9"/>
+                <stop offset="1" stop-color="#fff" stop-opacity="0"/>
+            </radialGradient>
+        </defs>
+        <circle cx="12" cy="12" r="10.5" fill="url(#a)"/>
+        <circle cx="12" cy="12" r="10.5" fill="url(#b)"/></svg>"##;
+    if ai_bounds.w > 0 {
+        let size = ai_bounds.w;
+        if let Some(pixels) = color_svgs.get_or_render("ai-orb", ORB, size as u32, size as u32) {
+            cv.blit_premul(ai_bounds.x, (cv.h - size) / 2, size, size, pixels);
+        }
+    }
     if recording {
         let settings_right = if settings_bounds.w > 0 {
             settings_right
@@ -599,6 +653,7 @@ mod tests {
             items: &super::super::preferences::DEFAULT,
             tray_count,
             extensions: &[],
+            ai: Placement::Hidden,
         }
     }
 
@@ -653,6 +708,7 @@ mod tests {
             items: &[Item::Network, A, MISSING, B, Item::Controls],
             tray_count: 0,
             extensions: &[("b-topbar", 24), ("a-topbar", 61)],
+            ai: Placement::Hidden,
         };
         for scale in [1., 1.25, 2.] {
             let (w, h) = ((1200. * scale) as i32, (28. * scale) as i32);
@@ -690,6 +746,7 @@ mod tests {
             items: &[Item::Controls, Item::Tray, Item::Network],
             tray_count: 2,
             extensions: &[],
+            ai: Placement::Hidden,
         }
         .bounds(800, 28, 120, 60, 1.);
         assert_eq!(slots.battery.w, 0);
@@ -700,6 +757,7 @@ mod tests {
                 items: &[],
                 tray_count: 5,
                 extensions: &[],
+                ai: Placement::Hidden,
             }
             .bounds(800, 28, 120, 60, 1.)
             .left,
@@ -826,6 +884,7 @@ mod tests {
                     items: &[Item::Battery, Item::Tray, Item::Network],
                     tray_count: 3,
                     extensions: &[],
+                    ai: Placement::Hidden,
                 },
             ] {
                 let clock = clock::measure(&mut fonts, scale);
@@ -928,5 +987,67 @@ mod tests {
 
             assert_eq!(popup_x + popup_width / 2, expected_center);
         }
+    }
+
+    fn with_ai(ai: Placement, tray_count: usize) -> Layout<'static> {
+        Layout { ai, ..layout(tray_count) }
+    }
+
+    #[test]
+    fn ai_button_sits_between_status_icons_and_clock() {
+        for scale in [1., 1.25, 2.] {
+            let mut fonts = Fonts::new();
+            let (w, h) = ((1200. * scale) as i32, (28. * scale) as i32);
+            let clock = clock::measure(&mut fonts, scale);
+            let layout = with_ai(Placement::Button, 2);
+            let slots = layout.bounds(w, h, clock, 0, scale);
+            assert_eq!(slots.island.w, 0);
+            assert!(slots.settings.x + slots.settings.w < slots.ai.x);
+            assert!(slots.ai.x + slots.ai.w < w - clock);
+            let x = (slots.ai.x + slots.ai.w / 2) as f64;
+            let menu = GlobalMenuSnapshot::default();
+            let mut hit = |layout| {
+                hover_target(x, 10., w, h, &mut fonts, None, &menu, layout, scale)
+            };
+            assert_eq!(hit(layout), HoverTarget::Ai);
+            assert_ne!(hit(with_ai(Placement::Hidden, 2)), HoverTarget::Ai);
+        }
+    }
+
+    #[test]
+    fn island_is_centered_and_replaces_the_button() {
+        for scale in [1., 1.25, 2.] {
+            let (w, h) = ((1200. * scale) as i32, (28. * scale) as i32);
+            let clock = (120. * scale) as i32;
+            let slots = with_ai(Placement::Island, 0).bounds(w, h, clock, 0, scale);
+            assert_eq!(slots.ai.w, 0);
+            assert!((slots.island.x * 2 + slots.island.w - w).abs() <= 1);
+            assert!(slots.menu_right < slots.island.x);
+        }
+    }
+
+    #[test]
+    fn island_yields_to_status_icons_and_narrow_screens() {
+        let hidden = with_ai(Placement::Hidden, 20).bounds(1200, 28, 120, 60, 1.);
+        let crowded = with_ai(Placement::Island, 20).bounds(1200, 28, 120, 60, 1.);
+        assert_eq!(crowded.island.w, 0);
+        assert_eq!(crowded.menu_right, hidden.menu_right);
+        let narrow = with_ai(Placement::Island, 0).bounds(200, 28, 20, 0, 1.);
+        assert_eq!(narrow.island.w, 0);
+    }
+
+    #[test]
+    fn menus_stop_before_the_island() {
+        let mut fonts = Fonts::new();
+        let mut menu = GlobalMenuSnapshot::default();
+        let item = menu.menus[0].clone();
+        menu.menus = vec![item; 40];
+        let mut last = |ai| {
+            let bounds =
+                menu_item_bounds(1200, 28, &mut fonts, None, &menu, with_ai(ai, 0), 1.);
+            bounds.last().map(|(_, r)| r.x + r.w).unwrap()
+        };
+        assert!(last(Placement::Hidden) > 540);
+        assert!(last(Placement::Island) <= 528);
     }
 }

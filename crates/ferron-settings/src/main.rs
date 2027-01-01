@@ -3,6 +3,8 @@ mod ai_config;
 mod ai;
 #[path = "../../ferron-shell/src/agent_config.rs"]
 mod agent_config;
+#[path = "../../ferron-shell/src/dynamic_island.rs"]
+mod dynamic_island;
 #[path="../../ferron-shell/src/extension.rs"]
 mod extension;
 mod market;

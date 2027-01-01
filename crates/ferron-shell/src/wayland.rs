@@ -188,6 +188,7 @@ pub struct ShellApp {
     opening: Option<(u32, &'static str)>,
     extension_tick: u32,
     status_items: Vec<crate::bar::preferences::Item>,
+    ai: crate::dynamic_island::Placement,
     dock_settings: DockSettings,
     tray: Vec<tray::Item>,
     tray_tx: tray::Tx,
@@ -384,6 +385,7 @@ impl ShellApp {
             menu_index,
             topbar::Layout {
                 items: &self.status_items,
+                ai: self.ai,
                 tray_count: self.tray.len(),
                 extensions: &self.extensions.bar_widths(),
             },
@@ -468,6 +470,7 @@ impl ShellApp {
             self.battery.as_ref(),
             topbar::Layout {
                 items: &self.status_items,
+                ai: self.ai,
                 tray_count: self.tray.len(),
                 extensions: &self.extensions.bar_widths(),
             },
@@ -500,6 +503,7 @@ impl ShellApp {
             self.battery.as_ref(),
             topbar::Layout {
                 items: &self.status_items,
+                ai: self.ai,
                 tray_count: self.tray.len(),
                 extensions: &self.extensions.bar_widths(),
             },
@@ -599,6 +603,7 @@ impl ShellApp {
             self.battery.as_ref(),
             topbar::Layout {
                 items: &self.status_items,
+                ai: self.ai,
                 tray_count: self.tray.len(),
                 extensions: &self.extensions.bar_widths(),
             },
@@ -652,6 +657,7 @@ impl ShellApp {
             self.battery.as_ref(),
             topbar::Layout {
                 items: &self.status_items,
+                ai: self.ai,
                 tray_count: self.tray.len(),
                 extensions: &self.extensions.bar_widths(),
             },
@@ -927,6 +933,7 @@ impl ShellApp {
                 self.battery.as_ref(),
                 topbar::Layout {
                     items: &self.status_items,
+                    ai: self.ai,
                     tray_count: self.tray.len(),
                     extensions: &self.extensions.bar_widths(),
                 },
@@ -1003,6 +1010,7 @@ impl ShellApp {
                 &mut cv,
                 &mut self.fonts,
                 &mut self.bar_icons,
+                &mut self.svgs,
                 self.wifi.as_ref(),
                 self.ethernet,
                 self.battery.as_ref(),
@@ -1010,6 +1018,7 @@ impl ShellApp {
                 &self.tray,
                 &self.status_items,
                 &frames,
+                self.ai,
                 open_menu,
                 scale as f32,
                 self.bar_hovered,
@@ -1299,6 +1308,7 @@ pub fn run(
     let (dock_settings_tx, dock_settings_rx) = channel::channel();
     let (catalog_tx, catalog_rx) = channel::channel();
     let (status_tx, status_rx) = channel::channel();
+    let (ai_tx, ai_rx) = channel::channel();
     let (widgets_tx, widgets_rx) = channel::channel();
     let (extension_tx, extension_rx) = channel::channel();
     let (files_tx, files_rx) = channel::channel();
@@ -1313,6 +1323,7 @@ pub fn run(
         dock_settings_tx,
         catalog_tx,
         status_tx,
+        ai_tx,
         widgets_tx,
         files_tx,
         theme_tx,
@@ -1365,6 +1376,7 @@ pub fn run(
         extensions: crate::extension_host::Host::new(extension_tx),
         opening: None,
         extension_tick: 0,
+        ai: crate::dynamic_island::Placement::load(),
         status_items: crate::bar::preferences::load()
             .unwrap_or_else(|_| crate::bar::preferences::DEFAULT.to_vec()),
         dock_settings,
@@ -1497,6 +1509,16 @@ pub fn run(
             }
         })
         .expect("failed to insert agent status channel");
+
+    loop_handle
+        .insert_source(ai_rx, |event, _, app| {
+            if let ChannelEvent::Msg(placement) = event {
+                app.ai = placement;
+                app.bar_hovered = HoverTarget::None;
+                app.mark_all_dirty();
+            }
+        })
+        .expect("failed to insert Dynamic Island channel");
 
     loop_handle
         .insert_source(status_rx, |event, _, app| {
@@ -2182,6 +2204,7 @@ impl PointerHandler for ShellApp {
                     &self.menu,
                     topbar::Layout {
                         items: &self.status_items,
+                        ai: self.ai,
                         tray_count: self.tray.len(),
                         extensions: &self.extensions.bar_widths(),
                     },

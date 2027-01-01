@@ -3,6 +3,9 @@ name = "ferron-shell"
 version = "0.1.0"
 edition = "2024"
 
+[features]
+ai-preview = []
+
 [dependencies]
 ferron-notifications = { path = "notifications" }
 ferron-ui = { path = "../ferron-ui" }

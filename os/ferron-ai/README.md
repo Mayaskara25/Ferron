@@ -120,7 +120,9 @@ does not train or replace installed weights.
 ### Ferron AI settings
 
 Open `ferron-settings --ai` on Ferron OS. To test on another distribution,
-build the Settings crate with `--features ai-preview`. Aether is the display
+run `scripts/update-desktop.sh --ai-preview`.
+The Dynamic Island switch there moves Ferron AI between the top bar center and
+a button beside the status icons. Both are placeholders for now. Aether is the display
 name of the tuned FunctionGemma model `ferron-action:v2`. Exact desktop
 commands still take the native Rust path. Model action suggestions remain
 previews. Reasoning replies never enter the action engine.

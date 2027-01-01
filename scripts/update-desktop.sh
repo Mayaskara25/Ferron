@@ -1,7 +1,14 @@
 #!/usr/bin/env bash
 # Refresh the shell and Settings without reinstalling the desktop session.
+# Pass --ai-preview to show Ferron AI outside Ferron OS.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
+features=()
+case "${1:-}" in
+    "") ;;
+    --ai-preview) features=(--features ai-preview) ;;
+    *) echo "Usage: $0 [--ai-preview]" >&2; exit 2 ;;
+esac
 cargo_cmd=(cargo)
 if command -v rtk >/dev/null; then cargo_cmd=(rtk cargo); fi
 
@@ -9,7 +16,7 @@ if command -v rtk >/dev/null; then cargo_cmd=(rtk cargo); fi
 build() {
     local project=$1 package=$2
     "${cargo_cmd[@]}" build --locked --release --manifest-path "$project/Cargo.toml" \
-        --target-dir "$project/target" -p "$package" --bin "$package"
+        --target-dir "$project/target" -p "$package" --bin "$package" "${features[@]}"
 }
 
 build . ferron-shell

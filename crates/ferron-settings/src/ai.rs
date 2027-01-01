@@ -1,30 +1,17 @@
 use crate::ai_config::{self, AETHER, Config};
+use crate::dynamic_island;
+pub use crate::dynamic_island::supported as visible;
 use cpui::Ui;
 use std::{
     fs,
     io::Write,
     process::{Command, Stdio},
     sync::{
-        OnceLock,
         mpsc::{self, Receiver},
     },
     time::Duration,
 };
 use zeroize::Zeroizing;
-
-pub fn visible() -> bool {
-    static OS: OnceLock<bool> = OnceLock::new();
-    cfg!(feature = "ai-preview")
-        || *OS.get_or_init(|| {
-            fs::read_to_string("/etc/os-release")
-                .unwrap_or_default()
-                .lines()
-                .any(|line| {
-                    line.strip_prefix("ID=")
-                        .is_some_and(|id| matches!(id.trim_matches('"'), "ferron" | "ferron-os"))
-                })
-        })
-}
 
 type Job<T> = Receiver<Result<T, &'static str>>;
 fn spawn<T: Send + 'static>(
@@ -199,6 +186,7 @@ fn test(cfg: Config, prompt: String) -> Result<String, &'static str> {
     })
 }
 pub struct Ai {
+    island: bool,
     cfg: Config,
     selected: String,
     models: Vec<String>,
@@ -223,6 +211,7 @@ impl Ai {
         };
         let cfg = saved.ok().flatten().unwrap_or_default();
         Self {
+            island: dynamic_island::path().is_file(),
             selected: active_id(&cfg),
             cfg,
             models: vec![],
@@ -244,6 +233,29 @@ impl Ai {
         self.response.clear();
         self.message.clear();
         self.confirm = false;
+    }
+    fn show_island(&mut self, ui: &mut Ui<'_>) {
+        ui.card().w_fill().gap(6).children(|ui| {
+            let before = self.island;
+            ui.switch(&mut self.island, "Dynamic Island");
+            ui.text("Shows Ferron AI in the center of the top bar. Turn off to use the AI button beside the status icons.")
+                .muted()
+                .text_sm();
+            if before != self.island {
+                let path = dynamic_island::path();
+                let result = if self.island {
+                    fs::create_dir_all(path.parent().unwrap()).and_then(|_| fs::write(path, b""))
+                } else {
+                    fs::remove_file(path)
+                };
+                if let Err(error) = result {
+                    self.island = before;
+                    ui.toast("Could not change Dynamic Island")
+                        .description(error.to_string())
+                        .danger();
+                }
+            }
+        });
     }
     pub fn show(&mut self, ui: &mut Ui<'_>) {
         if let Some(result) = poll(&mut self.lookup) {
@@ -270,6 +282,7 @@ impl Ai {
         if self.lookup.is_some() || self.saving.is_some() || self.testing.is_some() {
             ui.request_repaint_after(Duration::from_millis(100));
         }
+        self.show_island(ui);
         if self.saving.is_some() {
             ui.text("Saving AI settings…");
             return;

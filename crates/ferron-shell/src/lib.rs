@@ -1,5 +1,6 @@
 mod agent;
 mod agent_config;
+mod dynamic_island;
 pub mod extension;
 pub mod extension_host;
 pub mod bar;
