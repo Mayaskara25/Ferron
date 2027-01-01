@@ -45,17 +45,36 @@ model, persistent listener or microphone access.
 
 ## Local language preview
 
-Import the exported model once with Ollama. In the extracted bundle directory:
+Install the pinned llama.cpp Vulkan build as a regular user on x86-64 Linux
+with systemd, curl and systemd-socket-proxyd. The optional argument defaults
+to `~/.local/share/ferron/ai/v2/ferron-action-v2-Q8_0.gguf`.
 
 ```sh
-printf 'FROM ./ferron-action-v2-Q8_0.gguf\nPARAMETER num_ctx 2048\n' > Modelfile
-ollama create ferron-action:v2 -f Modelfile
+os/ferron-ai/runtime/install.sh /path/to/ferron-action-v2-Q8_0.gguf
 ```
+
+The installer verifies the release and Qwen3 0.6B GGUF checksums and keeps
+existing weights. Add text GGUFs to `~/.local/share/ferron/ai/models/`.
+The filename without the extension becomes the model ID. Keep
+`ferron-action:v2.gguf` for Aether. Refresh Reasoning in Settings after changes.
+To copy other models from a system Ollama installation, run
+`os/ferron-ai/runtime/import-ollama.sh` as your normal user before removing Ollama.
+It uses sudo to read protected blobs as the ollama user, checks their digests,
+replaces slashes in names with underscores, and skips vision projectors.
+Ollama is unnecessary for inference.
+
+The user socket `ferron-llama-proxy.socket` activates a network-isolated
+llama.cpp router. The router loads one model at a time, with 4 CPU threads
+and 8 layers assigned to GPU by default. To use CPU only, set
+`FERRON_GPU_LAYERS=0` in `~/.config/ferron/llama.env`. Changes apply on
+the next service start. After 60 seconds without connections the bridge
+exits, releasing the server and its worker. For troubleshooting use
+`systemctl --user status ferron-llama-proxy.socket ferron-llama.service`.
 
 From the workspace root run `./target/release/ferron-ai ask "Open VS Code"`.
 Use `./target/release/ferron-ai --execute ask "Minimize this window"` to act on the focused window. Minimize, maximize, unmaximize, fullscreen, float and tile accept "this window" or "the active/current/focused window". Open, launch and start accept installed app names or IDs. Only native matches can execute. Close still uses the explicit ID and confirmation syntax above.
 
-The model fallback requires curl and local Ollama on port 11434. It uses a frozen
+The local model fallback uses the private llama.cpp socket and a frozen
 FunctionGemma v2 prompt and sends a shortlist of apps or up to twelve
 window records with titles replaced by app IDs. Larger desktops are ranked by focus, named matches and workspace. Generated proposals are always preview-only.
 The guard covers common negative phrases only. Do not pipe proposals into
@@ -81,9 +100,9 @@ name of the tuned FunctionGemma model `ferron-action:v2`. Exact desktop
 commands still take the native Rust path. Model action suggestions remain
 previews. Reasoning replies never enter the action engine.
 
-Select a downloaded Ollama model under Reasoning, or choose Custom API
+Select a local GGUF model under Reasoning, or choose Custom API
 and enter the API base ending in `/v1` or a complete Chat Completions URL and model ID. Refresh scans the
-local Ollama server using curl. API keys are saved using secret-tool and
+private llama.cpp socket using curl. API keys are saved using secret-tool and
 Secret Service, scoped to the endpoint. Use HTTPS except on loopback.
 Save and activate keeps the model available across restarts. Saved API models
 remain in the dropdown until explicitly deleted. Deleting the active API
@@ -127,9 +146,8 @@ file contains plaintext. Only use a trusted URL belonging to that key's provider
 
 ### Offline answers and web search
 
-Without a configured chat provider, general questions use local Ollama
-(default `qwen3:0.6b` at 127.0.0.1:11434, one minute keep-alive). Try
-“Explain what Rust is”. Install the model with `ollama pull qwen3:0.6b` if needed.
+Without a configured chat provider, general questions use local llama.cpp
+(default `qwen3:0.6b`). Try “Explain what Rust is”.
 A local answer does not use a live web search.
 
 “Search the web for Rust programming language”, “search …” and “look up …”

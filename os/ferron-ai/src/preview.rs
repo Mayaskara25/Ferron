@@ -1,10 +1,8 @@
 //! Local FunctionGemma pilot. Only explicit native phrases may reach execution.
 use ferron_ai::{Action, Desktop, Mode, Result, dispatch};
 use serde_json::{Value, json};
-use std::io::Write;
-use std::process::{Command, Stdio};
 
-// Rendered with the adapter's developer message and tool declarations. Ollama adds BOS.
+// Rendered with the adapter's developer message and tool declarations. llama.cpp adds BOS.
 const TEMPLATE: &str = include_str!("prompt-v2.txt");
 
 fn guard(text: &str) -> Result<bool> {
@@ -77,44 +75,19 @@ fn infer(text: &str, state: String) -> Result<Action> {
         state.replace('<', "\\u003c").replace('>', "\\u003e"),
         text.trim()
     );
-    let body = json!({"model":crate::config::AETHER,"raw":true,"stream":false,"keep_alive":"60s",
- "prompt":TEMPLATE.replace("USER_CONTENT",&input),
- "options":{"temperature":0,"num_ctx":2048,"num_predict":48,"stop":["<end_function_call>"]}});
-    let mut child = Command::new("curl")
-        .args([
-            "-q",
-            "--noproxy",
-            "*",
-            "-sS",
-            "--max-time",
-            "30",
-            "-H",
-            "Content-Type: application/json",
-            "--data-binary",
-            "@-",
-            "http://127.0.0.1:11434/api/generate",
-        ])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .map_err(|e| e.to_string())?;
-    let sent = child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(body.to_string().as_bytes());
-    let output = child.wait_with_output().map_err(|e| e.to_string())?;
-    if !output.status.success() || sent.is_err() {
-        return Err("Local Ollama request failed".into());
-    }
-    let reply: Value = serde_json::from_slice(&output.stdout).map_err(|e| e.to_string())?;
-    if let Some(error) = reply["error"].as_str() {
-        return Err(error.into());
-    }
-    if reply["done_reason"] != "stop" {
+    let reply = crate::llama::post(
+        "completion",
+        json!({
+            "model":crate::config::AETHER,
+            "prompt":TEMPLATE.replace("USER_CONTENT",&input),
+            "stream":false,"temperature":0,"n_predict":48,
+            "stop":["<end_function_call>"],"special":true,"cache_prompt":true
+        }),
+    )?;
+    if reply["stop_type"] != "word" || reply["truncated"] == true {
         return Err("Incomplete model response".into());
     }
-    decode(reply["response"].as_str().unwrap_or_default())
+    decode(reply["content"].as_str().unwrap_or_default())
 }
 
 fn shortlist(ws: &mut Vec<ferron_ai::Target>, text: &str) {

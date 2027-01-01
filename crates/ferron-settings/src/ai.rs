@@ -46,6 +46,10 @@ fn poll<T>(pending: &mut Option<Job<T>>) -> Option<Result<T, &'static str>> {
     Some(result)
 }
 fn models() -> Result<Vec<String>, &'static str> {
+    let socket = std::path::PathBuf::from(
+        std::env::var_os("XDG_RUNTIME_DIR").ok_or("No user runtime directory.")?,
+    )
+    .join("ferron-llama/server.sock");
     let out = Command::new("curl")
         .args([
             "-q",
@@ -54,17 +58,19 @@ fn models() -> Result<Vec<String>, &'static str> {
             "-fsS",
             "--max-time",
             "4",
-            "http://127.0.0.1:11434/api/tags",
+            "--unix-socket",
         ])
+        .arg(socket)
+        .arg("http://localhost/v1/models?reload=true")
         .output()
         .map_err(|_| "Unable to run curl.")?;
     let data: serde_json::Value = serde_json::from_slice(&out.stdout)
-        .map_err(|_| "Start Ollama and refresh the model list.")?;
-    let mut names: Vec<_> = data["models"]
+        .map_err(|_| "Start ferron-llama.service and refresh the model list.")?;
+    let mut names: Vec<_> = data["data"]
         .as_array()
         .ok_or("Invalid model list.")?
         .iter()
-        .filter_map(|v| v["name"].as_str().map(str::to_owned))
+        .filter_map(|v| v["id"].as_str().map(str::to_owned))
         .collect();
     names.sort();
     names.dedup();
@@ -273,11 +279,11 @@ impl Ai {
                 ui.heading("Computer control").text_size(16).w_fill();
                 ui.text("Aether");
             });
-            ui.text("FunctionGemma 270M handles desktop actions locally.")
+            ui.text("FunctionGemma 270M handles desktop actions locally with llama.cpp.")
                 .muted()
                 .text_sm();
             if self.lookup.is_none() && !self.models.iter().any(|s| s == AETHER) {
-                ui.text("Aether is unavailable in Ollama.")
+                ui.text("Aether is unavailable in llama.cpp.")
                     .muted()
                     .text_sm();
             }

@@ -1,0 +1,18 @@
+[Unit]
+Description=Ferron local inference (llama.cpp)
+StopWhenUnneeded=yes
+
+[Service]
+Type=exec
+RuntimeDirectory=ferron-inference
+RuntimeDirectoryMode=0700
+UMask=0077
+PrivateNetwork=yes
+NoNewPrivileges=yes
+Environment=FERRON_GPU_LAYERS=8
+EnvironmentFile=-%h/.config/ferron/llama.env
+ExecStart=%h/.local/lib/ferron/llama/llama-server --host %t/ferron-inference/backend.sock --models-dir %h/.local/share/ferron/ai/models --models-max 1 --no-webui --sleep-idle-seconds 60 -c 2048 -np 1 -t 4 -ngl ${FERRON_GPU_LAYERS} --no-warmup --log-disable
+Restart=on-failure
+RestartSec=5
+
+ExecStartPost=/usr/bin/bash -ec 'for i in {1..100}; do if test -S "%t/ferron-inference/backend.sock"; then exit 0; fi; sleep 0.05; done; exit 1'

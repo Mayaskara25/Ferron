@@ -1,0 +1,8 @@
+[Unit]
+Description=Ferron on-demand llama.cpp bridge
+Requires=ferron-llama.service
+After=ferron-llama.service
+
+[Service]
+ExecStart=/usr/lib/systemd/systemd-socket-proxyd --exit-idle-time=60s %t/ferron-inference/backend.sock
+NoNewPrivileges=yes

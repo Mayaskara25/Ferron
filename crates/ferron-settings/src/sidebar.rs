@@ -78,7 +78,7 @@ fn matches_search(page: Page, label: &str, query: &str) -> bool {
     }
 
     let aliases: &[&str] = match page {
-        Page::Ai => &["aether", "reasoning", "ollama", "api", "models"],
+        Page::Ai => &["aether", "reasoning", "llama.cpp", "gguf", "api", "models"],
         Page::Users => &[
             "user",
             "account",

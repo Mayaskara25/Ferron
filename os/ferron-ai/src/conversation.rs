@@ -30,7 +30,7 @@ pub fn description() -> Result<String, String> {
     let reasoning = if cfg.custom {
         format!("{} via Custom API", cfg.model)
     } else {
-        format!("{} locally", cfg.local)
+        format!("{} locally via llama.cpp", cfg.local)
     };
     Ok(format!(
         "Aether handles desktop commands locally. Questions use {reasoning}."
@@ -42,23 +42,14 @@ pub fn local(messages: Value) -> Result<String, String> {
 }
 
 fn local_model(model: &str, messages: Value) -> Result<String, String> {
-    let client = Client::builder()
-        .no_proxy()
-        .redirect(Policy::none())
-        .timeout(Duration::from_secs(30))
-        .build()
-        .map_err(|_| "Cannot initialize local chat.")?;
-    let response=client.post("http://127.0.0.1:11434/api/chat")
-        .json(&json!({"model":model,"think":false,"stream":false,"keep_alive":"60s","messages":messages,"options":{"temperature":0.2,"num_ctx":2048,"num_predict":180}}))
-        .send().map_err(|_|"I couldn't reach local Ollama. Desktop commands still work.")?;
-    if !response.status().is_success() {
-        return Err(format!(
-            "Local chat returned {}. Check that {model} is installed.",
-            response.status()
-        ));
-    }
-    let body: Value = response.json().map_err(|_| "Invalid local response.")?;
-    body["message"]["content"]
+    let body = crate::llama::post(
+        "v1/chat/completions",
+        json!({
+            "model":model,"stream":false,"messages":messages,"temperature":0.2,
+            "max_tokens":180,"chat_template_kwargs":{"enable_thinking":false}
+        }),
+    )?;
+    body["choices"][0]["message"]["content"]
         .as_str()
         .map(str::trim)
         .filter(|s| !s.is_empty())

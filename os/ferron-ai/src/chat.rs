@@ -32,6 +32,32 @@ fn matches_app(app: &str, w: &Target) -> bool {
         .is_some_and(|v| v.eq_ignore_ascii_case(id) || v.eq_ignore_ascii_case(alias))
 }
 
+fn named_focus(name: &str, windows: &[Target]) -> Result<Action> {
+    let name = match name {
+        "brave" => "brave-browser",
+        "chrome" => "google-chrome",
+        "vs code" | "visual studio code" => "vscode",
+        other => other,
+    };
+    let id = name.trim_start_matches('#').parse::<u64>().ok();
+    let ids: Vec<_> = windows
+        .iter()
+        .filter(|w| Some(w.id) == id || matches_app(name, w))
+        .map(|w| w.id)
+        .collect();
+    match ids.as_slice() {
+        [id] => Ok(Action::Focus { id: *id }),
+        [] => Err("No matching window. Ask “What apps are open?” to see window IDs.".into()),
+        _ => Err(format!(
+            "Which window? {}",
+            ids.iter()
+                .map(|id| format!("focus #{id}"))
+                .collect::<Vec<_>>()
+                .join(" or ")
+        )),
+    }
+}
+
 fn follow_up(text: &str, last: Option<u64>) -> Result<Option<Action>> {
     let command = match text {
         "make it fullscreen" | "make it full screen" => "fullscreen it",
@@ -217,9 +243,15 @@ impl Chat {
             .to_lowercase()
             .replace('’', "'");
         let cmd = normalized.trim_end_matches(['.', '!']);
-        match cmd.trim_end_matches('?') {
+        let greeting = cmd
+            .split_once(' ')
+            .filter(|(first, _)| {
+                matches!(first.trim_end_matches(','), "helo" | "hello" | "hi" | "hey")
+            })
+            .map_or(cmd, |(_, rest)| rest);
+        match greeting.trim_end_matches('?') {
             "help" => return Ok(HELP.into()),
-            "hi" | "hey" | "hello" | "hi ferron" | "hello ferron" => {
+            "hi" | "hey" | "hello" | "helo" | "hi ferron" | "hello ferron" => {
                 return Ok("Hi! What can I help you with?".into());
             }
             "how are you" => return Ok("I'm ready to help. What would you like to do?".into()),
@@ -271,7 +303,7 @@ impl Chat {
         if let Some(("pen" | "oen" | "opne", name)) = cmd.split_once(' ') {
             return Ok(format!("Did you mean “open {name}”?"));
         }
-        if conversational(cmd) {
+        if conversational(greeting) {
             return self.conversation.ask(text);
         }
         if legacy {
@@ -291,6 +323,8 @@ impl Chat {
         };
         let action = if let Some(a) = follow_up(phrase, self.last)? {
             a
+        } else if let Some(name) = phrase.strip_prefix("focus ") {
+            named_focus(name, &d.windows()?)?
         } else if let Some(a) = preview::native(d, phrase)? {
             a
         } else {
@@ -459,6 +493,7 @@ mod tests {
         let mut desktop = Ferron::default();
         for (input, expected) in [
             ("Hi!", "Hi!"),
+            ("helo what is your name", "I'm Aether"),
             ("how are you?", "I'm ready"),
             ("oen firefox", "Did you mean"),
             ("what can you do?", "I can open apps"),
@@ -472,6 +507,30 @@ mod tests {
                     .starts_with(expected)
             );
         }
+    }
+    #[test]
+    fn focus_requires_unique_match() {
+        let brave = |id| Target {
+            id,
+            app_id: Some("brave-browser".into()),
+            title: None,
+            workspace: None,
+            focused: false,
+            minimized: false,
+            floating: false,
+            column: None,
+        };
+        assert_eq!(
+            named_focus("brave", &[brave(3)]).unwrap(),
+            Action::Focus { id: 3 }
+        );
+        let windows = [brave(3), brave(48)];
+        assert!(named_focus("brave", &windows).is_err());
+        assert_eq!(
+            named_focus("#48", &windows).unwrap(),
+            Action::Focus { id: 48 }
+        );
+        assert!(named_focus("chrome", &windows).is_err());
     }
     #[test]
     fn pronouns_require_previous_target() {

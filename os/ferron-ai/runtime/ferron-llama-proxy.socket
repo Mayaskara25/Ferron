@@ -1,0 +1,11 @@
+[Unit]
+Description=Ferron private inference socket
+
+[Socket]
+ListenStream=%t/ferron-llama/server.sock
+DirectoryMode=0700
+SocketMode=0600
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target
