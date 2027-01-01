@@ -65,7 +65,7 @@ export default function Introduction() {
         <p>
           Ferron OS combines this desktop with Arch Linux so we can integrate boot,
           device setup and the first desktop session. The live preview currently
-          includes a disk layout preview and ends at account setup.
+          includes custom disk layouts, personalization and a final review.
         </p>
         <div className="flex flex-wrap gap-3">
           <Link

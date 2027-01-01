@@ -11,7 +11,10 @@ pub(in crate::wayland) enum Event {
     Level(f32),
     Transcribing,
     /// What was heard so far.
-    Partial(String),
+    /// `true` when nothing was said since.
+    Partial(String, bool),
+    /// The answer can be heard now.
+    Playing,
     Text(String),
     Error(String),
     /// The program ended.
@@ -23,11 +26,13 @@ fn parse(line: &str) -> Option<Event> {
     if let Some(level) = value["level"].as_f64() {
         return Some(Event::Level(level as f32));
     }
-    for (name, event) in [
-        ("partial", Event::Partial as fn(String) -> Event),
-        ("text", Event::Text),
-        ("error", Event::Error),
-    ] {
+    if let Some(text) = value["partial"].as_str() {
+        return Some(Event::Partial(text.to_owned(), value["pause"] == true));
+    }
+    if value["speaking"] == true {
+        return Some(Event::Playing);
+    }
+    for (name, event) in [("text", Event::Text as fn(String) -> Event), ("error", Event::Error)] {
         if let Some(text) = value[name].as_str() {
             return Some(event(text.to_owned()));
         }
@@ -46,6 +51,8 @@ pub(super) struct Voice {
     next: u64,
     listening: Option<Program>,
     speaking: Option<Program>,
+    /// Whether the answer is audible, not just being prepared.
+    playing: bool,
     pub mic: bool,
     pub muted: bool,
     pub transcribing: bool,
@@ -59,6 +66,7 @@ impl Voice {
             next: 0,
             listening: None,
             speaking: None,
+            playing: false,
             // The microphone always starts off after login.
             mic: false,
             muted: crate::dynamic_island::muted(),
@@ -108,7 +116,7 @@ impl Voice {
     }
 
     pub fn speak(&mut self, text: &str) {
-        self.speaking = None;
+        self.stop_speaking();
         if self.muted || text.trim().is_empty() {
             return;
         }
@@ -135,7 +143,15 @@ impl Voice {
         self.level = 0.;
     }
 
+    /// Ends the sentence unless more words follow.
+    pub fn command_complete(&mut self) {
+        if let Some(program) = self.listening.as_mut() {
+            let _ = program.input.write_all(b"complete\n");
+        }
+    }
+
     pub fn stop_speaking(&mut self) {
+        self.playing = false;
         self.speaking = None;
     }
 
@@ -143,8 +159,12 @@ impl Voice {
         self.listening.is_some()
     }
 
-    pub fn speaking(&self) -> bool {
-        self.speaking.is_some()
+    pub fn playing(&self) -> bool {
+        self.playing
+    }
+
+    pub fn from_speech(&self, id: u64) -> bool {
+        self.speaking.as_ref().is_some_and(|p| p.id == id)
     }
 
     /// Returns the event if it came from a program that is still wanted.
@@ -171,7 +191,8 @@ impl Voice {
                     self.stop_listening();
                 }
             }
-            Event::Partial(_) | Event::Text(_) => {}
+            Event::Playing => self.playing = true,
+            Event::Partial(..) | Event::Text(_) => {}
         }
         Some(event)
     }
@@ -185,10 +206,12 @@ mod tests {
     fn reads_events() {
         assert_eq!(parse(r#"{"level":0.5}"#), Some(Event::Level(0.5)));
         assert_eq!(parse(r#"{"transcribing":true}"#), Some(Event::Transcribing));
-        assert_eq!(parse(r#"{"partial":"open"}"#), Some(Event::Partial("open".into())));
+        assert_eq!(parse(r#"{"partial":"open"}"#), Some(Event::Partial("open".into(), false)));
+        assert_eq!(parse(r#"{"partial":"a","pause":true}"#), Some(Event::Partial("a".into(), true)));
+        assert_eq!(parse(r#"{"speaking":true}"#), Some(Event::Playing));
         assert_eq!(parse(r#"{"text":"open firefox"}"#), Some(Event::Text("open firefox".into())));
         assert_eq!(parse(r#"{"after":3,"error":"No"}"#), Some(Event::Error("No".into())));
-        for other in [r#"{"done":true}"#, r#"{"speaking":true}"#, "help text", ""] {
+        for other in [r#"{"done":true}"#, "help text", ""] {
             assert_eq!(parse(other), None);
         }
     }
@@ -199,7 +222,7 @@ mod tests {
         let mut voice = Voice::new(tx);
         voice.muted = true;
         voice.speak("Hello");
-        assert!(!voice.speaking() && voice.next == 0, "muted answers must not start a program");
+        assert!(voice.speaking.is_none() && voice.next == 0, "muted answers must not start a program");
         // Late results of a stopped program are dropped.
         voice.next = 4;
         assert_eq!(voice.accept(3, Event::Text("late".into())), None);

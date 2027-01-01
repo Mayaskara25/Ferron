@@ -27,7 +27,7 @@ const LINE: f32 = 20.;
 const MIC: f32 = 74.;
 const VOLUME: f32 = 34.;
 /// A typed command counts as finished after this pause.
-const IDLE: Duration = Duration::from_millis(1500);
+const IDLE: Duration = Duration::from_millis(900);
 const BUTTON: f32 = 16.;
 const INPUT_RIGHT: f32 = MIC + BUTTON + 10.;
 const MIC_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="8.5" y="2.5" width="7" height="12" rx="3.5"/><path d="M5 11.5a7 7 0 0 0 14 0M12 18.5v3"/></svg>"#;
@@ -287,7 +287,7 @@ pub(super) fn install(
             {
                 app.island_ai.busy = false;
                 if let Some(island) = app.island.as_mut() {
-                    if !island.closing {
+                    if !island.closing && island.power.is_none() {
                         app.island_ai.voice.speak(&reply);
                     }
                     island.question.clear();
@@ -310,23 +310,70 @@ pub(super) fn install(
                 return;
             }
         };
-        let mut buf = [0; 16];
+        let mut buf = [0; 32];
         while let Ok(n) = socket.recv(&mut buf) {
-            if &buf[..n] == b"toggle" && tx.send(()).is_err() {
+            let request = match &buf[..n] {
+                b"toggle" => None,
+                b"confirm-shutdown" => Some(Power::Shutdown),
+                b"confirm-reboot" => Some(Power::Reboot),
+                _ => continue,
+            };
+            if tx.send(request).is_err() {
                 return;
             }
         }
     });
     handle
         .insert_source(rx, |event, _, app| {
-            if let ChannelEvent::Msg(()) = event {
-                app.toggle_island(None);
+            if let ChannelEvent::Msg(request) = event {
+                if let Some(power) = request {
+                    if app.island.as_ref().is_some_and(|i| i.power.is_some()) { return; }
+                    app.show_island(None, true);
+                    app.island_ai.voice.stop_listening();
+                    app.island_ai.voice.stop_speaking();
+                    if let Some(i) = app.island.as_mut() {
+                        i.power = Some((power, Instant::now()));
+                        i.held = None;
+                        i.input = Input::default();
+                    }
+                } else {
+                    app.toggle_island(None);
+                }
             }
         })
         .expect("register island shortcut");
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Power { Shutdown, Reboot }
+
+impl Power {
+    fn label(self) -> &'static str {
+        match self { Self::Shutdown => "Shut Down", Self::Reboot => "Restart" }
+    }
+    fn confirm(self) {
+        let action = match self { Self::Shutdown => "poweroff", Self::Reboot => "reboot" };
+        thread::spawn(move || {
+            if !Command::new("/usr/bin/systemctl").arg(action).status().is_ok_and(|s| s.success()) {
+                eprintln!("Ferron: system refused {action}");
+            }
+        });
+    }
+}
+
+const POWER_TIMEOUT: Duration = Duration::from_secs(20);
+
+fn power_click(x: f64, y: f64, elapsed: Duration) -> Option<bool> {
+    if !(76.0..112.0).contains(&y) || elapsed >= POWER_TIMEOUT { return None; }
+    if (58.0..272.0).contains(&x) { return Some(false); }
+    if (288.0..502.0).contains(&x) && elapsed >= Duration::from_millis(600) {
+        return Some(true);
+    }
+    None
+}
+
 pub(super) struct Island {
+    power: Option<(Power, Instant)>,
     pub layer: LayerSurface,
     viewport: Option<WpViewport>,
     frac_scale: Option<WpFractionalScaleV1>,
@@ -353,6 +400,8 @@ pub(super) struct Island {
     checked: (String, Instant),
     /// Whether the text was checked again after a pause.
     idle: bool,
+    /// The speaker paused after the live text.
+    pause: bool,
     /// Enter was pressed while still listening.
     send: bool,
     hover: Option<Button>,
@@ -423,6 +472,7 @@ impl Island {
         if self.closing {
             return self.rest;
         }
+        if self.power.is_some() { return (OPEN_WIDTH, 132.); }
         let lines = self.wrapped.as_ref().map_or(0, Vec::len).min(MAX_LINES);
         let answer = if lines == 0 { 0. } else { lines as f32 * LINE + 18. };
         (OPEN_WIDTH, INPUT_HEIGHT + answer)
@@ -467,6 +517,7 @@ impl ShellApp {
 
     fn close_island(&mut self) {
         if let Some(island) = self.island.as_mut() {
+            island.power = None;
             island.closing = true;
             island.focus(false);
         }
@@ -476,7 +527,12 @@ impl ShellApp {
     }
 
     fn open_island(&mut self, output: Option<&wl_output::WlOutput>) {
+        self.show_island(output, false);
+    }
+
+    fn show_island(&mut self, output: Option<&wl_output::WlOutput>, power: bool) {
         let rest = match self.ai {
+            Placement::Hidden if power => (REST.0, 0.),
             Placement::Hidden => return,
             Placement::Island => REST,
             // Without a resting island it slides out of the screen edge.
@@ -512,6 +568,7 @@ impl ShellApp {
         // Settings can change it while the island is closed.
         self.island_ai.voice.muted = crate::dynamic_island::muted();
         let mut island = Island {
+            power: None,
             layer,
             viewport,
             frac_scale,
@@ -533,6 +590,7 @@ impl ShellApp {
             notice: None,
             checked: (String::new(), Instant::now()),
             idle: true,
+            pause: false,
             send: false,
             hover: None,
             modifiers: Modifiers::default(),
@@ -549,6 +607,7 @@ impl ShellApp {
         };
         match event.keysym {
             Keysym::Escape => self.close_island(),
+            _ if island.power.is_some() => return true,
             Keysym::Return | Keysym::KP_Enter => self.submit_island(),
             Keysym::Up => island.scroll(-1),
             Keysym::Down => island.scroll(1),
@@ -582,7 +641,7 @@ impl ShellApp {
     fn submit_island(&mut self) {
         let Some(island) = self.island.as_mut() else { return };
         let text = island.input.text.trim().to_owned();
-        if self.island_ai.busy {
+        if self.island_ai.busy || island.power.is_some() {
             return;
         }
         if text.is_empty() || island.input.heard.is_some() && self.island_ai.voice.listening() {
@@ -617,6 +676,15 @@ impl ShellApp {
         else {
             return false;
         };
+        if let Some((power, start)) = island.power {
+            if matches!(event.kind, PointerEventKind::Press { button: BTN_LEFT, .. })
+                && let Some(approved) = power_click(event.position.0, event.position.1, start.elapsed())
+            {
+                self.close_island();
+                if approved { power.confirm(); }
+            }
+            return true;
+        }
         match &event.kind {
             PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } => {
                 island.hover = button_at(event.position.0, event.position.1);
@@ -665,10 +733,22 @@ impl ShellApp {
     }
 
     fn island_voice(&mut self, id: u64, event: Event) {
+        let spoken_answer = self.island_ai.voice.from_speech(id);
         let Some(event) = self.island_ai.voice.accept(id, event) else { return };
-        let Some(island) = self.island.as_mut().filter(|i| !i.closing) else { return };
+        let Some(island) = self.island.as_mut().filter(|i| !i.closing && i.power.is_none()) else { return };
         match event {
-            Event::Partial(text) => island.input.dictate(&text),
+            Event::Partial(text, pause) => {
+                island.input.dictate(&text);
+                island.pause = pause;
+            }
+            Event::Playing => {
+                if island.input.heard.is_some() {
+                    // The next command is more important than the last answer.
+                    self.island_ai.voice.stop_speaking();
+                } else {
+                    self.island_ai.voice.stop_listening();
+                }
+            }
             Event::Text(text) => {
                 island.input.dictate(&text);
                 // Never send a half-written question on its own.
@@ -681,7 +761,7 @@ impl ShellApp {
             }
             Event::Error(error) => {
                 // Turn the microphone off instead of failing again and again.
-                if !self.island_ai.voice.speaking() {
+                if !spoken_answer {
                     self.island_ai.voice.mic = false;
                 }
                 island.input.heard = None;
@@ -699,9 +779,11 @@ impl ShellApp {
         let idle = if island.checked.0 != *text {
             island.checked = (text.clone(), Instant::now());
             island.idle = text.trim().is_empty();
-            false
+            std::mem::take(&mut island.pause)
+        } else if std::mem::take(&mut island.pause) {
+            true
         } else if !island.idle && island.input.heard.is_none() && island.checked.1.elapsed() >= IDLE {
-            // Speech has its own end. Typed commands end with a pause.
+            // Typed commands end with a pause. The microphone reports its own.
             island.idle = true;
             true
         } else {
@@ -719,19 +801,26 @@ impl ShellApp {
             island.scroll = 0;
         }
         // Everything was understood and nothing was typed since, so Enter is not needed.
-        if complete && island.input.text == text && island.input.heard.is_none() {
-            self.submit_island();
+        if complete && island.input.text == text {
+            if island.input.heard.is_some() && self.island_ai.voice.listening() {
+                self.island_ai.voice.command_complete();
+            } else {
+                self.submit_island();
+            }
         }
     }
 
     /// Draws the next frame. The compositor paces it with frame callbacks.
     pub(super) fn paint_island(&mut self) -> Option<Duration> {
-        self.check_island();
+        if self.island.as_ref().and_then(|i| i.power).is_some_and(|(_, t)| t.elapsed() >= POWER_TIMEOUT) {
+            self.close_island();
+        }
+        if self.island.as_ref().is_some_and(|i| i.power.is_none()) { self.check_island(); }
         let island = self.island.as_mut()?;
         let now = Instant::now();
         let voice = &mut self.island_ai.voice;
         // Listen only while the island is open, and never to Ferron's own voice.
-        if voice.mic && !island.closing && !self.island_ai.busy && !voice.speaking() {
+        if voice.mic && island.power.is_none() && !island.closing && !self.island_ai.busy && !voice.playing() {
             voice.listen();
         }
         if let Some((event, at)) = island.held.take() {
@@ -770,7 +859,7 @@ impl ShellApp {
         for (value, button) in view.hover.iter_mut().zip([Button::Mic, Button::Volume]) {
             ease(value, f32::from(island.hover == Some(button)), 16.);
         }
-        if voice.speaking() {
+        if voice.playing() {
             // The blob talks along with the answer.
             let beat = (view.phase * 7.).sin() * (view.phase * 3.1).sin();
             view.energy = view.energy.max(0.35 + 0.35 * beat.abs());
@@ -816,20 +905,24 @@ impl ShellApp {
         };
         let mut cv = Canvas::with_scale(pixels, pw, ph, scale as f32);
         cv.clear(Color::TRANSPARENT);
-        draw(
-            &mut cv,
-            &mut self.fonts,
-            view,
-            &island.input,
-            island.wrapped.as_deref().unwrap_or_default(),
-            island.scroll,
-            island.focused,
-            &hint,
-            [voice.mic, !voice.muted],
-            &mut self.svgs,
-            scale as f32,
-            dt,
-        );
+        if let Some((power,start)) = island.power {
+            draw_power(&mut cv, &mut self.fonts, view, power, start.elapsed(), scale as f32);
+        } else {
+            draw(
+                &mut cv,
+                &mut self.fonts,
+                view,
+                &island.input,
+                island.wrapped.as_deref().unwrap_or_default(),
+                island.scroll,
+                island.focused,
+                &hint,
+                [voice.mic, !voice.muted],
+                &mut self.svgs,
+                scale as f32,
+                dt,
+            );
+        }
 
         let surf = island.layer.wl_surface();
         if let Some(viewport) = &island.viewport {
@@ -915,6 +1008,26 @@ fn shorten(fonts: &mut Fonts, text: &str, px: u16, width: i32) -> String {
 fn smooth(from: f32, to: f32, value: f32) -> f32 {
     let t = ((value - from) / (to - from)).clamp(0., 1.);
     t * t * (3. - 2. * t)
+}
+
+fn draw_power(cv: &mut Canvas<'_>, fonts: &mut Fonts, view: &View, power: Power, elapsed: Duration, s: f32) {
+    let h = view.height.value;
+    body(cv, WIDTH as f32 * s / 2., view.width.value * s, h * s, 25. * s);
+    if h < 114. || view.width.value < 485. { return; }
+    let at = |n: f32| (n*s).round() as i32;
+    let mut text = |cv: &mut Canvas<'_>, x: f32, y: f32, size: f32, label: &str, color| {
+        let px = at(size) as u16;
+        let left = at(x) - fonts.measure(px, label).0/2;
+        fonts.draw(cv, left, at(y), px, color, label);
+    };
+    let white = Color::rgba(255,255,255,255);
+    text(cv, 280., 30., 18., &format!("{} this computer?", power.label()), white);
+    let left = POWER_TIMEOUT.as_secs().saturating_sub(elapsed.as_secs());
+    text(cv, 280., 54., 14., &format!("Save your work first. Cancels in {left}s."), Color::rgba(185,185,194,255));
+    for (x, label, color) in [(58., "Cancel", Color::rgba(54,54,60,255)), (288., power.label(), Color::rgba(205,48,57,255))] {
+        cv.fill_rounded_rect(Rect::new(at(x), at(76.), at(214.), at(36.)), 18.*s, color);
+        text(cv, x+107., 99., 15., label, white);
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1194,6 +1307,14 @@ mod tests {
         }
     }
 
+    #[test]
+    fn power_needs_explicit_timely_click() {
+        assert_eq!(power_click(400., 90., Duration::ZERO), None);
+        assert_eq!(power_click(400., 90., POWER_TIMEOUT), None);
+        assert_eq!(power_click(400., 30., Duration::from_secs(1)), None);
+        assert_eq!(power_click(160., 90., Duration::from_secs(1)), Some(false));
+        assert_eq!(power_click(400., 90., Duration::from_secs(1)), Some(true));
+    }
     #[test]
     fn buttons_have_their_own_targets() {
         let right = (WIDTH as f32 + OPEN_WIDTH) as f64 / 2.;

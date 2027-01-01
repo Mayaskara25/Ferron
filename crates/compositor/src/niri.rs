@@ -292,6 +292,7 @@ pub struct Ferron {
     /// Libinput guarantees that the lid switch starts in open state, and if it was closed during
     /// startup, libinput will immediately send a closed event.
     pub is_lid_closed: bool,
+    pub wake_watch: crate::utils::WakeWatch,
     pub(crate) agent_displays_off: bool,
 
     /// Runtime toggle for touchpad disabled state (combined with config.touchpad.off).
@@ -832,6 +833,9 @@ impl State {
 
     pub fn refresh_and_flush_clients(&mut self) {
         let _span = tracy_client::span!("State::refresh_and_flush_clients");
+
+        // Remember when the computer woke up, also if no key is pressed.
+        self.ferron.wake_watch.just_woke();
 
         self.refresh();
 
@@ -2908,6 +2912,7 @@ impl Ferron {
             blocker_cleared_rx,
             monitors_active: true,
             is_lid_closed: false,
+            wake_watch: Default::default(),
             agent_displays_off: false,
             touchpad_disabled_by_toggle: false,
 

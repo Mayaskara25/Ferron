@@ -1,3 +1,4 @@
+mod browser;
 mod chat;
 mod config;
 mod conversation;

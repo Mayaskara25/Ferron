@@ -1,4 +1,6 @@
 //! Session-only command chat. Replies describe observable desktop state.
+#[path = "operations.rs"]
+mod operations;
 use crate::{
     desktop_commands::{self, CommandKind},
     live::{self, Command, Open},
@@ -30,6 +32,28 @@ impl Started {
         let before = d.windows()?.iter().map(|w| w.id).collect();
         dispatch(d, Action::Open { app: app.into() }, EXECUTE)?;
         Ok(Self { key: app.into(), before, at: Instant::now(), tab: None, reply: String::new() })
+    }
+
+    fn copy(&self) -> Self {
+        Self {
+            key: self.key.clone(),
+            before: self.before.clone(),
+            at: self.at,
+            tab: self.tab,
+            reply: self.reply.clone(),
+        }
+    }
+
+    fn wait(&self, d: &mut impl Desktop, limit: Duration) -> Result<Option<u64>> {
+        loop {
+            if let Some(window) = self.window(d, true)? {
+                return Ok(Some(window.id));
+            }
+            if self.at.elapsed() >= limit {
+                return Ok(None);
+            }
+            std::thread::sleep(Duration::from_millis(60));
+        }
     }
 
     /// The window that belongs to this launch. Some apps only focus the one they have.
@@ -70,6 +94,8 @@ fn tab_name(asked: u8, got: u8) -> String {
 #[derive(Default)]
 struct Chat {
     started: Vec<Started>,
+    /// The newest launch. Its window is looked up when "it" is used.
+    recent: Option<Started>,
     name: Option<String>,
     last: Option<u64>,
     pending_scan: Option<((crate::config::Config, bool), String)>,
@@ -306,6 +332,7 @@ impl Chat {
     /// Runs the commands that are already clear in an unfinished text.
     fn live(&mut self, d: &mut impl Desktop, text: &str, idle: bool) -> Result<Live> {
         let mut live = Live::default();
+        if operations::defer(text) { return Ok(live); }
         let clauses = live::clauses(text);
         if clauses.is_empty() || self.pending_scan.is_some() {
             self.started.clear();
@@ -377,6 +404,14 @@ impl Chat {
         Ok(live)
     }
 
+    /// Finds the window that "it" means.
+    fn find_last(&mut self, d: &mut impl Desktop) -> Result<()> {
+        if let Some(recent) = self.recent.take() {
+            self.last = recent.wait(d, Duration::from_secs(5))?;
+        }
+        Ok(())
+    }
+
     /// Waits for the window of a launched app and moves it if asked.
     fn opened(
         &mut self,
@@ -387,25 +422,21 @@ impl Chat {
         started: &Started,
     ) -> Result<String> {
         debug_assert_eq!(app, started.key);
-        // Large apps need a while, and moving needs their window.
-        let limit = Duration::from_secs(if tab.is_some() { 12 } else { 3 });
-        let window = loop {
-            if let Some(window) = started.window(d, tab.is_some())? {
-                break window;
-            }
-            if started.at.elapsed() >= limit {
-                return Ok(format!("I requested {name}, but couldn't verify its window."));
-            }
-            std::thread::sleep(Duration::from_millis(60));
-        };
-        self.last = Some(window.id);
+        self.last = None;
+        self.recent = None;
         let Some(tab) = tab else {
-            let new = !started.before.contains(&window.id);
-            return Ok(format!("{name} is {}.", if new { "open" } else { "focused" }));
+            // Don't hold up the next command until the app is ready.
+            self.recent = Some(started.copy());
+            return Ok(format!("Opening {name}."));
         };
+        // Large apps need a while, and moving needs their window.
+        let Some(id) = started.wait(d, Duration::from_secs(12))? else {
+            return Ok(format!("I requested {name}, but its window didn't appear in time to move it."));
+        };
+        self.last = Some(id);
         let got = match started.tab {
             Some((asked, got)) if asked == tab => got,
-            _ => move_to(d, window.id, tab)?,
+            _ => move_to(d, id, tab)?,
         };
         Ok(format!("{name} is open in {}.", tab_name(tab, got)))
     }
@@ -414,9 +445,7 @@ impl Chat {
         match command {
             Command::Open(Open { id, name, tab, .. }) => {
                 let started = match self.started.get(i) {
-                    Some(s) if s.key == *id => {
-                        Started { key: id.clone(), before: s.before.clone(), at: s.at, tab: s.tab, reply: String::new() }
-                    }
+                    Some(s) if s.key == *id => s.copy(),
                     _ => Started::launch(d, id)?,
                 };
                 self.opened(d, id, name, *tab, &started)
@@ -427,6 +456,9 @@ impl Chat {
                 Ok(format!("Switched to {}.", tab_name(*tab, got)))
             }
             Command::Move { it, tab } => {
+                if *it {
+                    self.find_last(d)?;
+                }
                 let focused = d.windows()?.iter().find(|w| w.focused).map(|w| w.id);
                 let id = if *it { self.last.or(focused) } else { focused }.ok_or("No focused window.")?;
                 let got = move_to(d, id, *tab)?;
@@ -439,6 +471,11 @@ impl Chat {
 
     /// Answers a finished text. Commands that already ran are not repeated.
     fn answer(&mut self, d: &mut impl Desktop, text: &str) -> Result<String> {
+        if let Some(operation) = operations::parse(text) {
+            self.pending_scan = None;
+            let started = std::mem::take(&mut self.started);
+            return self.operation(d, operation, started);
+        }
         let clauses = live::clauses(text);
         let apps = if clauses.is_empty() || self.pending_scan.is_some() { Vec::new() } else { d.apps()? };
         let first = clauses.first().and_then(|c| live::parse(&apps, c));
@@ -493,6 +530,11 @@ impl Chat {
             ) {
                 return Ok("Scan discarded. Nothing sent.".into());
             }
+        }
+        if let Some(url) = crate::browser::direct(text) {
+            let page=crate::browser::read(url)?;
+            let answer=crate::browser::explain("Explain the content of this page.", &format!("[1] {page}"))?;
+            return Ok(format!("{answer}\n[1] {url}"));
         }
         if let Some(query) = crate::search::query(text) {
             return crate::search::search(query);
@@ -561,6 +603,7 @@ impl Chat {
             "forget" => {
                 self.name = None;
                 self.last = None;
+                self.recent = None;
                 self.conversation = Default::default();
                 return Ok("Cleared this session's conversation and window reference.".into());
             }
@@ -649,6 +692,9 @@ impl Chat {
             "make it fullscreen" | "make it full screen" => "fullscreen it",
             other => other,
         };
+        if phrase.split(' ').any(|word| word == "it") {
+            self.find_last(d)?;
+        }
         let action = if let Some(a) = follow_up(phrase, self.last)? {
             a
         } else if let Some(name) = phrase.strip_prefix("focus ") {
@@ -678,6 +724,7 @@ impl Chat {
             ));
         };
         self.last = None;
+        self.recent = None;
         if let Action::Open { app } = action {
             let name = d
                 .apps()?
@@ -881,7 +928,26 @@ mod tests {
         windows: Vec<Target>,
         events: Vec<String>,
     }
+    #[test]
+    fn monitor_commands_use_real_output_names() {
+        let (mut chat,mut d)=(Chat::default(),Fake::default());
+        chat.answer(&mut d,"open second screen").unwrap();
+        assert!(d.events[0].contains("DP-1"));
+        chat.live(&mut d,"open vscode",false).unwrap();
+        chat.answer(&mut d,"open VS Code on monitor 2").unwrap();
+        assert_eq!(d.events.iter().filter(|s|s.starts_with("open ")).count(),1);
+        assert!(d.events.last().unwrap().contains("DP-1"));
+        chat.answer(&mut d,"move this window to monitor 1").unwrap();
+        assert!(d.events.last().unwrap().contains("eDP-1"));
+        assert!(chat.answer(&mut d,"open Firefox on monitor 3").is_err());
+        assert_eq!(d.windows.len(),1);
+        for input in ["reboot","shut down","go to terminal go to folder aether in terminal and type codex"] {
+            assert_eq!(chat.live(&mut d,input,true).unwrap(),Live::default());
+        }
+    }
+
     impl Desktop for Fake {
+        fn outputs(&mut self) -> Result<Vec<String>> { Ok(vec!["eDP-1".into(),"DP-1".into()]) }
         fn windows(&mut self) -> Result<Vec<Target>> {
             Ok(self.windows.clone())
         }
@@ -969,8 +1035,22 @@ mod tests {
         assert_eq!(d.events, ["open org.mozilla.firefox.desktop", "open vscode.desktop"]);
         assert!(chat.live(&mut d, text, true).unwrap().complete);
         let reply = chat.answer(&mut d, text).unwrap();
-        assert_eq!(reply, "Firefox is open. Visual Studio Code is open. Minimized code.");
+        assert_eq!(reply, "Opening Firefox. Opening Visual Studio Code. Minimized code.");
         assert_eq!(d.events[2..], ["minimize 2"]);
+    }
+
+    #[test]
+    fn apps_named_in_a_row_open_at_once() {
+        let (mut chat, mut d) = (Chat::default(), Fake::default());
+        let start = Instant::now();
+        chat.live(&mut d, "open vscode", false).unwrap();
+        chat.live(&mut d, "open vscode open firefox", false).unwrap();
+        assert_eq!(d.events, ["open vscode.desktop", "open org.mozilla.firefox.desktop"]);
+        // Windows that never appear must not hold up the answer.
+        d.windows.clear();
+        let reply = chat.answer(&mut d, "Open VS Code. Open Firefox.").unwrap();
+        assert_eq!(reply, "Opening Visual Studio Code. Opening Firefox.");
+        assert!(d.events.len() == 2 && start.elapsed() < Duration::from_millis(500));
     }
 
     #[test]
@@ -990,7 +1070,7 @@ mod tests {
         let output = String::from_utf8(output).unwrap();
         let lines: Vec<_> = output.lines().collect();
         assert_eq!(lines[0], r#"{"status":"Opening Visual Studio Code…","complete":false}"#);
-        assert_eq!(lines[1], r#""Visual Studio Code is open.""#);
+        assert_eq!(lines[1], r#""Opening Visual Studio Code.""#);
         assert_eq!(d.events.len(), 1);
     }
 

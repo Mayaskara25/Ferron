@@ -122,13 +122,14 @@ pub fn direction(d: &mut impl Desktop, right: bool, steps: usize) -> Result<(u64
                     && w.column
                         .is_some_and(|c| if right { c > col } else { c < col })
             })
+            && d.outputs()?.len() < 2
         {
             break;
         }
         d.send(if right {
-            Action::FocusColumnRight {}
+            Action::FocusColumnOrMonitorRight {}
         } else {
-            Action::FocusColumnLeft {}
+            Action::FocusColumnOrMonitorLeft {}
         })?;
         ws = wait(d, |ws| ws.iter().any(|w| w.focused && w.id != current.id))?;
         let next = focused(&ws)?;

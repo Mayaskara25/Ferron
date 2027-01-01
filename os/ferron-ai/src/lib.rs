@@ -64,6 +64,7 @@ pub enum Mode {
 
 pub trait Desktop {
     fn windows(&mut self) -> Result<Vec<Target>>;
+    fn outputs(&mut self) -> Result<Vec<String>> { Ok(Vec::new()) }
     fn apps(&mut self) -> Result<Vec<App>>;
     fn send(&mut self, action: Ipc) -> Result<()>;
     fn launch(&mut self, id: &str) -> Result<()>;
@@ -119,6 +120,17 @@ impl Desktop for Ferron {
             mark_active(&mut ws, &workspaces);
         }
         Ok(ws)
+    }
+    fn outputs(&mut self) -> Result<Vec<String>> {
+        let Response::Outputs(outputs) = self.request(Request::Outputs)? else {
+            return Err("Unexpected outputs reply".into());
+        };
+        let mut ordered: Vec<_> = outputs.into_values().filter_map(|o| {
+            let pos = o.logical?;
+            Some((pos.x, pos.y, o.name))
+        }).collect();
+        ordered.sort();
+        Ok(ordered.into_iter().map(|(_, _, name)| name).collect())
     }
     fn apps(&mut self) -> Result<Vec<App>> {
         serde_json::from_slice(&run("ferron-apps", &["--list-applications"])?)

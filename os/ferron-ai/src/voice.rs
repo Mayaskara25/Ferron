@@ -10,6 +10,7 @@ use crate::{
 };
 use serde_json::{Value, json};
 use std::{
+    collections::VecDeque,
     env, fs,
     io::{self, BufRead, Read, Write},
     path::{Path, PathBuf},
@@ -26,6 +27,10 @@ use std::{
 const RATE: usize = 16_000;
 /// 20 ms of audio.
 const FRAME: usize = RATE / 50;
+/// A sentence ends after this many quiet frames.
+const END: usize = 50;
+/// A complete command ends sooner.
+const COMMAND_END: usize = 25;
 const MAX_SPEECH: usize = RATE * 28;
 
 /// Children to stop when the island closes.
@@ -221,7 +226,8 @@ fn recognized(output: &str) -> Option<String> {
 /// Finds where speech starts and ends, so the model only runs on real speech.
 #[derive(Default)]
 struct Detector {
-    floor: Option<f32>,
+    /// The last two seconds. Speech always has short gaps, so the quietest moment is the room.
+    recent: VecDeque<f32>,
     loud: usize,
     quiet: usize,
     speaking: bool,
@@ -236,11 +242,12 @@ enum Heard {
 
 impl Detector {
     fn frame(&mut self, level: f32) -> Heard {
-        let floor = self.floor.get_or_insert(level.min(0.01));
-        // Follow quieter rooms quickly and louder ones slowly.
-        let rate = if level < *floor { 0.2 } else if self.speaking { 0. } else { 0.01 };
-        *floor += (level - *floor) * rate;
-        let threshold = (*floor * 3.).clamp(0.007, 0.08);
+        self.recent.push_back(level);
+        if self.recent.len() > 100 {
+            self.recent.pop_front();
+        }
+        let room = self.recent.iter().copied().fold(f32::MAX, f32::min);
+        let threshold = (room * 2.5).clamp(0.007, 0.25);
         if level > threshold {
             self.loud += 1;
             self.quiet = 0;
@@ -254,7 +261,7 @@ impl Detector {
             self.speaking = true;
         }
         match self.speaking {
-            true if self.quiet >= 55 => Heard::End,
+            true if self.quiet >= END => Heard::End,
             true => Heard::Speech,
             false => Heard::Nothing,
         }
@@ -274,7 +281,15 @@ struct Live {
     sent: usize,
     /// The newest text and how many samples it covers.
     text: Option<(usize, String)>,
+    /// How much audio there was when the text last changed.
+    changed: usize,
     step: usize,
+}
+
+/// Transcripts of the same words can differ in punctuation.
+fn same(a: &str, b: &str) -> bool {
+    let letters = |s: &str| s.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect::<String>();
+    letters(a) == letters(b)
 }
 
 impl Live {
@@ -293,23 +308,33 @@ impl Live {
                 }
             }
         });
-        Self { tx, texts, sent: 0, text: None, step }
+        Self { tx, texts, sent: 0, text: None, changed: 0, step }
     }
 
     /// Sends at every short pause between words, or after a while without one. Skips a turn
     /// while the previous text is still being worked on.
-    fn update(&mut self, samples: &[i16], pause: bool) {
+    /// `spoken` is where the last loud sound ended.
+    fn update(&mut self, samples: &[i16], pause: bool, spoken: usize) {
         let new = samples.len() - self.sent.min(samples.len());
         let due = new >= self.step || pause && new >= RATE * 2 / 5;
         if due && self.tx.try_send(samples.to_vec()).is_ok() {
             self.sent = samples.len();
         }
         if let Some((size, text)) = self.texts.try_iter().last() {
+            if !self.text.as_ref().is_some_and(|(_, old)| same(old, &text)) {
+                self.changed = size;
+            }
             if !text.is_empty() {
-                emit(json!({"partial": text}));
+                // Nothing was said since, so a complete command can run.
+                emit(json!({"partial": text, "pause": size >= spoken}));
             }
             self.text = Some((size, text));
         }
+    }
+
+    /// Whether the microphone hears sounds, but no new words for a while.
+    fn stale(&self) -> bool {
+        self.text.as_ref().is_some_and(|(size, text)| !text.is_empty() && *size >= self.changed + RATE * 6 / 5)
     }
 
     /// Reuses the newest text if nothing was said after it.
@@ -323,17 +348,20 @@ impl Live {
 }
 
 /// Waits for one spoken sentence and prints it. A line on standard input ends it early.
+/// The line `complete` ends it only if no more words follow.
 fn listen(test: bool) -> Result<()> {
     let engine = engine(Kind::Listen, test)?;
     check(Kind::Listen, &engine)?;
     let early = Arc::new(AtomicBool::new(false));
-    let flag = early.clone();
+    let complete = Arc::new(AtomicBool::new(false));
+    let (flag, command) = (early.clone(), complete.clone());
     thread::spawn(move || {
         for line in io::stdin().lock().lines() {
-            if line.is_err() {
-                break;
+            match line.as_deref() {
+                Ok("complete") => command.store(true, Ordering::SeqCst),
+                Ok(_) => flag.store(true, Ordering::SeqCst),
+                Err(_) => break,
             }
-            flag.store(true, Ordering::SeqCst);
         }
         stop()
     });
@@ -373,11 +401,19 @@ fn listen(test: bool) -> Result<()> {
         } else {
             if detector.quiet == 0 {
                 spoken = samples.len();
+                complete.store(false, Ordering::SeqCst);
             }
             // A quarter of a second of silence.
-            live.update(&samples, (12..18).contains(&detector.quiet));
+            live.update(&samples, (12..18).contains(&detector.quiet), spoken);
         }
-        let asked = early.swap(false, Ordering::SeqCst) && heard == Heard::Speech;
+        let asked = heard == Heard::Speech
+            && (early.swap(false, Ordering::SeqCst)
+                || complete.load(Ordering::SeqCst) && detector.quiet >= COMMAND_END);
+        if heard == Heard::Speech && live.stale() {
+            // Only noise is left. The newest text has every word.
+            spoken = 0;
+            break;
+        }
         if heard == Heard::End || asked || samples.len() >= MAX_SPEECH {
             break;
         }
@@ -609,7 +645,25 @@ mod tests {
             heard.extend((0..frames).map(|_| d.frame(level)));
         }
         let end = heard.iter().position(|h| *h == Heard::End).unwrap();
-        assert!((40 + 25 + 40 + 50..).contains(&end));
+        assert_eq!(end, 40 + 25 + 40 + END - 1);
+    }
+
+    #[test]
+    fn hears_the_end_of_a_sentence_in_a_noisy_room() {
+        // Noise before and after is the same. A fan can also start during the sentence.
+        for (before, after) in [(0.02, 0.02), (0.04, 0.04), (0.002, 0.03), (0.01, 0.05)] {
+            let mut d = Detector::default();
+            for _ in 0..150 {
+                assert_eq!(d.frame(before), Heard::Nothing);
+            }
+            for i in 0..90 {
+                // Syllables with short gaps.
+                let heard = d.frame(if i % 15 < 11 { 0.2 } else { after });
+                assert_ne!(heard, Heard::End);
+            }
+            let end = (0..400).position(|_| d.frame(after) == Heard::End);
+            assert!(end.is_some_and(|frames| frames < 170), "{before} {after} {end:?}");
+        }
     }
 
     #[test]

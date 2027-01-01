@@ -199,6 +199,8 @@ The island sends unfinished text to `ferron-ai serve` as `{"live": TEXT, "idle":
 actions, so "open vscode in tab 2" opens the app right after its name and moves the
 window when the tab is known. Names that could still continue wait for the next word or a
 pause. Live text is never sent to a model. Closing windows and questions are not run early.
+Commands can follow each other without "and". When all of them are known, the island
+ends the recording after half a second of silence with the line `complete`.
 
 ### Optional conversational API
 
@@ -243,3 +245,15 @@ endpoint, e.g. `http://127.0.0.1:8080/search`. No fallback to Bing occurs
 when this variable is set. Set `FERRON_SEARCH_SUMMARY=1` for an optional
 local summary. Results are untrusted snippets with source links, not
 instructions. Verify answers against the linked pages.
+
+### Monitor, terminal and power requests
+
+In `ferron-ai chat`, try `list monitors`, `open second screen`, `move Brave to monitor 1` or `open VS Code on monitor 2`. Active outputs are numbered from 1 by horizontal position, then vertical position and name. Left and right focus can cross monitor boundaries.
+
+`run codex in aether` starts a new Alacritty in ~/aether with ~/.local/bin/codex. This fixed command does not type into an existing terminal. `shutdown` and `reboot` request a click in Ferron Shell's Dynamic Island. Cancel, Escape or a 20-second timeout dismisses the request.
+
+### Web explanations and training
+
+Run `bash os/ferron-ai/runtime/install-blood.sh` from the repository root. Try `read https://example.com and explain` or `search the web for Rust programming language and explain`. Blood Browser reads public pages without JavaScript in a bubblewrap sandbox. Explanations send page extracts to the selected reasoning provider, which may be remote.
+
+Regenerate the self-contained Colab notebook with `python3 -B os/ferron-ai/training/make_colab.py --v4`. Use a GPU runtime with HF_TOKEN and FunctionGemma access. Save ferron-adapter-v4.zip for evaluation and runtime integration. The v4 tool schema differs from v3. Generating the notebook leaves the installed model unchanged.

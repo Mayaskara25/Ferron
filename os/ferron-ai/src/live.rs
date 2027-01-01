@@ -3,10 +3,25 @@
 use crate::preview::{looks_like_command, window_action};
 use ferron_ai::App;
 
+/// Speech models sometimes write "OpenBrave" at the start of a sentence.
+fn unglue(text: &str) -> String {
+    let mut out = String::new();
+    let mut start = true;
+    for word in text.split_whitespace() {
+        let glued = word.strip_prefix("Open").filter(|rest| start && rest.starts_with(|c: char| c.is_uppercase()));
+        match glued {
+            Some(name) => out.extend(["Open ", name, " "]),
+            None => out.extend([word, " "]),
+        }
+        start = word.ends_with(['.', '!', '?', ',']);
+    }
+    out
+}
+
 /// Splits "open vscode in tab 2 and then minimize it" into its commands.
 /// Returns nothing when the text does not start with a command or takes it back.
 pub fn clauses(text: &str) -> Vec<Vec<String>> {
-    let lower = text.to_lowercase().replace('’', "'");
+    let lower = unglue(text).to_lowercase().replace('’', "'");
     let mut words: Vec<(&str, bool)> = Vec::new();
     for word in lower.split_whitespace() {
         let clean = word.trim_matches([',', '.', '!', '?', ';', ':', '"', '“', '”']);
@@ -41,6 +56,10 @@ pub fn clauses(text: &str) -> Vec<Vec<String>> {
             words = &words[skip..];
             ended = false;
             continue;
+        }
+        // "Open vscode open brave" needs no "and".
+        if clause.len() >= 2 && matches!(*word, "open" | "launch" | "minimize" | "minimise" | "maximize" | "maximise" | "close") {
+            out.push(std::mem::take(&mut clause));
         }
         clause.push((*word).to_owned());
         ended = *ends;
@@ -234,6 +253,12 @@ mod tests {
             ["open vs code in tab 2", "open firefox", "minimize this window"]
         );
         assert_eq!(joined("open vscode and"), ["open vscode"]);
+        assert_eq!(joined("OpenVSCode. OpenBrave."), ["open vscode", "open brave"]);
+        assert_eq!(joined("open OpenOffice"), ["open openoffice"]);
+        assert_eq!(
+            joined("open vscode open brave minimize this window"),
+            ["open vscode", "open brave", "minimize this window"]
+        );
         assert_eq!(joined("open salt and pepper"), ["open salt and pepper"]);
         assert!(joined("explain rust and open firefox").is_empty());
     }

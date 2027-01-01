@@ -18,6 +18,8 @@ type Result<T> = std::result::Result<T, String>;
 type Key = Option<String>;
 
 const MAX_AUDIO: u64 = 64 << 20;
+/// Helps Whisper spell commands. It says nothing about this computer.
+const HINT: &str = "Open VS Code. Open Brave. Open Firefox in tab 2. Minimize this window. Go to tab 3.";
 const CARTESIA_VERSION: &str = "2024-11-13";
 
 fn or<'a>(value: &'a str, default: &'a str) -> &'a str {
@@ -163,7 +165,7 @@ pub fn transcribe(engine: &Engine, key: Key, pcm: &[u8], rate: usize) -> Result<
             {"text": "Transcribe this recording. Reply with the spoken words only, or nothing if there are none."},
             {"inlineData": {"mimeType": "audio/wav", "data": BASE64.encode(audio)}},
         ]}]})),
-        _ => form(request, &[("model", model), ("response_format", "json")], "file", &audio),
+        _ => form(request, &[("model", model), ("response_format", "json"), ("prompt", HINT)], "file", &audio),
     };
     let reply: Value = send(request)?.json().map_err(|_| "Invalid speech response.")?;
     transcript(provider, &reply).ok_or("The provider returned no text.".into())
