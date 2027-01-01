@@ -1,38 +1,12 @@
 use super::*;
-use crate::bar::{claude, codex, preferences::Item};
-use center::Calendar;
+use crate::extension_host::Frame;
+use std::sync::Arc;
 
-const WIDTH: i32 = 212;
-const HEIGHT: i32 = 206;
-
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-pub(super) enum Kind {
-    Calendar,
-    Weather,
-    Codex,
-    Claude,
-}
-impl Kind {
-    fn size(self) -> (i32, i32) {
-        match self {
-            Self::Calendar => (WIDTH, HEIGHT),
-            Self::Weather => (weather::WIDTH, weather::HEIGHT),
-            Self::Codex => (codex::WIDTH, HEIGHT),
-            Self::Claude => (claude::WIDTH, HEIGHT),
-        }
-    }
-    fn name(self) -> &'static str {
-        match self {
-            Self::Calendar => "calendar",
-            Self::Weather => "weather",
-            Self::Codex => "codex",
-            Self::Claude => "claude",
-        }
-    }
-}
+const MARGIN: i32 = 24;
+const GAP: i32 = 16;
 
 pub(super) struct DesktopWidget {
-    kind: Kind,
+    size: (i32, i32),
     pub layer: LayerSurface,
     pub configured: bool,
     position_file: std::path::PathBuf,
@@ -42,10 +16,15 @@ pub(super) struct DesktopWidget {
     preview: wayland_client::protocol::wl_subsurface::WlSubsurface,
     image: wl_surface::WlSurface,
     viewport: Option<WpViewport>,
-    painted: Option<(ferron_calendar_widget::Month, ThemeKind, i32, u64)>,
+    painted: Option<Arc<Frame>>,
 }
 
-fn position_file(kind: Kind, name: &str) -> std::path::PathBuf {
+/// Positions keep the file names used before widgets became extensions.
+fn short(id: &str) -> &str {
+    id.trim_end_matches("-widget")
+}
+
+fn position_file(id: &str, name: &str) -> std::path::PathBuf {
     let key: String = name
         .chars()
         .map(|c| {
@@ -56,7 +35,7 @@ fn position_file(kind: Kind, name: &str) -> std::path::PathBuf {
             }
         })
         .collect();
-    crate::bar::preferences::path().with_file_name(format!("{}-position-{key}.json", kind.name()))
+    crate::bar::preferences::path().with_file_name(format!("{}-position-{key}.json", short(id)))
 }
 
 impl Drop for DesktopWidget {
@@ -117,7 +96,7 @@ impl DesktopWidget {
                     &self.position_file,
                     format!("[{},{}]", self.position.0, self.position.1),
                 ) {
-                    eprintln!("Could not save calendar position: {e}");
+                    eprintln!("Could not save widget position: {e}");
                 }
             }
             _ => {}
@@ -126,32 +105,17 @@ impl DesktopWidget {
 
     fn paint(
         &mut self,
-        fonts: &mut Fonts,
-        theme: ThemeKind,
+        frame: &Arc<Frame>,
         scale: i32,
         compositor: &CompositorState,
         shm: &Shm,
-        weather: &weather::Weather,
-        codex: &codex::Tracker,
-        claude: &claude::Tracker,
     ) {
-        let calendar = Calendar::current();
-        let (width, height) = self.kind.size();
-        let key = (
-            calendar.0,
-            theme,
-            scale,
-            match self.kind {
-                Kind::Calendar => 0,
-                Kind::Weather => weather.revision,
-                Kind::Codex => codex.revision,
-                Kind::Claude => claude.revision,
-            },
-        );
-        if !self.configured || self.painted == Some(key) {
+        let (width, height) = self.size;
+        let same = self.painted.as_ref().is_some_and(|p| Arc::ptr_eq(p, frame));
+        if !self.configured || same {
             return;
         }
-        // Static widgets only change on a new day, theme or forecast. Release
+        // Widgets change rarely. Release
         // the client mapping after commit instead of keeping a second frame.
         let extra = if self.viewport.is_some() {
             64
@@ -196,18 +160,7 @@ impl DesktopWidget {
         };
         let mut cv = Canvas::with_scale(pixels, w, h, scale as f32);
         cv.clear(Color::TRANSPARENT);
-        match self.kind {
-            Kind::Claude => claude.card.draw(&mut cv, fonts, theme, 0, 0, calendar.height()),
-            Kind::Codex => codex
-                .card
-                .draw(&mut cv, fonts, theme, 0, 0, calendar.height()),
-            Kind::Calendar => calendar.draw(&mut cv, fonts, theme, 0, 0),
-            Kind::Weather => {
-                if let Some(card) = &weather.card {
-                    card.draw(&mut cv, fonts, 0, 0, width);
-                }
-            }
-        }
+        frame.draw(&mut cv, 0, 0);
         let surface = &self.image;
         if let Ok(region) = Region::new(compositor) {
             for r in cv.blur_rects {
@@ -220,104 +173,74 @@ impl DesktopWidget {
         if buffer.attach_to(surface).is_ok() {
             surface.commit();
             self.layer.commit();
-            self.painted = Some(key);
+            self.painted = Some(frame.clone());
         }
     }
 }
 
 impl ShellApp {
+    /// Shows the latest frames on the desktop and in the Notification Center.
     pub(super) fn sync_widget(&mut self) {
-        let bar_enabled = self.status_items.contains(&Item::Codex);
-        let changed_codex = self
-            .usage
-            .codex
-            .update(bar_enabled || self.widgets.codex_center || self.widgets.codex_desktop);
-        if bar_enabled && changed_codex {
-            if let Some(popup) = self.popup.as_mut().filter(|p| p.kind == PopupKind::Codex) {
-                popup.dirty = true;
-            }
-            for bar in self.bars.values_mut() {
-                bar.dirty = true;
-            }
+        if let Some(popup) = self.popup.as_mut().filter(|p| p.kind == PopupKind::Center) {
+            let cards = self
+                .widgets
+                .0
+                .iter()
+                .filter(|(_, placement)| placement.center)
+                .filter_map(|(id, _)| {
+                    let id = crate::extension::intern(id)?;
+                    let frame = self.extensions.frame(id, Surface::Card, popup.scale as f32)?;
+                    Some(center::Card::new(id, frame.clone()))
+                })
+                .collect();
+            popup.dirty |= self.center.set_cards(cards);
         }
-        let codex_card = self.widgets.codex_center.then_some(self.usage.codex.card);
-        let bar_enabled = self.status_items.contains(&Item::Claude);
-        let changed_claude = self
-            .usage
-            .claude
-            .update(bar_enabled || self.widgets.claude_center || self.widgets.claude_desktop);
-        if bar_enabled && changed_claude {
-            if let Some(popup) = self.popup.as_mut().filter(|p| p.kind == PopupKind::Claude) {
-                popup.dirty = true;
-            }
-            for bar in self.bars.values_mut() {
-                bar.dirty = true;
-            }
-        }
-        let claude_card = self.widgets.claude_center.then_some(self.usage.claude.card);
-        let changed = self.weather.update(
-            if self.widgets.weather_center || self.widgets.weather_desktop {
-                &self.widgets.city
-            } else {
-                ""
-            },
-        );
-        let center_card = if self.widgets.weather_center {
-            self.weather.card.clone()
-        } else {
-            None
-        };
-        if changed
-            || self.center.weather.is_some() != center_card.is_some()
-            || self.center.codex != codex_card
-            || self.center.claude != claude_card
-        {
-            self.center.codex = codex_card;
-            self.center.claude = claude_card;
-            self.center.weather = center_card;
-            if let Some(p) = self.popup.as_mut().filter(|p| p.kind == PopupKind::Center) {
-                p.dirty = true;
-            }
-        }
-        let enabled = |kind: Kind| match kind {
-            Kind::Calendar => self.widgets.desktop,
-            Kind::Codex => self.widgets.codex_desktop,
-            Kind::Claude => self.widgets.claude_desktop,
-            Kind::Weather => self.widgets.weather_desktop && self.weather.card.is_some(),
-        };
-        self.desktop_widgets
-            .retain(|(id, kind), _| enabled(*kind) && self.bars.contains_key(id));
-        for kind in [Kind::Calendar, Kind::Weather, Kind::Codex, Kind::Claude] {
-            if !enabled(kind) {
+        let mut shown = std::collections::HashSet::new();
+        for (&output, bar) in self.bars.iter().filter(|(_, bar)| bar.configured) {
+            let Some(info) = self.outputs.info(&bar.output) else {
                 continue;
-            }
-            let (width, height) = kind.size();
-            for (&id, bar) in self.bars.iter().filter(|(_, bar)| bar.configured) {
-                let Some(info) = self.outputs.info(&bar.output) else {
+            };
+            let Some((w, h)) = info.logical_size else {
+                continue;
+            };
+            let scale = bar.scale.ceil().clamp(1., 4.) as i32;
+            // New widgets start in a column and continue beside it.
+            let room = h - bar.h - 90;
+            let (mut x, mut y, mut column) = (MARGIN, MARGIN, 0);
+            for (id, _) in self.widgets.0.iter().filter(|(_, p)| p.desktop) {
+                let Some(id) = crate::extension::intern(id) else {
                     continue;
                 };
-                let Some((w, h)) = info.logical_size else {
+                let Some(frame) = self.extensions.frame(id, Surface::Card, scale as f32) else {
                     continue;
                 };
-                let limit = ((w - width).max(0), (h - bar.h - height - 90).max(0));
-                let scale = bar.scale.ceil().clamp(1., 4.) as i32;
-                if let std::collections::hash_map::Entry::Vacant(entry) =
-                    self.desktop_widgets.entry((id, kind))
+                let size = (frame.width, frame.height);
+                shown.insert((output, id));
+                if y > MARGIN && y + size.1 > room {
+                    (x, y, column) = (x + column + GAP, MARGIN, 0);
+                }
+                let start = (x, y);
+                y += size.1 + GAP;
+                column = column.max(size.0);
+                let limit = ((w - size.0).max(0), (room - size.1).max(0));
+                // A surface keeps its size, so a resized card gets a new one.
+                if self
+                    .desktop_widgets
+                    .get(&(output, id))
+                    .is_some_and(|widget| widget.size != size)
                 {
+                    self.desktop_widgets.remove(&(output, id));
+                }
+                let widget = self.desktop_widgets.entry((output, id)).or_insert_with(|| {
                     let layer = self.layer_shell.create_layer_surface(
                         &self.qh,
                         self.compositor.create_surface(&self.qh),
                         Layer::Bottom,
-                        Some(match kind {
-                            Kind::Calendar => "ferron-calendar",
-                            Kind::Weather => "ferron-weather",
-                            Kind::Codex => "ferron-codex",
-                            Kind::Claude => "ferron-claude",
-                        }),
+                        Some(format!("ferron-{}", short(id))),
                         Some(&bar.output),
                     );
                     layer.set_anchor(Anchor::TOP | Anchor::LEFT);
-                    layer.set_size(width as u32, height as u32);
+                    layer.set_size(size.0 as u32, size.1 as u32);
                     layer.set_keyboard_interactivity(KeyboardInteractivity::None);
                     let parent = layer.wl_surface();
                     let (preview, image) =
@@ -327,14 +250,14 @@ impl ShellApp {
                         .as_ref()
                         .map(|v| v.get_viewport(parent, &self.qh, ()));
                     let mut widget = DesktopWidget {
-                        kind,
+                        size,
                         preview,
                         image,
                         viewport,
                         layer,
                         configured: false,
                         position_file: position_file(
-                            kind,
+                            id,
                             info.name.as_deref().unwrap_or("default"),
                         ),
                         position: (0, 0),
@@ -346,46 +269,23 @@ impl ShellApp {
                         .or_else(|_| {
                             std::fs::read(
                                 crate::bar::preferences::path()
-                                    .with_file_name(format!("{}-position.json", kind.name())),
+                                    .with_file_name(format!("{}-position.json", short(id))),
                             )
                         })
                         .ok()
                         .and_then(|data| serde_json::from_slice(&data).ok())
-                        .unwrap_or((
-                            if kind == Kind::Claude && self.widgets.codex_desktop {
-                                24 + WIDTH + 16
-                            } else { 24 },
-                            if matches!(kind, Kind::Codex | Kind::Claude) {
-                                24 + i32::from(self.widgets.desktop) * (HEIGHT + 16)
-                                    + i32::from(self.widgets.weather_desktop)
-                                        * (weather::HEIGHT + 16)
-                            } else if kind == Kind::Weather && self.widgets.desktop {
-                                246
-                            } else {
-                                24
-                            },
-                        ));
+                        .unwrap_or(start);
                     widget.move_to(x, y);
-                    entry.insert(widget);
+                    widget
+                });
+                if widget.limit != limit {
+                    widget.limit = limit;
+                    widget.move_to(widget.position.0, widget.position.1);
                 }
-                if let Some(widget) = self.desktop_widgets.get_mut(&(id, kind)) {
-                    if widget.limit != limit {
-                        widget.limit = limit;
-                        widget.move_to(widget.position.0, widget.position.1);
-                    }
-                    widget.paint(
-                        &mut self.fonts,
-                        self.theme,
-                        scale,
-                        &self.compositor,
-                        &self.shm,
-                        &self.weather,
-                        &self.usage.codex,
-                        &self.usage.claude,
-                    );
-                }
+                widget.paint(frame, scale, &self.compositor, &self.shm);
             }
         }
+        self.desktop_widgets.retain(|key, _| shown.contains(key));
     }
 }
 

@@ -1,6 +1,7 @@
 mod agent;
 mod agent_config;
-mod extension;
+pub mod extension;
+pub mod extension_host;
 pub mod bar;
 pub mod clients;
 pub mod clipboard;

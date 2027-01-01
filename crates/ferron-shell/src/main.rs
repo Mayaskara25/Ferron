@@ -3,7 +3,13 @@ use ferron_shell::{bar::spawn_listener, wayland};
 
 fn main() {
     if std::env::args_os().nth(1).is_some_and(|arg| arg == "--claude-status") {
-        if let Err(error) = ferron_claude_widget::status_line() {
+        // Claude Code's settings refer to this stable command. Both extensions provide it.
+        use std::os::unix::process::CommandExt;
+        if let Some(program) = ["claude-widget", "claude-topbar"]
+            .into_iter()
+            .find_map(ferron_shell::extension::program)
+        {
+            let error = std::process::Command::new(program).arg("status").exec();
             eprintln!("Claude status unavailable ({error})");
             std::process::exit(1);
         }

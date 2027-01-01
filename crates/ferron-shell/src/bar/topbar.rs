@@ -7,6 +7,7 @@ use crate::bar::components::wifi::WifiInfo;
 use crate::bar::components::{battery, clock, ferron, settings, wifi};
 
 use super::global_menu::GlobalMenuSnapshot;
+use crate::extension_host::Frame;
 
 pub const BAR_HEIGHT: u32 = 28;
 
@@ -18,9 +19,7 @@ pub enum HoverTarget {
     Menu(usize),
     Tray(usize),
     Battery,
-    Codex,
-    Claude,
-    Usage,
+    Extension(&'static str),
     Wifi,
     Settings,
     Clock,
@@ -32,16 +31,15 @@ use super::preferences::Item;
 pub struct Layout<'a> {
     pub items: &'a [Item],
     pub tray_count: usize,
+    /// Logical widths of the extensions that have a picture.
+    pub extensions: &'a [(&'static str, i32)],
 }
 
 pub(crate) static AGENT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 struct Slots {
     eye: Rect,
-    cpu: Rect,
-    ram: Rect,
-    codex: Rect,
-    claude: Rect,
+    extensions: Vec<(&'static str, Rect)>,
     wifi: Rect,
     battery: Rect,
     settings: Rect,
@@ -55,10 +53,7 @@ impl Layout<'_> {
         let hidden = Rect::new(0, 0, 0, h);
         let mut slots = Slots {
             eye: hidden,
-            cpu: hidden,
-            ram: hidden,
-            codex: hidden,
-            claude: hidden,
+            extensions: vec![],
             wifi: hidden,
             battery: hidden,
             settings: hidden,
@@ -80,8 +75,11 @@ impl Layout<'_> {
             let room = (right - px(48)).max(0);
             let step = px(26).max(1);
             let width = match item {
-                Item::Cpu | Item::Ram => px(61),
-                Item::Codex | Item::Claude => px(24),
+                Item::Extension(id) => self
+                    .extensions
+                    .iter()
+                    .find(|(other, _)| *other == id)
+                    .map_or(0, |(_, width)| px(*width)),
                 Item::Network => px(18),
                 Item::Battery => battery,
                 Item::Controls => px(14),
@@ -93,10 +91,7 @@ impl Layout<'_> {
             slots.left = right - width;
             let rect = Rect::new(slots.left, 0, width, h);
             match item {
-                Item::Cpu => slots.cpu = rect,
-                Item::Ram => slots.ram = rect,
-                Item::Codex => slots.codex = rect,
-                Item::Claude => slots.claude = rect,
+                Item::Extension(id) => slots.extensions.push((id, rect)),
                 Item::Network => slots.wifi = rect,
                 Item::Battery => slots.battery = rect,
                 Item::Controls => slots.settings = rect,
@@ -223,20 +218,10 @@ pub fn status_anchor_logical_x(
         scale,
     );
     let (slot, icon) = match target {
-        HoverTarget::Usage => {
-            let (left, right) = match (slots.cpu, slots.ram) {
-                (cpu, ram) if cpu.w > 0 && ram.w > 0 => {
-                    (cpu.x.min(ram.x), (cpu.x + cpu.w).max(ram.x + ram.w))
-                }
-                (cpu, _) if cpu.w > 0 => (cpu.x, cpu.x + cpu.w),
-                (_, ram) if ram.w > 0 => (ram.x, ram.x + ram.w),
-                _ => return None,
-            };
-            let span = right - left;
-            (Rect::new(left, 0, span, physical_height), span)
+        HoverTarget::Extension(id) => {
+            let (_, slot) = *slots.extensions.iter().find(|(other, _)| *other == id)?;
+            (slot, slot.w)
         }
-        HoverTarget::Codex => (slots.codex, slots.codex.w),
-        HoverTarget::Claude => (slots.claude, slots.claude.w),
         HoverTarget::Battery => (slots.battery, battery::icon_size(scale)),
         _ => return None,
     };
@@ -311,10 +296,7 @@ pub fn hover_target(
     let battery_width = battery::content_width(fonts, battery_info, scale);
 
     let Slots {
-        cpu,
-        ram,
-        codex,
-        claude,
+        extensions,
         wifi: wifi_bounds,
         battery: battery_bounds,
         settings: settings_bounds,
@@ -325,11 +307,11 @@ pub fn hover_target(
     if x >= (bar_width - clock_width - (20.0 * scale).round() as i32) as f64 {
         return HoverTarget::Clock;
     }
-    if [cpu, ram]
+    if let Some((id, _)) = extensions
         .iter()
-        .any(|r| x >= r.x as f64 && x < (r.x + r.w) as f64)
+        .find(|(_, r)| x >= r.x as f64 && x < (r.x + r.w) as f64)
     {
-        return HoverTarget::Usage;
+        return HoverTarget::Extension(id);
     }
     if let Some(index) = icons
         .iter()
@@ -337,11 +319,7 @@ pub fn hover_target(
     {
         return HoverTarget::Tray(index);
     }
-    if x >= claude.x as f64 && x < (claude.x + claude.w) as f64 {
-        HoverTarget::Claude
-    } else if x >= codex.x as f64 && x < (codex.x + codex.w) as f64 {
-        HoverTarget::Codex
-    } else if x >= wifi_bounds.x as f64 && x < (wifi_bounds.x + wifi_bounds.w) as f64 {
+    if x >= wifi_bounds.x as f64 && x < (wifi_bounds.x + wifi_bounds.w) as f64 {
         HoverTarget::Wifi
     } else if x >= battery_bounds.x as f64 && x < (battery_bounds.x + battery_bounds.w) as f64 {
         HoverTarget::Battery
@@ -363,7 +341,7 @@ pub fn draw(
     menu: &GlobalMenuSnapshot,
     tray: &[super::tray::Item],
     items: &[Item],
-    usage: &super::usage::Usage,
+    frames: &[(&'static str, &Frame)],
     open_menu: HoverTarget,
     scale: f32,
     hovered: HoverTarget,
@@ -401,9 +379,11 @@ pub fn draw(
     }
     ferron::draw(cv, svgs, logo_right, cv.h, scale);
 
+    let widths: Vec<_> = frames.iter().map(|(id, f)| (*id, f.width)).collect();
     let layout = Layout {
         items,
         tray_count: tray.len(),
+        extensions: &widths,
     };
     let menu_bounds = menu_item_bounds(cv.w, cv.h, fonts, battery_info, menu, layout, scale);
     let font_px = (13.0 * scale).round().clamp(8.0, 256.0) as u16;
@@ -454,29 +434,21 @@ pub fn draw(
         battery: battery_bounds,
         settings: settings_bounds,
         tray: icons,
-        cpu,
-        ram,
-        codex,
-        claude,
+        extensions,
         eye,
         ..
     } = layout.bounds(cv.w, cv.h, clock_width, battery_width, scale);
 
-    if hovered == HoverTarget::Usage || open_menu == HoverTarget::Usage {
-        let alpha = if open_menu == HoverTarget::Usage {
-            48
-        } else {
-            28
-        };
-        let inset = (4.0 * scale).round() as i32;
-        for rect in [cpu, ram] {
-            if rect.w > 0 {
-                cv.fill_rounded_rect(
-                    Rect::new(rect.x - inset, pill_y, rect.w + inset * 2, pill_h),
-                    6.0 * scale,
-                    Color::rgba(255, 255, 255, alpha),
-                );
-            }
+    for &(id, rect) in &extensions {
+        let target = HoverTarget::Extension(id);
+        if hovered == target || open_menu == target {
+            let alpha = if open_menu == target { 48 } else { 28 };
+            let inset = (4.0 * scale).round() as i32;
+            cv.fill_rounded_rect(
+                Rect::new(rect.x - inset, pill_y, rect.w + inset * 2, pill_h),
+                6.0 * scale,
+                Color::rgba(255, 255, 255, alpha),
+            );
         }
     }
 
@@ -488,9 +460,15 @@ pub fn draw(
             cv.blit_premul(eye.x, eye.y, eye.w, eye.h, pixels);
         }
     }
-    usage.cpu.draw(cv, fonts, cpu, "CPU");
-    usage.ram.draw(cv, fonts, ram, "RAM");
-    ferron_codex_topbar::draw_bar(&usage.codex.card, cv, svgs, codex);
+    let draw_extensions = |cv: &mut Canvas<'_>, tint: bool| {
+        for (id, slot) in &extensions {
+            if let Some((_, frame)) = frames.iter().find(|(other, f)| other == id && f.tint == tint)
+            {
+                frame.draw_physical(cv, slot.x, slot.y);
+            }
+        }
+    };
+    draw_extensions(cv, true);
     let settings_size = (18.0 * scale).round() as i32;
     let settings_right = settings_bounds.x + settings_bounds.w;
     let battery_right = battery_bounds.x + battery_bounds.w;
@@ -516,8 +494,6 @@ pub fn draw(
             cv.h,
         )),
         HoverTarget::Wifi => Some(wifi_bounds),
-        HoverTarget::Codex => Some(codex),
-        HoverTarget::Claude => Some(claude),
         HoverTarget::Battery => Some(battery_bounds),
         HoverTarget::Settings => Some(settings_bounds),
         _ => None,
@@ -555,10 +531,10 @@ pub fn draw(
     if settings_bounds.w > 0 {
         settings::draw(cv, svgs, settings_right, cv.h, scale);
     }
-    // Extensions may draw their own colors directly. Tint only the bar frame,
-    // leaving shared SVGs, popup buffers and the recording indicator intact.
+    // Tint only the bar frame, leaving shared SVGs, popup buffers, colored
+    // extensions and the recording indicator intact.
     composite_bar(cv, black, theme);
-    ferron_claude_topbar::draw_bar(&usage.claude.card, cv, svgs, claude);
+    draw_extensions(cv, false);
     if recording {
         let settings_right = if settings_bounds.w > 0 {
             settings_right
@@ -622,6 +598,7 @@ mod tests {
         Layout {
             items: &super::super::preferences::DEFAULT,
             tray_count,
+            extensions: &[],
         }
     }
 
@@ -667,149 +644,43 @@ mod tests {
     }
 
     #[test]
-    fn codex_respects_order_and_clock_space() {
-        let slots = Layout {
-            items: &[Item::Network, Item::Codex, Item::Controls],
-            tray_count: 0,
-        }
-        .bounds(800, 28, 120, 60, 1.);
-        assert!(slots.wifi.x + slots.wifi.w < slots.codex.x);
-        assert!(slots.codex.x + slots.codex.w < slots.settings.x);
-        assert!(slots.settings.x + slots.settings.w < 800 - 120);
-    }
-
-    #[test]
-    fn codex_hit_and_dropdown_follow_the_ring() {
+    fn extensions_follow_order_and_have_their_own_targets() {
+        const A: Item = Item::Extension("a-topbar");
+        const B: Item = Item::Extension("b-topbar");
+        const MISSING: Item = Item::Extension("missing-topbar");
         let mut fonts = Fonts::new();
         let layout = Layout {
-            items: &[Item::Codex, Item::Cpu, Item::Ram],
+            items: &[Item::Network, A, MISSING, B, Item::Controls],
             tray_count: 0,
-        };
-        for scale in [1., 1.25, 2.] {
-            let w = (1200. * scale) as i32;
-            let h = (28. * scale) as i32;
-            let slot = layout
-                .bounds(w, h, clock::measure(&mut fonts, scale), 0, scale)
-                .codex;
-            let x = slot.x + slot.w / 2;
-            assert_eq!(
-                hover_target(
-                    x as f64,
-                    10.,
-                    w,
-                    h,
-                    &mut fonts,
-                    None,
-                    &GlobalMenuSnapshot::default(),
-                    layout,
-                    scale
-                ),
-                HoverTarget::Codex
-            );
-            let width = crate::bar::codex::POPUP_SIZE.0;
-            let anchor = status_anchor_logical_x(
-                HoverTarget::Codex,
-                1200,
-                28,
-                &mut fonts,
-                None,
-                layout,
-                width,
-                scale,
-            )
-            .unwrap();
-            assert_eq!(anchor + width / 2, (x as f32 / scale).round() as i32);
-        }
-    }
-
-    #[test]
-    fn claude_badge_has_its_own_hit_target_beside_codex() {
-        let mut fonts = Fonts::new();
-        let layout = Layout {
-            items: &[Item::Claude, Item::Codex, Item::Ram],
-            tray_count: 0,
+            extensions: &[("b-topbar", 24), ("a-topbar", 61)],
         };
         for scale in [1., 1.25, 2.] {
             let (w, h) = ((1200. * scale) as i32, (28. * scale) as i32);
-            let slots = layout.bounds(w, h, clock::measure(&mut fonts, scale), 0, scale);
-            let slot = slots.claude;
-            assert!(slot.x + slot.w < slots.codex.x);
-            let x = slot.x + slot.w / 2;
-            assert_eq!(
-                hover_target(x as f64, 10., w, h, &mut fonts, None,
-                    &GlobalMenuSnapshot::default(), layout, scale),
-                HoverTarget::Claude
-            );
-            let width = crate::bar::claude::POPUP_SIZE.0;
-            let anchor = status_anchor_logical_x(HoverTarget::Claude,1200,28,
-                &mut fonts,None,layout,width,scale).unwrap();
-            assert_eq!(anchor + width / 2, (x as f32 / scale).round() as i32);
-            let mut buf = vec![0; (w * h) as usize];
-            let mut cv = Canvas::with_scale(&mut buf,w,h,scale);
-            ferron_claude_topbar::draw_bar(&Default::default(), &mut cv,
-                &mut SvgCache::icon_masks(), slot);
-            assert!(buf.contains(&crate::bar::claude::ORANGE.0));
-            assert!(buf.iter().any(|p| p & 0xff > 190));
-        }
-    }
-
-    #[test]
-    fn monitor_targets_only_visible_meters() {
-        let mut fonts = Fonts::new();
-        for items in [
-            &[Item::Cpu][..],
-            &[Item::Ram],
-            &[Item::Ram, Item::Network, Item::Cpu],
-            &[],
-        ] {
-            let layout = Layout {
-                items,
-                tray_count: 0,
+            let clock = clock::measure(&mut fonts, scale);
+            let slots = layout.bounds(w, h, clock, 0, scale);
+            // Slots are laid out from the right.
+            let [(b_id, b), (a_id, a)] = slots.extensions[..] else {
+                panic!("Uninstalled extensions take no space");
             };
-            for scale in [1., 1.25, 2.] {
-                let w = (1200. * scale) as i32;
-                let h = (28. * scale) as i32;
-                let slots = layout.bounds(w, h, clock::measure(&mut fonts, scale), 0, scale);
-                let anchor = status_anchor_logical_x(
-                    HoverTarget::Usage,
-                    1200,
-                    28,
-                    &mut fonts,
-                    None,
-                    layout,
-                    320,
-                    scale,
-                );
-                assert_eq!(anchor.is_some(), !items.is_empty());
-                for (slot, expected) in [
-                    (slots.cpu, HoverTarget::Usage),
-                    (slots.ram, HoverTarget::Usage),
-                    (slots.wifi, HoverTarget::Wifi),
-                ] {
-                    if slot.w == 0 {
-                        continue;
-                    }
-                    let x = slot.x + slot.w / 2;
-                    assert_eq!(
-                        hover_target(
-                            x as f64,
-                            10.,
-                            w,
-                            h,
-                            &mut fonts,
-                            None,
-                            &GlobalMenuSnapshot::default(),
-                            layout,
-                            scale
-                        ),
-                        expected
-                    );
-                    if expected == HoverTarget::Usage {
-                        let left = anchor.unwrap() as f32;
-                        assert!((left..=left + 320.).contains(&(x as f32 / scale)));
-                    }
-                }
+            assert_eq!((a_id, b_id), ("a-topbar", "b-topbar"));
+            assert!(slots.wifi.x + slots.wifi.w < a.x && a.x + a.w < b.x);
+            assert!(b.x + b.w < slots.settings.x && slots.settings.x < w - clock);
+            for (id, slot) in [(a_id, a), (b_id, b)] {
+                let x = slot.x + slot.w / 2;
+                let menu = GlobalMenuSnapshot::default();
+                let hit =
+                    hover_target(x as f64, 10., w, h, &mut fonts, None, &menu, layout, scale);
+                assert_eq!(hit, HoverTarget::Extension(id));
+                let anchor =
+                    status_anchor_logical_x(hit, 1200, 28, &mut fonts, None, layout, 320, scale)
+                        .unwrap() as f32;
+                assert!((anchor..=anchor + 320.).contains(&(x as f32 / scale)));
             }
+            let missing = HoverTarget::Extension("missing-topbar");
+            assert_eq!(
+                status_anchor_logical_x(missing, 1200, 28, &mut fonts, None, layout, 320, scale),
+                None
+            );
         }
     }
 
@@ -818,6 +689,7 @@ mod tests {
         let slots = Layout {
             items: &[Item::Controls, Item::Tray, Item::Network],
             tray_count: 2,
+            extensions: &[],
         }
         .bounds(800, 28, 120, 60, 1.);
         assert_eq!(slots.battery.w, 0);
@@ -826,7 +698,8 @@ mod tests {
         assert_eq!(
             Layout {
                 items: &[],
-                tray_count: 5
+                tray_count: 5,
+                extensions: &[],
             }
             .bounds(800, 28, 120, 60, 1.)
             .left,
@@ -952,6 +825,7 @@ mod tests {
                 Layout {
                     items: &[Item::Battery, Item::Tray, Item::Network],
                     tray_count: 3,
+                    extensions: &[],
                 },
             ] {
                 let clock = clock::measure(&mut fonts, scale);

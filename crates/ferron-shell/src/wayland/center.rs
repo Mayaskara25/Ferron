@@ -1,7 +1,5 @@
-use super::desktop_widget::Kind;
 use super::*;
-use crate::bar::codex;
-use crate::bar::claude;
+use crate::extension_host::Frame;
 use chrono::{DateTime, Local};
 use ferron_notifications::center_text::{CenterText, Line};
 use ferron_services::services::notifications::model::HistoryItem;
@@ -63,8 +61,16 @@ enum Alignment {
     Right,
 }
 
-#[derive(Default, serde::Serialize, serde::Deserialize)]
+/// Saved by extension id.
+#[derive(Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 struct WidgetLayout {
+    order: Vec<String>,
+    align: HashMap<String, Alignment>,
+}
+
+/// The format used while the widgets were part of the shell.
+#[derive(serde::Deserialize)]
+struct LegacyLayout {
     calendar: Alignment,
     codex: Option<Alignment>,
     claude: Option<Alignment>,
@@ -74,11 +80,12 @@ struct WidgetLayout {
 
 #[derive(Clone, Copy)]
 struct Drag {
-    kind: Kind,
+    id: &'static str,
     start: (i32, i32),
     delta: (i32, i32),
-    column: i32,
 }
+
+const GAP: i32 = 12;
 
 impl WidgetLayout {
     fn path() -> std::path::PathBuf {
@@ -88,65 +95,114 @@ impl WidgetLayout {
     fn load() -> Self {
         std::fs::read(Self::path())
             .ok()
-            .and_then(|data| serde_json::from_slice(&data).ok())
-            .unwrap_or_else(|| {
-                let calendar =
-                    std::fs::read(Self::path().with_file_name("calendar-alignment.json"))
-                        .ok()
-                        .and_then(|data| serde_json::from_slice(&data).ok())
-                        .unwrap_or_default();
-                Self {
-                    calendar,
-                    ..Default::default()
-                }
-            })
+            .and_then(|data| Self::parse(&data))
+            .unwrap_or_default()
     }
 
-    fn place(&mut self, drag: Drag, room: i32, both: bool, weather: bool) {
-        let (dx, dy) = drag.delta;
-        if weather && dy.abs() > 60 {
-            self.weather_first = if drag.kind == Kind::Weather {
-                dy < 0
-            } else {
-                dy > 0
-            };
-        }
-        if drag.kind == Kind::Weather {
-            return;
-        }
-        if drag.kind == Kind::Claude {
-            if dx.abs() >= 4 && room > 0 {
-                self.claude = Some(Alignment::snap((drag.column + dx).clamp(0, room), room));
-            }
-            return;
-        }
-        if both && !weather && dy.abs() > 60 {
-            self.codex_first = if drag.kind == Kind::Codex {
-                dy < 0
-            } else {
-                dy > 0
-            };
-        }
-        if dx.abs() < 4 || room == 0 {
-            return;
-        }
-        let next = Alignment::snap((drag.column + dx).clamp(0, room), room);
-        let opposite = match next {
-            Alignment::Left => Alignment::Right,
-            Alignment::Right => Alignment::Left,
-            Alignment::Center => Alignment::Center,
+    fn parse(data: &[u8]) -> Option<Self> {
+        let Ok(old) = serde_json::from_slice::<LegacyLayout>(data) else {
+            return serde_json::from_slice(data).ok();
         };
-        if drag.kind == Kind::Calendar {
-            self.calendar = next;
-            if both && next != Alignment::Center {
-                self.codex = Some(opposite);
+        let mut order = vec!["calendar-widget", "codex-widget", "claude-widget"];
+        // In a row, the card on the left comes first.
+        if old.codex_first || old.codex == Some(Alignment::Left) {
+            order.swap(0, 1);
+        }
+        order.insert(if old.weather_first { 0 } else { 3 }, "weather-widget");
+        let align = [
+            ("calendar-widget", Some(old.calendar)),
+            ("codex-widget", old.codex),
+            ("claude-widget", old.claude),
+        ];
+        Some(Self {
+            order: order.into_iter().map(String::from).collect(),
+            align: align
+                .into_iter()
+                .filter_map(|(id, a)| Some((id.to_owned(), a?)))
+                .collect(),
+        })
+    }
+
+    /// New cards go below the ones that were arranged before.
+    fn sort(&self, cards: &mut [Card]) {
+        let rank = |id: &str| {
+            self.order
+                .iter()
+                .position(|o| o == id)
+                .unwrap_or(usize::MAX)
+        };
+        cards.sort_by_key(|card| (rank(card.id), card.id));
+    }
+
+    /// Two neighbours share a row if they fit. Returns the total height.
+    fn pack(&self, cards: &mut [Card], width: i32) -> i32 {
+        let mut y = 0;
+        let mut i = 0;
+        while i < cards.len() {
+            let w = cards[i].frame.width.min(width);
+            let mut height = cards[i].frame.height;
+            let mut x = self
+                .align
+                .get(cards[i].id)
+                .copied()
+                .unwrap_or(Alignment::Center)
+                .offset(width - w);
+            let next = cards.get(i + 1).map(|c| (c.frame.width, c.frame.height));
+            let pair = next.filter(|(next, _)| w + GAP + next <= width);
+            if let Some((next_w, next_h)) = pair {
+                x = 0;
+                height = height.max(next_h);
+                cards[i + 1].rect = Rect::new(width - next_w, y, next_w, next_h);
             }
-        } else {
-            self.codex = Some(next);
-            if both && next != Alignment::Center {
-                self.calendar = opposite;
+            cards[i].rect = Rect::new(x, y, w, cards[i].frame.height);
+            y += height + GAP;
+            i += 1 + usize::from(pair.is_some());
+        }
+        (y - GAP).max(0)
+    }
+
+    /// Dropping a card on another one swaps them. Otherwise it moves to the
+    /// top or bottom, or changes sides in its own row.
+    fn place(&mut self, drag: Drag, cards: &[Card], width: i32) {
+        let Some(from) = cards.iter().position(|c| c.id == drag.id) else {
+            return;
+        };
+        let rect = cards[from].rect;
+        let (x, y) = (
+            rect.x + drag.delta.0 + rect.w / 2,
+            rect.y + drag.delta.1 + rect.h / 2,
+        );
+        let mut order: Vec<&str> = cards.iter().map(|c| c.id).collect();
+        let bottom = cards.iter().map(|c| c.rect.y + c.rect.h).max().unwrap_or(0);
+        let target = cards.iter().position(|c| {
+            (c.rect.x..c.rect.x + c.rect.w).contains(&x)
+                && (c.rect.y..c.rect.y + c.rect.h).contains(&y)
+        });
+        match target {
+            Some(to) if to != from => order.swap(from, to),
+            _ if y < 0 => {
+                let id = order.remove(from);
+                order.insert(0, id);
+            }
+            _ if y > bottom => {
+                let id = order.remove(from);
+                order.push(id);
+            }
+            _ => {
+                let room = width - rect.w;
+                if drag.delta.0.abs() >= 4 && room > 0 {
+                    let next = Alignment::snap((rect.x + drag.delta.0).clamp(0, room), room);
+                    self.align.insert(drag.id.into(), next);
+                }
             }
         }
+        // Remember the position of cards that are currently hidden.
+        let hidden = self.order.iter().filter(|id| !order.contains(&id.as_str()));
+        self.order = order
+            .iter()
+            .map(|id| id.to_string())
+            .chain(hidden.cloned())
+            .collect();
     }
 
     fn save(&self) -> std::io::Result<()> {
@@ -175,17 +231,32 @@ impl Alignment {
     }
 }
 
+/// An extension card and its place in the widget area.
+#[derive(Clone)]
+pub(super) struct Card {
+    pub(super) id: &'static str,
+    pub(super) frame: Arc<Frame>,
+    rect: Rect,
+}
+
+impl Card {
+    pub(super) fn new(id: &'static str, frame: Arc<Frame>) -> Self {
+        Self {
+            id,
+            frame,
+            rect: Rect::default(),
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Center {
-    pub(super) calendar_hidden: bool,
-    pub(super) codex: Option<codex::Card>,
-    pub(super) claude: Option<claude::Card>,
-    pub(super) weather: Option<Arc<weather::Card>>,
+    cards: Vec<Card>,
     editing: bool,
     lift: Option<Instant>,
     layout: WidgetLayout,
     drag: Option<Drag>,
-    room: i32,
+    width: i32,
     groups: Vec<Group>,
     text: Option<CenterText>,
     expanded: Option<String>,
@@ -201,14 +272,26 @@ pub(super) struct Center {
 enum Action {
     EditWidgets,
     Gallery,
-    MoveWidget(Kind, i32),
+    MoveWidget(&'static str),
     Close,
     Clear,
     Toggle(String),
     Remove(u32),
 }
 
-pub(super) use ferron_calendar_widget::Calendar;
+/// Widest card. Extensions may draw narrower ones on small outputs.
+pub(super) const CARD_WIDTH: i32 = 436;
+
+/// Small cards share the height of a month grid so that rows line up.
+pub(super) fn card_height() -> i32 {
+    use chrono::Datelike;
+    let today = Local::now().date_naive();
+    let first = today.with_day(1).unwrap_or(today);
+    let next = first + chrono::Months::new(1);
+    let days = (next - first).num_days() as u32;
+    let rows = (first.weekday().num_days_from_monday() + days).div_ceil(7);
+    62 + rows as i32 * 24
+}
 
 fn progress(start: Option<Instant>) -> f32 {
     start.map_or(1., |t| {
@@ -248,23 +331,18 @@ impl ShellApp {
             .and_then(|o| o.logical_size)
             .map_or(700, |(_, h)| h - bar.h - 84)
             .clamp(154, 1100);
-        let w = bar.w.min(weather::WIDTH + 28);
+        let w = bar.w.min(CARD_WIDTH + 28);
         let x = bar.w - w;
         self.show_popup(id, 0, PopupKind::Center, (w, height), x, 1.);
         self.center = Center {
-            calendar_hidden: !self.widgets.center,
-            codex: self.widgets.codex_center.then_some(self.usage.codex.card),
-            claude: self.widgets.claude_center.then_some(self.usage.claude.card),
-            weather: if self.widgets.weather_center {
-                self.weather.card.clone()
-            } else {
-                None
-            },
             layout: WidgetLayout::load(),
             slide: Some(Instant::now()),
             ..Default::default()
         };
         ferron_notifications::set_center_open(true);
+        // Show cached cards at once. The requests refresh them.
+        self.sync_widget();
+        self.request_extensions();
     }
 
     pub(super) fn tick_center(&mut self, timeout: &mut Option<Duration>) {
@@ -306,6 +384,20 @@ impl ShellApp {
 }
 
 impl Center {
+    /// Returns true if the cards look different.
+    pub(super) fn set_cards(&mut self, cards: Vec<Card>) -> bool {
+        let same = self.cards.len() == cards.len()
+            && cards.iter().all(|card| {
+                self.cards
+                    .iter()
+                    .any(|old| old.id == card.id && Arc::ptr_eq(&old.frame, &card.frame))
+            });
+        if !same {
+            self.cards = cards;
+        }
+        !same
+    }
+
     fn close(&mut self) {
         if !self.closing {
             self.slide = Some(Instant::now());
@@ -314,7 +406,7 @@ impl Center {
     }
 
     pub(super) fn scrollable(&self) -> bool {
-        (!self.calendar_hidden || self.weather.is_some() || self.codex.is_some() || self.claude.is_some()) && self.limit > 0
+        !self.cards.is_empty() && self.limit > 0
     }
 
     pub(super) fn handles(&self, event: &PointerEvent) -> bool {
@@ -345,12 +437,7 @@ impl Center {
                 button: BTN_LEFT, ..
             } => {
                 if let Some(drag) = self.drag.take() {
-                    self.layout.place(
-                        drag,
-                        self.room,
-                        !self.calendar_hidden && self.codex.is_some(),
-                        self.weather.is_some(),
-                    );
+                    self.layout.place(drag, &self.cards, self.width);
                     if let Err(e) = self.layout.save() {
                         eprintln!("Could not save widget layout: {e}");
                     }
@@ -377,10 +464,9 @@ impl Center {
                 };
                 match action.clone() {
                     Action::Close => self.close(),
-                    Action::MoveWidget(kind, column) => {
+                    Action::MoveWidget(id) => {
                         self.drag = Some(Drag {
-                            kind,
-                            column,
+                            id,
                             start: (x, y),
                             delta: (0, 0),
                         })
@@ -432,7 +518,7 @@ impl Center {
         let px = |n: i32| (n as f32 * s).round() as i32;
         let w = (cv.w as f32 / s).round() as i32;
         let h = (cv.h as f32 / s).round() as i32;
-        let pad_left = (w - (weather::WIDTH + 28)).max(0);
+        let pad_left = (w - (CARD_WIDTH + 28)).max(0);
         let slide = progress(self.slide);
         let x = pad_left
             + 14
@@ -475,67 +561,17 @@ impl Center {
             })
             .sum();
         let show_footer = h >= 320 && width >= 212;
-        let has_calendar = show_footer && !self.calendar_hidden;
-        let has_weather = show_footer && self.weather.is_some();
-        let has_codex = show_footer && self.codex.is_some();
-        let has_claude = show_footer && self.claude.is_some();
-        let has_widgets = has_calendar || has_weather || has_codex || has_claude;
-        let calendar = Calendar::current();
-        let calendar_height = if has_calendar { calendar.height() } else { 0 };
-        self.room = (width - 212).max(0);
+        let has_widgets = show_footer && !self.cards.is_empty();
         if !has_widgets {
             self.editing = false;
             self.drag = None;
         }
-        let offset = self.layout.calendar.offset(self.room);
-        let column = self
-            .layout
-            .codex
-            .map(|a| a.offset(self.room))
-            .unwrap_or_else(|| {
-                if has_calendar {
-                    self.room - offset
-                } else {
-                    self.room / 2
-                }
-            });
-        let paired = has_calendar && has_codex && (offset - column).abs() >= codex::WIDTH + 12;
-        let stacked = has_calendar && has_codex && !paired;
-        let step = calendar.height() + 12;
-        let small_height = if stacked {
-            calendar_height + step
-        } else if has_codex {
-            calendar.height()
-        } else {
-            calendar_height
-        };
-        // Fill a free column if possible. Otherwise give Claude its own row.
-        let free_column = |col:i32| (!has_calendar || (offset-col).abs() >= claude::WIDTH + 12)
-            && (!has_codex || (column-col).abs() >= claude::WIDTH + 12);
-        let desired = self.layout.claude.map(|a| a.offset(self.room));
-        let claude_col = desired.unwrap_or_else(|| {
-            if has_calendar || has_codex {
-                [0,self.room].into_iter().find(|&c| free_column(c)).unwrap_or(self.room/2)
-            } else {self.room/2}
-        });
-        let claude_top = if has_claude && !free_column(claude_col) {small_height+12} else {0};
-        let small_height = if has_claude { small_height.max(claude_top+calendar.height()) } else {small_height};
-        let weather_height = if has_weather { weather::HEIGHT } else { 0 };
-        let gap = if has_weather && small_height > 0 {
-            12
+        self.width = width;
+        self.layout.sort(&mut self.cards);
+        let height = if has_widgets {
+            self.layout.pack(&mut self.cards, width)
         } else {
             0
-        };
-        let height = small_height + weather_height + gap;
-        let small_top = if self.layout.weather_first {
-            weather_height + gap
-        } else {
-            0
-        };
-        let weather_top = if self.layout.weather_first {
-            0
-        } else {
-            small_height + gap
         };
         let history_height = total.max(76);
         // With widgets, scroll the entire stack. Otherwise preserve the normal history viewport.
@@ -544,66 +580,34 @@ impl Center {
         self.scroll = self.scroll.clamp(0, self.limit);
         let bottom = HEADER + history_height - self.scroll;
         if show_footer {
-            let left = x + offset;
             let lift = if self.editing {
                 progress(self.lift)
             } else {
                 1. - progress(self.lift)
             };
             let top = bottom + 12 - (lift * 5.).round() as i32;
-            let mut cards = [
-                (
-                    Kind::Calendar,
-                    has_calendar,
-                    offset,
-                    small_top
-                        + if stacked && self.layout.codex_first {
-                            step
-                        } else {
-                            0
-                        },
-                    212,
-                    calendar_height,
-                ),
-                (
-                    Kind::Codex,
-                    has_codex,
-                    column,
-                    small_top
-                        + if stacked && !self.layout.codex_first {
-                            step
-                        } else {
-                            0
-                        },
-                    codex::WIDTH,
-                    calendar.height(),
-                ),
-                (Kind::Claude, has_claude, claude_col, small_top + claude_top, claude::WIDTH, calendar.height()),
-                (
-                    Kind::Weather,
-                    has_weather,
-                    0,
-                    weather_top,
-                    width,
-                    weather_height,
-                ),
-            ];
+            let mut cards = if has_widgets {
+                self.cards.clone()
+            } else {
+                vec![]
+            };
             // Paint the dragged card last without changing the stack or scroll range until release.
             if let Some(drag) = self.drag {
-                if let Some(index) = cards
-                    .iter()
-                    .position(|&(kind, visible, ..)| kind == drag.kind && visible)
-                {
-                    cards.swap(index, 3);
+                if let Some(index) = cards.iter().position(|card| card.id == drag.id) {
+                    let card = cards.remove(index);
+                    cards.push(card);
                 } else {
                     self.drag = None;
                 }
             }
-            for (kind, visible, col, row, cw, ch) in cards {
-                if !visible {
-                    continue;
-                }
-                let active = self.drag.filter(|drag| drag.kind == kind);
+            for card in cards {
+                let Rect {
+                    x: col,
+                    y: row,
+                    w: cw,
+                    h: ch,
+                } = card.rect;
+                let active = self.drag.filter(|drag| drag.id == card.id);
                 let (dx, dy) = active.map_or((0, 0), |drag| drag.delta);
                 let cx = x + (col + dx).clamp(0, width - cw);
                 let cy = top + (row + dy).clamp(0, height - ch);
@@ -628,32 +632,11 @@ impl Center {
                         ink,
                     );
                     self.hits
-                        .push((Rect::new(cx, cy, cw, ch), Action::MoveWidget(kind, col)));
+                        .push((Rect::new(cx, cy, cw, ch), Action::MoveWidget(card.id)));
                 }
-                match kind {
-                    Kind::Calendar => calendar.draw(cv, fonts, theme, cx, cy),
-                    Kind::Codex => {
-                        if let Some(card) = &self.codex {
-                            card.draw(cv, fonts, theme, cx, cy, ch);
-                        }
-                    }
-                    Kind::Claude => {
-                        if let Some(card) = &self.claude {
-                            card.draw(cv, fonts, theme, cx, cy, ch);
-                        }
-                    }
-                    Kind::Weather => {
-                        if let Some(card) = &self.weather {
-                            card.draw(cv, fonts, cx, cy, cw);
-                        }
-                    }
-                }
+                card.frame.draw(cv, cx, cy);
             }
-            let left = if has_weather || has_codex || has_claude || !has_calendar {
-                x + (width - 212) / 2
-            } else {
-                left
-            };
+            let left = x + (width - 212) / 2;
             let y = bottom + height + 22;
             if y < h {
                 let mut button = |left: i32, w: i32, title: &str, action: Action| {
@@ -904,6 +887,13 @@ mod tests {
     use super::*;
     use ferron_services::services::notifications::{Notification, model::Store};
 
+    fn card(id: &'static str, width: i32, height: i32) -> Card {
+        Card::new(id, Arc::new(Frame::solid(width, height, Color::rgb(250, 60, 60))))
+    }
+    fn small(id: &'static str) -> Card {
+        card(id, 212, 182)
+    }
+
     fn push(store: &mut Store, id: u32, sender: &str, transient: bool) {
         store.replace(Notification {
             id,
@@ -935,9 +925,12 @@ mod tests {
     }
 
     #[test]
-    fn calendar_sits_below_notifications() {
+    fn cards_sit_below_notifications() {
         let mut fonts = Fonts::new();
-        let mut center = Center::default();
+        let mut center = Center {
+            cards: vec![small("calendar-widget")],
+            ..Default::default()
+        };
         let mut pixels = vec![0; 408 * 640];
         let mut cv = Canvas::new(&mut pixels, 408, 640);
         center.draw(&mut cv, &mut fonts, ThemeKind::Black);
@@ -961,7 +954,7 @@ mod tests {
     }
 
     #[test]
-    fn edit_mode_snaps_calendar_and_scrolls_only_for_overflow() {
+    fn edit_mode_snaps_single_cards_and_scrolls_only_for_overflow() {
         let mut fonts = Fonts::new();
         let mut store = Store::default();
         store.keep_history = true;
@@ -970,6 +963,7 @@ mod tests {
         }
         let mut center = Center {
             groups: group(&store.history),
+            cards: vec![small("a-widget")],
             editing: true,
             ..Default::default()
         };
@@ -979,110 +973,78 @@ mod tests {
         assert!(center.scrollable());
         center.scroll = center.limit;
         for (offset, expected) in [(10, 14), (82, 98), (160, 182)] {
-            center.layout.calendar = Alignment::snap(offset, 168);
+            let align = Alignment::snap(offset, 168);
+            center.layout.align.insert("a-widget".into(), align);
             center.draw(&mut cv, &mut fonts, ThemeKind::Black);
-            assert!(center.hits.iter().any(|(r, a)| matches!(
-                a,
-                Action::MoveWidget(Kind::Calendar, _)
-            ) && r.x == expected
+            assert!(center.hits.iter().any(|(r, a)| matches!(a, Action::MoveWidget(_))
+                && r.x == expected
                 && r.y + r.h < 500));
         }
-        center.calendar_hidden = true;
+        assert!(center.set_cards(vec![]));
         center.draw(&mut cv, &mut fonts, ThemeKind::Black);
         assert!(!center.scrollable());
         assert_eq!((center.scroll, center.limit), (0, 0));
     }
 
     #[test]
-    fn claude_and_codex_remain_separate_with_and_without_calendar() {
-        let mut fonts = Fonts::new();
-        for calendar_hidden in [true, false] {
-            let mut center = Center {
-                calendar_hidden,
-                codex: Some(Default::default()),
-                claude: Some(Default::default()),
-                editing: true,
-                ..Default::default()
-            };
-            let mut pixels = vec![0;464 * 920];
-            let mut cv = Canvas::new(&mut pixels,464,920);
-            center.draw(&mut cv,&mut fonts,ThemeKind::White);
-            let cards:Vec<_> = center.hits.iter().filter_map(|(r,a)| {
-                matches!(a,Action::MoveWidget(..)).then_some(*r)
-            }).collect();
-            assert_eq!(cards.len(), if calendar_hidden {2} else {3});
-            for (i,a) in cards.iter().enumerate() {
-                for b in &cards[i+1..] {
-                    assert!(a.x+a.w <= b.x || b.x+b.w <= a.x || a.y+a.h <= b.y || b.y+b.h <= a.y);
-                }
-            }
-        }
+    fn cards_pair_up_without_overlap() {
+        let layout = WidgetLayout::default();
+        let mut cards = vec![
+            small("a-widget"),
+            small("b-widget"),
+            card("c-widget", 436, 168),
+            small("d-widget"),
+        ];
+        assert_eq!(layout.pack(&mut cards, 436), 182 + 12 + 168 + 12 + 182);
+        let rects: Vec<_> = cards.iter().map(|c| (c.rect.x, c.rect.y)).collect();
+        assert_eq!(rects, [(0, 0), (224, 0), (0, 194), (112, 374)]);
+        // A narrow output stacks them.
+        assert_eq!(layout.pack(&mut cards[..2], 300), 182 * 2 + 12);
     }
 
     #[test]
-    fn editing_lifts_every_card_even_without_calendar() {
-        let mut fonts = Fonts::new();
-        let mut pixels = vec![0; 464 * 840];
-        let mut cv = Canvas::new(&mut pixels, 464, 840);
-        for calendar_hidden in [false, true] {
-            let mut center = Center {
-                calendar_hidden,
-                codex: Some(Default::default()),
-                weather: Some(Arc::new(weather::Card::loading("Test"))),
-                ..Default::default()
-            };
-            center.draw(&mut cv, &mut fonts, ThemeKind::Black);
-            assert!(
-                center
-                    .hits
-                    .iter()
-                    .any(|(_, a)| matches!(a, Action::EditWidgets))
-            );
-            assert!(
-                !center
-                    .hits
-                    .iter()
-                    .any(|(_, a)| matches!(a, Action::MoveWidget(..)))
-            );
-            center.editing = true;
-            center.draw(&mut cv, &mut fonts, ThemeKind::Black);
-            let card = |kind| {
-                center.hits.iter().find_map(|(r, a)| {
-                    matches!(a,Action::MoveWidget(k,_) if *k==kind).then_some(*r)
-                })
-            };
-            let codex = card(Kind::Codex).unwrap();
-            assert_eq!(codex.y, HEADER + 76 + 12 - 5);
-            assert_eq!(card(Kind::Weather).unwrap().y, codex.y + codex.h + 12);
-            if calendar_hidden {
-                assert!(card(Kind::Calendar).is_none());
-            } else {
-                let calendar = card(Kind::Calendar).unwrap();
-                assert_eq!(calendar.y, codex.y);
-                assert_eq!(calendar.x, codex.x + codex.w + 12);
-            }
-        }
-    }
-
-    #[test]
-    fn dragging_either_small_card_swaps_sides_and_weather_moves_between_rows() {
+    fn dragging_swaps_moves_and_aligns() {
         let mut layout = WidgetLayout::default();
-        let drag = |kind, column, delta| Drag {
-            kind,
-            column,
-            start: (0, 0),
-            delta,
+        layout.order = vec!["hidden-widget".into()];
+        let mut cards = vec![small("a-widget"), small("b-widget"), card("c-widget", 436, 168)];
+        let mut drop = |id, delta, cards: &mut Vec<Card>| {
+            layout.sort(cards);
+            layout.pack(cards, 436);
+            layout.place(
+                Drag {
+                    id,
+                    start: (0, 0),
+                    delta,
+                },
+                cards,
+                436,
+            );
+            layout.sort(cards);
+            layout.pack(cards, 436);
+            cards.iter().map(|c| c.id).collect::<Vec<_>>()
         };
-        layout.place(drag(Kind::Codex, 0, (220, 0)), 224, true, true);
-        assert_eq!(layout.calendar, Alignment::Left);
-        assert_eq!(layout.codex, Some(Alignment::Right));
-        layout.place(drag(Kind::Calendar, 0, (224, 0)), 224, true, true);
-        assert_eq!(layout.calendar, Alignment::Right);
-        assert_eq!(layout.codex, Some(Alignment::Left));
-        layout.place(drag(Kind::Weather, 0, (0, -160)), 224, true, true);
-        assert!(layout.weather_first);
-        layout.place(drag(Kind::Weather, 0, (0, 160)), 224, true, true);
-        assert!(!layout.weather_first);
+        assert_eq!(drop("a-widget", (220, 0), &mut cards), ["b-widget", "a-widget", "c-widget"]);
+        assert_eq!(drop("c-widget", (0, -400), &mut cards), ["c-widget", "b-widget", "a-widget"]);
+        assert_eq!(drop("c-widget", (0, 400), &mut cards), ["b-widget", "a-widget", "c-widget"]);
+        cards.retain(|c| c.id == "a-widget");
+        drop("a-widget", (200, 0), &mut cards);
+        assert_eq!(cards[0].rect.x, 224);
+        assert!(layout.order.contains(&"hidden-widget".into()));
+        let data = serde_json::to_vec(&layout).unwrap();
+        assert_eq!(WidgetLayout::parse(&data).unwrap(), layout);
+    }
+
+    #[test]
+    fn old_layout_keeps_its_arrangement() {
+        let layout = WidgetLayout::parse(
+            br#"{"calendar":"Right","codex":"Left","claude":null,"weather_first":true,"codex_first":false}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            layout.order,
+            ["weather-widget", "codex-widget", "calendar-widget", "claude-widget"]
+        );
+        assert_eq!(layout.align["calendar-widget"], Alignment::Right);
     }
 
     #[test]
@@ -1108,10 +1070,7 @@ mod tests {
     #[test]
     fn gallery_stays_available_without_calendar() {
         let mut fonts = Fonts::new();
-        let mut center = Center {
-            calendar_hidden: true,
-            ..Default::default()
-        };
+        let mut center = Center::default();
         let mut pixels = vec![0; 408 * 640];
         let mut cv = Canvas::new(&mut pixels, 408, 640);
         center.draw(&mut cv, &mut fonts, ThemeKind::White);

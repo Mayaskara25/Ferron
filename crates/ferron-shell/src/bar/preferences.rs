@@ -1,27 +1,45 @@
 use std::{env, fs, io, path::PathBuf};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "kebab-case")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Item {
     Tray,
     Network,
     Battery,
     Controls,
-    Cpu,
-    Ram,
-    Codex,
-    Claude,
+    /// The id of an installed extension.
+    Extension(&'static str),
 }
 
 impl Item {
-    pub fn extension(self) -> Option<&'static str> {
+    pub fn name(self) -> &'static str {
         match self {
-            Self::Cpu => Some("cpu-topbar"),
-            Self::Ram => Some("ram-topbar"),
-            Self::Codex => Some("codex-topbar"),
-            Self::Claude => Some("claude-topbar"),
-            _ => None,
+            Self::Tray => "tray",
+            Self::Network => "network",
+            Self::Battery => "battery",
+            Self::Controls => "controls",
+            Self::Extension(id) => id,
         }
+    }
+
+    fn parse(name: &str) -> Option<Self> {
+        Some(match name {
+            "tray" => Self::Tray,
+            "network" => Self::Network,
+            "battery" => Self::Battery,
+            "controls" => Self::Controls,
+            // Names written before extensions were downloaded.
+            "cpu" | "ram" | "codex" | "claude" => {
+                Self::Extension(crate::extension::intern(&format!("{name}-topbar"))?)
+            }
+            id if id.ends_with("-topbar") => Self::Extension(crate::extension::intern(id)?),
+            _ => return None,
+        })
+    }
+}
+
+impl serde::Serialize for Item {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(self.name())
     }
 }
 
@@ -34,25 +52,33 @@ pub fn path() -> PathBuf {
         .join("ferron/topbar.json")
 }
 
-pub fn load() -> io::Result<Vec<Item>> {
-    let bytes = match fs::read(path()) {
-        Ok(bytes) => bytes,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(DEFAULT.to_vec()),
-        Err(e) => return Err(e),
-    };
-    let mut items = serde_json::from_slice::<Vec<Item>>(&bytes)?;
-    let mut seen = Vec::new();
-    items.retain(|item| {
-        if seen.contains(item)
-            || item
-                .extension()
-                .is_some_and(|id| !crate::extension::installed(id))
-        {
-            false
-        } else {
-            seen.push(*item);
-            true
+fn parse(bytes: &[u8]) -> io::Result<Vec<Item>> {
+    let mut items = Vec::new();
+    for name in serde_json::from_slice::<Vec<String>>(bytes)? {
+        if let Some(item) = Item::parse(&name).filter(|item| !items.contains(item)) {
+            items.push(item);
         }
-    });
+    }
     Ok(items)
+}
+
+/// Includes extensions that are not installed. They take no space in the bar.
+pub fn load() -> io::Result<Vec<Item>> {
+    match fs::read(path()) {
+        Ok(bytes) => parse(&bytes),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(DEFAULT.to_vec()),
+        Err(e) => Err(e),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn migrates_old_names_and_round_trips() {
+        let items = parse(br#"["tray","ram","ram-topbar","../x-topbar","new-topbar","gone"]"#).unwrap();
+        let names: Vec<_> = items.iter().map(|i| i.name()).collect();
+        assert_eq!(names, ["tray", "ram-topbar", "new-topbar"]);
+        assert_eq!(parse(&serde_json::to_vec(&items).unwrap()).unwrap(), items);
+    }
 }

@@ -8,9 +8,10 @@ mod mirror;
 mod osd;
 mod theme_watch;
 mod wallpaper;
-mod weather;
+mod extensions;
 #[path = "../../ferron-settings/src/widget_settings.rs"]
 mod widget_settings;
+use crate::extension_host::Surface;
 use calloop::EventLoop;
 use calloop::channel::{self, Event as ChannelEvent, Sender};
 use calloop_wayland_source::WaylandSource;
@@ -134,9 +135,7 @@ enum PopupKind {
     Tray,
     Wifi,
     Battery,
-    Codex,
-    Claude,
-    Usage,
+    Extension(&'static str),
     Settings,
 }
 
@@ -151,8 +150,7 @@ pub struct ShellApp {
     bar_icons: SvgCache,
     center: center::Center,
     widgets: widget_settings::Widgets,
-    weather: weather::Weather,
-    desktop_widgets: HashMap<(u32, desktop_widget::Kind), desktop_widget::DesktopWidget>,
+    desktop_widgets: HashMap<(u32, &'static str), desktop_widget::DesktopWidget>,
     desktop_entries: Vec<desktop_files::Entry>,
     file_layers: HashMap<u32, desktop_files::Icons>,
     selected_file: Option<(std::path::PathBuf, i32)>,
@@ -185,7 +183,10 @@ pub struct ShellApp {
     quick: quick::Controls,
     pub menu: GlobalMenuSnapshot,
     dock_apps: dock::Apps,
-    usage: crate::bar::usage::Usage,
+    extensions: crate::extension_host::Host,
+    /// The bar whose extension dropdown opens once its first frame arrives.
+    opening: Option<(u32, &'static str)>,
+    extension_tick: u32,
     status_items: Vec<crate::bar::preferences::Item>,
     dock_settings: DockSettings,
     tray: Vec<tray::Item>,
@@ -384,6 +385,7 @@ impl ShellApp {
             topbar::Layout {
                 items: &self.status_items,
                 tray_count: self.tray.len(),
+                extensions: &self.extensions.bar_widths(),
             },
             bar.scale as f32,
         )
@@ -467,6 +469,7 @@ impl ShellApp {
             topbar::Layout {
                 items: &self.status_items,
                 tray_count: self.tray.len(),
+                extensions: &self.extensions.bar_widths(),
             },
             width,
             bar.scale as f32,
@@ -498,6 +501,7 @@ impl ShellApp {
             topbar::Layout {
                 items: &self.status_items,
                 tray_count: self.tray.len(),
+                extensions: &self.extensions.bar_widths(),
             },
             width,
             bar.scale as f32,
@@ -572,12 +576,15 @@ impl ShellApp {
 
     fn open_status_popup(&mut self, bar_id: u32, target: HoverTarget) {
         let (kind, (width, height)) = match target {
-            HoverTarget::Usage => {
-                self.usage.refresh_snapshot();
-                (PopupKind::Usage, ferron_cpu_topbar::monitor::popup_size(&self.usage.snapshot))
+            HoverTarget::Extension(id) => {
+                self.opening = None;
+                let Some(size) = self.popup_size(bar_id, id) else {
+                    self.opening = Some((bar_id, id));
+                    self.request_popup(bar_id, id);
+                    return;
+                };
+                (PopupKind::Extension(id), size)
             }
-            HoverTarget::Codex => (PopupKind::Codex, crate::bar::codex::POPUP_SIZE),
-            HoverTarget::Claude => (PopupKind::Claude, crate::bar::claude::POPUP_SIZE),
             HoverTarget::Battery => (PopupKind::Battery, battery::status_popup_size()),
             _ => return,
         };
@@ -593,6 +600,7 @@ impl ShellApp {
             topbar::Layout {
                 items: &self.status_items,
                 tray_count: self.tray.len(),
+                extensions: &self.extensions.bar_widths(),
             },
             width,
             bar.scale as f32,
@@ -607,6 +615,9 @@ impl ShellApp {
             anchor_x,
             1.0,
         );
+        if let PopupKind::Extension(id) = kind {
+            self.request_popup(bar_id, id);
+        }
     }
 
     fn open_settings_popup(&mut self, bar_id: u32) {
@@ -642,6 +653,7 @@ impl ShellApp {
             topbar::Layout {
                 items: &self.status_items,
                 tray_count: self.tray.len(),
+                extensions: &self.extensions.bar_widths(),
             },
             width,
             bar.scale as f32,
@@ -670,7 +682,7 @@ impl ShellApp {
         };
         let top_margin = if kind == PopupKind::Desktop {
             self.selected_file.as_ref().map_or(0, |(_, top)| *top)
-        } else if matches!(kind, PopupKind::Battery | PopupKind::Codex | PopupKind::Claude | PopupKind::Usage) {
+        } else if matches!(kind, PopupKind::Battery | PopupKind::Extension(_)) {
             battery::status_popup_top_margin()
         } else {
             menu_popup::top_margin_for_bar()
@@ -901,12 +913,10 @@ impl ShellApp {
         if let Some(popup) = self
             .popup
             .as_mut()
-            .filter(|p| p.bar_id == id && matches!(p.kind, PopupKind::Battery | PopupKind::Codex | PopupKind::Claude | PopupKind::Usage))
+            .filter(|p| p.bar_id == id && matches!(p.kind, PopupKind::Battery | PopupKind::Extension(_)))
         {
             let target = match popup.kind {
-                PopupKind::Usage => HoverTarget::Usage,
-                PopupKind::Codex => HoverTarget::Codex,
-                PopupKind::Claude => HoverTarget::Claude,
+                PopupKind::Extension(id) => HoverTarget::Extension(id),
                 _ => HoverTarget::Battery,
             };
             match topbar::status_anchor_logical_x(
@@ -918,6 +928,7 @@ impl ShellApp {
                 topbar::Layout {
                     items: &self.status_items,
                     tray_count: self.tray.len(),
+                    extensions: &self.extensions.bar_widths(),
                 },
                 popup.w,
                 scale as f32,
@@ -969,14 +980,23 @@ impl ShellApp {
                 .filter(|p| p.bar_id == id)
                 .map_or(HoverTarget::None, |p| match p.kind {
                     PopupKind::System => HoverTarget::Logo,
-                    PopupKind::Codex => HoverTarget::Codex,
-                    PopupKind::Claude => HoverTarget::Claude,
-                    PopupKind::Usage => HoverTarget::Usage,
+                    PopupKind::Extension(id) => HoverTarget::Extension(id),
                     PopupKind::GlobalMenu => HoverTarget::Menu(p.menu_index),
                     _ => HoverTarget::None,
                 });
 
         let blur_rects = {
+            let frames: Vec<_> = self
+                .status_items
+                .iter()
+                .filter_map(|item| {
+                    let crate::bar::preferences::Item::Extension(id) = *item else {
+                        return None;
+                    };
+                    let frame = self.extensions.frame(id, Surface::Bar, scale as f32)?;
+                    Some((id, &**frame))
+                })
+                .collect();
             let mut cv = Canvas::with_scale(buf, pw, ph, scale as f32);
             cv.clear(Color::TRANSPARENT);
             topbar::draw(
@@ -989,7 +1009,7 @@ impl ShellApp {
                 &self.menu,
                 &self.tray,
                 &self.status_items,
-                &self.usage,
+                &frames,
                 open_menu,
                 scale as f32,
                 self.bar_hovered,
@@ -1091,15 +1111,11 @@ impl ShellApp {
                         scale as f32,
                     );
                 }
-                PopupKind::Usage => ferron_cpu_topbar::monitor::draw_popup(
-                    &mut cv, &mut self.fonts, &self.usage.snapshot, scale as f32, self.theme,
-                ),
-                PopupKind::Codex => self.usage.codex.card.draw_popup(
-                    &mut cv, &mut self.fonts, self.theme, 5, 5, popup.w - 10,
-                ),
-                PopupKind::Claude => self.usage.claude.card.draw_popup(
-                    &mut cv, &mut self.fonts, self.theme, 5, 5, popup.w - 10,
-                ),
+                PopupKind::Extension(id) => {
+                    if let Some(frame) = self.extensions.frame(id, Surface::Popup, scale as f32) {
+                        frame.draw(&mut cv, 0, 0);
+                    }
+                }
                 PopupKind::Battery => battery::draw_status(
                     &mut cv,
                     &mut self.fonts,
@@ -1284,6 +1300,7 @@ pub fn run(
     let (catalog_tx, catalog_rx) = channel::channel();
     let (status_tx, status_rx) = channel::channel();
     let (widgets_tx, widgets_rx) = channel::channel();
+    let (extension_tx, extension_rx) = channel::channel();
     let (files_tx, files_rx) = channel::channel();
     let (agent_tx, agent_rx) = channel::channel();
     let (contrast_tx, contrast_rx) = channel::channel();
@@ -1307,7 +1324,6 @@ pub fn run(
         bar_icons: SvgCache::icon_masks(),
         center: center::Center::default(),
         widgets: widget_settings::Widgets::load().unwrap_or_default(),
-        weather: Default::default(),
         desktop_widgets: HashMap::new(),
         desktop_entries: Vec::new(),
         file_layers: HashMap::new(),
@@ -1346,7 +1362,9 @@ pub fn run(
         quick: quick::Controls::new(quick_tx).with_bluetooth(bluetooth_tx),
         menu: GlobalMenuSnapshot::default(),
         dock_apps: dock::Apps::load(&dock_settings),
-        usage: Default::default(),
+        extensions: crate::extension_host::Host::new(extension_tx),
+        opening: None,
+        extension_tick: 0,
         status_items: crate::bar::preferences::load()
             .unwrap_or_else(|_| crate::bar::preferences::DEFAULT.to_vec()),
         dock_settings,
@@ -1395,9 +1413,9 @@ pub fn run(
     loop_handle
         .insert_source(widgets_rx, |event, _, app| {
             if let ChannelEvent::Msg(widgets) = event {
-                app.center.calendar_hidden = !widgets.center;
                 app.widgets = widgets;
                 app.sync_widget();
+                app.request_extensions();
                 app.mark_all_dirty();
             }
         })
@@ -1425,28 +1443,18 @@ pub fn run(
     loop_handle
         .insert_source(Timer::immediate(), move |_, _, app| {
             mirror.sync(app);
-            app.sync_widget();
             app.sync_files();
-            let monitor_open = app.popup.as_ref().is_some_and(|p| p.kind == PopupKind::Usage);
-            if app.usage.update(&app.status_items, monitor_open) {
-                for bar in app.bars.values_mut().filter(|bar| bar.configured) {
-                    bar.dirty = true;
-                }
-            }
-            if let Some(popup) = app.popup.as_mut().filter(|p| p.kind == PopupKind::Usage) {
-                let (width,height) = ferron_cpu_topbar::monitor::popup_size(&app.usage.snapshot);
-                if (popup.w,popup.h) != (width,height) {
-                    popup.w = width;
-                    popup.h = height;
-                    popup.drawn_hash = 0;
-                    popup.layer.set_size(width as u32, height as u32);
-                    popup.layer.commit();
-                }
-                popup.dirty = true;
-            }
+            app.request_extensions();
             TimeoutAction::ToDuration(interval)
         })
-        .expect("failed to register resource monitor timer");
+        .expect("failed to register extension timer");
+    loop_handle
+        .insert_source(extension_rx, |event, _, app| {
+            if let ChannelEvent::Msg(event) = event {
+                app.extension_event(event);
+            }
+        })
+        .expect("failed to insert extension channel");
     loop_handle
         .insert_source(quick_rx, |event, _, app| {
             if let ChannelEvent::Msg(update) = event {
@@ -1494,8 +1502,7 @@ pub fn run(
         .insert_source(status_rx, |event, _, app| {
             if let ChannelEvent::Msg(items) = event {
                 app.status_items = items;
-                let monitor_open = app.popup.as_ref().is_some_and(|p| p.kind == PopupKind::Usage);
-                app.usage.update(&app.status_items, monitor_open);
+                app.request_extensions();
                 app.bar_hovered = HoverTarget::None;
                 app.mark_all_dirty();
             }
@@ -2176,6 +2183,7 @@ impl PointerHandler for ShellApp {
                     topbar::Layout {
                         items: &self.status_items,
                         tray_count: self.tray.len(),
+                        extensions: &self.extensions.bar_widths(),
                     },
                     bar_scale as f32,
                 );
@@ -2279,11 +2287,9 @@ impl PointerHandler for ShellApp {
                                     self.open_wifi_popup(bar_id);
                                 }
                             }
-                            target @ (HoverTarget::Battery | HoverTarget::Codex | HoverTarget::Claude | HoverTarget::Usage) => {
+                            target @ (HoverTarget::Battery | HoverTarget::Extension(_)) => {
                                 let kind = match target {
-                                    HoverTarget::Usage => PopupKind::Usage,
-                                    HoverTarget::Codex => PopupKind::Codex,
-                                    HoverTarget::Claude => PopupKind::Claude,
+                                    HoverTarget::Extension(id) => PopupKind::Extension(id),
                                     _ => PopupKind::Battery,
                                 };
                                 if self.popup.as_ref().is_some_and(|p| {
@@ -2421,7 +2427,7 @@ impl PointerHandler for ShellApp {
                     }
                     continue;
                 }
-                Some(PopupKind::Codex | PopupKind::Claude | PopupKind::Usage) => continue,
+                Some(PopupKind::Extension(_)) => continue,
                 Some(PopupKind::Battery) => {
                     let hit = !matches!(event.kind, PointerEventKind::Leave { .. })
                         && battery::settings_at(event.position.0, event.position.1);
