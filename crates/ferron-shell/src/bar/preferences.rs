@@ -45,6 +45,35 @@ impl serde::Serialize for Item {
 
 pub const DEFAULT: [Item; 4] = [Item::Tray, Item::Network, Item::Battery, Item::Controls];
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Preferences {
+    pub items: Vec<Item>,
+    pub show_app_menu: bool,
+}
+
+impl Default for Preferences {
+    fn default() -> Self {
+        Self {
+            items: DEFAULT.to_vec(),
+            show_app_menu: true,
+        }
+    }
+}
+
+impl Preferences {
+    pub fn to_json(&self) -> serde_json::Result<Vec<u8>> {
+        #[derive(serde::Serialize)]
+        struct Stored<'a> {
+            items: &'a [Item],
+            show_app_menu: bool,
+        }
+        serde_json::to_vec(&Stored {
+            items: &self.items,
+            show_app_menu: self.show_app_menu,
+        })
+    }
+}
+
 pub fn path() -> PathBuf {
     env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
@@ -52,21 +81,52 @@ pub fn path() -> PathBuf {
         .join("ferron/topbar.json")
 }
 
-fn parse(bytes: &[u8]) -> io::Result<Vec<Item>> {
+fn parse_items(names: Vec<String>) -> Vec<Item> {
     let mut items = Vec::new();
-    for name in serde_json::from_slice::<Vec<String>>(bytes)? {
+    for name in names {
         if let Some(item) = Item::parse(&name).filter(|item| !items.contains(item)) {
             items.push(item);
         }
     }
-    Ok(items)
+    items
+}
+
+fn default_show_app_menu() -> bool {
+    true
+}
+
+fn parse(bytes: &[u8]) -> io::Result<Preferences> {
+    #[derive(serde::Deserialize)]
+    #[serde(untagged)]
+    enum Raw {
+        Legacy(Vec<String>),
+        Current {
+            #[serde(default)]
+            items: Option<Vec<String>>,
+            #[serde(default = "default_show_app_menu")]
+            show_app_menu: bool,
+        },
+    }
+    match serde_json::from_slice::<Raw>(bytes)? {
+        Raw::Legacy(names) => Ok(Preferences {
+            items: parse_items(names),
+            show_app_menu: true,
+        }),
+        Raw::Current {
+            items,
+            show_app_menu,
+        } => Ok(Preferences {
+            items: items.map(parse_items).unwrap_or_else(|| DEFAULT.to_vec()),
+            show_app_menu,
+        }),
+    }
 }
 
 /// Includes extensions that are not installed. They take no space in the bar.
-pub fn load() -> io::Result<Vec<Item>> {
+pub fn load() -> io::Result<Preferences> {
     match fs::read(path()) {
         Ok(bytes) => parse(&bytes),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(DEFAULT.to_vec()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Preferences::default()),
         Err(e) => Err(e),
     }
 }
@@ -84,9 +144,21 @@ mod tests {
     use super::*;
     #[test]
     fn migrates_old_names_and_round_trips() {
-        let items = parse(br#"["tray","ram","ram-topbar","../x-topbar","new-topbar","gone"]"#).unwrap();
-        let names: Vec<_> = items.iter().map(|i| i.name()).collect();
+        let prefs = parse(br#"["tray","ram","ram-topbar","../x-topbar","new-topbar","gone"]"#)
+            .unwrap();
+        let names: Vec<_> = prefs.items.iter().map(|i| i.name()).collect();
         assert_eq!(names, ["tray", "ram-topbar", "new-topbar"]);
-        assert_eq!(parse(&serde_json::to_vec(&items).unwrap()).unwrap(), items);
+        assert!(prefs.show_app_menu);
+        assert_eq!(parse(&prefs.to_json().unwrap()).unwrap(), prefs);
+    }
+
+    #[test]
+    fn round_trips_hidden_app_menu() {
+        let prefs = Preferences {
+            items: vec![Item::Network, Item::Controls],
+            show_app_menu: false,
+        };
+        let decoded = parse(&prefs.to_json().unwrap()).unwrap();
+        assert_eq!(decoded, prefs);
     }
 }

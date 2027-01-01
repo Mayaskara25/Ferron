@@ -164,7 +164,7 @@ fn matches_search(page: Page, label: &str, query: &str) -> bool {
             "software", "storage", "disk", "memory", "ram", "processor", "cpu", "kernel", "version", "os",
         ],
 
-        Page::TopBar => &["topbar","menubar","panel","systemtray","statusbar","clock","icons","extensions","addons"],
+        Page::TopBar => &["topbar","menubar","panel","systemtray","statusbar","clock","icons","extensions","addons","appmenu","appname","ferron","window"],
         Page::Widgets => &["calendar","desktopwidgets","plugins","extensions","marketplace"],
         Page::DesktopDock => &[
             "desktop",
