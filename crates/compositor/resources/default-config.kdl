@@ -110,6 +110,11 @@ layout {
     // Set gaps around windows in logical pixels. Tiled windows extend through the bottom gap.
     gaps 16
 
+    // Keep workspace and fullscreen backdrops transparent so the wallpaper
+    // shows through translucent windows and surfaces.
+    background-color "transparent"
+    fullscreen-backdrop-color "#00000000"
+
     // When to center a column when changing focus, options are:
     // - "never", default behavior, focusing an off-screen column will keep at the left
     //   or right edge of the screen.
@@ -117,6 +122,9 @@ layout {
     // - "on-overflow", focusing a column will center it if it doesn't fit
     //   together with the previously focused column.
     center-focused-column "never"
+
+    // Center a lone non-fullscreen window on the screen instead of sticking it to the left edge.
+    always-center-single-column
 
     // You can customize the widths that "switch-preset-column-width" (Mod+R) toggles between.
     preset-column-widths {
@@ -135,7 +143,7 @@ layout {
     // preset-window-heights { }
 
     // You can change the default width of the new windows.
-    default-column-width { proportion 0.5; }
+    default-column-width { proportion 1.0; }
     // If you leave the brackets empty, the windows themselves will decide their initial width.
     // default-column-width {}
 
@@ -156,7 +164,7 @@ layout {
         // off
 
         // How many logical pixels the ring extends out from the windows.
-        width 4
+        width 2
 
         // Colors can be set in a variety of ways:
         // - CSS named colors: "red"
@@ -338,6 +346,18 @@ layer-rule {
         blur true
         xray false
     }
+}
+
+// Keep the wallpaper static in the backdrop so translucent windows reveal it cleanly.
+layer-rule {
+    match namespace="^ferron-wallpaper$"
+    place-within-backdrop true
+}
+
+// Avoid drawing a solid border rectangle behind common terminals so clear or frosted transparency works cleanly.
+window-rule {
+    match app-id=r#"^(alacritty|foot|kitty|com\.mitchellh\.ghostty|org\.wezfurlong\.wezterm)$"#
+    draw-border-with-background false
 }
 
 // Work around WezTerm's initial configure bug

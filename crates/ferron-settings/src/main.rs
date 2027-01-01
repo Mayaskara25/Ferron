@@ -14,6 +14,7 @@ mod market;
 mod about;
 mod app_icons;
 mod appearance;
+mod appearance_config;
 mod bluetooth;
 mod blur;
 mod credentials;
@@ -65,7 +66,6 @@ struct Settings {
     pointer: Option<pointer::Pointer>,
     keybinds: keybinds::Keybinds,
     users: users::Users,
-    animations: bool,
     notifications: notifications::Preferences,
     blur: blur::WindowBlur,
 }
@@ -89,7 +89,6 @@ impl Default for Settings {
             power: Default::default(),
             pointer: None,
             keybinds: Default::default(),
-            animations: true,
             notifications: Default::default(),
             widgets: Default::default(),
             market: Default::default(),
@@ -147,6 +146,8 @@ impl App for Settings {
                     self.display.reload();
                 } else if self.page == Page::Power {
                     self.power.reload_stasis();
+                } else if self.page == Page::Appearance {
+                    self.appearance.reload();
                 }
             }
 
@@ -203,8 +204,6 @@ impl Settings {
 
             Page::Appearance => {
                 self.appearance.show(ui);
-                ui.separator();
-                ui.switch(&mut self.animations, "Animations");
             }
 
             Page::Bluetooth => {
