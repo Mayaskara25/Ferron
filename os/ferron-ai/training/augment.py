@@ -59,3 +59,36 @@ def augment(train, validation):
             rows.append(dict(instruction=text, context=context, expected_action=target))
     rng.shuffle(rows)
     return "".join(json.dumps(row, separators=(",",":"))+"\n" for row in rows)
+
+
+def with_abstentions(train, validation):
+    """Teach plain-text abstention, keeping the v2 tool schema and system prompt."""
+    rng = random.Random(313)
+    examples = [
+        "Help me", "Can you help me", "Please help", "Hi", "Helo what is your name",
+        "How are you", "Tell me about yourself", "What can you do", "What is pyhton",
+        "Can you explain LoRA", "Why is the sky blue", "Thanks", "I am confused",
+        "Tell me more", "Is Brave open source", "Explain this", "Explain tiling",
+        "How do I open Firefox", "What is a floating window", "What does minimize mean",
+        "Do not close Brave", "Never open Firefox", "Don't minimize this window",
+        "Cancel", "Wait", "No thanks", "Don't switch windows", "Stop",
+        "Bring", "Focus", "Switch", "Open what", "Scan Brave and explain",
+        "Switch every window to tilt", "Float all windows", "Move left", "Right",
+    ]
+    held_out = [
+        "Could you help me please", "Hello what is your name", "Explain Python training",
+        "Why use Firefox", "What does fullscreen do", "Don't focus Chrome",
+        "Leave Brave alone", "Not now", "Which app", "Scan Firefox and explain it",
+    ]
+    rows = [json.loads(line) for line in train.splitlines()]
+    checks = [json.loads(line) for line in validation.splitlines()]
+    states = [row["context"] for row in rows if "windows" in row["context"]]
+    for dest, prompts, repeats in [(rows, examples, 3), (checks, held_out, 1)]:
+        for prompt in prompts:
+            for state in rng.sample(states, repeats):
+                dest.append(dict(instruction=prompt, context=state, expected_action=None))
+    rng.shuffle(rows)
+    assert not {r["instruction"].casefold() for r in rows} & {r["instruction"].casefold() for r in checks}
+    def dump(items):
+        return "".join(json.dumps(row, separators=(",", ":")) + "\n" for row in items)
+    return dump(rows), dump(checks)

@@ -40,6 +40,8 @@ def read(split):
         raise ValueError("Empty dataset")
     for row in rows:
         act = row["expected_action"]
+        if act is None:
+            continue
         assert set(act) == {"action", *ACTIONS[act["action"]][1]}
     return rows
 
@@ -49,6 +51,14 @@ def messages(row):
             {"role": "user", "content": "Desktop: " + state + "\nCommand: " + row["instruction"]}]
 
 def example(tokenizer, row):
+    if row["expected_action"] is None:
+        # Keep the action template identical to production. No invented tool is executable.
+        prompt = tokenizer.apply_chat_template(messages(row), tools=TOOLS, tokenize=False,
+                                               add_generation_prompt=True)
+        ids = tokenizer.encode(prompt, add_special_tokens=False)
+        target = tokenizer.encode("NO_ACTION<end_of_turn>", add_special_tokens=False)
+        assert len(ids) + len(target) <= 2048
+        return ids, ids + target, "NO_ACTION"
     args = dict(row["expected_action"])
     name = args.pop("action")
     answer = {"role": "assistant", "content": "", "tool_calls": [
@@ -104,7 +114,7 @@ def main():
             raw = tok.decode(y[0, len(prompt):], skip_special_tokens=False)
             report.append(dict(instruction=row["instruction"], expected=target, generated=raw,
                                exact=call_text(raw) == target))
-        print("Exact function calls:", sum(r["exact"] for r in report), "/", len(report))
+        print("Exact responses:", sum(r["exact"] for r in report), "/", len(report))
         return report
     print("Base model")
     report = {"baseline": evaluate(base)}

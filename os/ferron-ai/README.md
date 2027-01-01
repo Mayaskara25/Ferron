@@ -92,6 +92,31 @@ Try "Open Firefox", "Minimize it", "Restore it", "Make it fullscreen" and
 or "exit" to leave. Chat history is not saved. Fullscreen and maximize replies
 acknowledge the request because window snapshots omit those flags.
 
+### Window navigation and OCR
+
+In chat, “tile all windows” and “switch every window to floating mode”
+affect unminimized windows across workspaces. “Left”, “move left”, “right”
+and “move right” focus adjacent columns in the scrolling layout. These
+commands run directly through Ferron IPC. “Help me” stays local.
+
+“Scan Brave and explain” uses the selected window's Wayland identifier with
+`grim -T` and pipes the image to Tesseract (English language data required).
+For multiple windows, use “scan #42 and explain” with a listed ID.
+Only visible page content is available. The first 4,200 OCR characters
+go to the saved reasoning model in a separate conversation. With a custom API,
+review the destination and reply “yes” to send or “no” to discard. The text
+can include private information. Any other turn discards the pending scan.
+An explanation is never executed as a command.
+
+### Training the action model
+
+Run `python3 os/ferron-ai/training/make_colab.py --v3` to rebuild the Colab
+notebook. Pilot 3 includes 111 no-action examples alongside 552 action
+examples. It evaluates 10 held-out instructions of each type. Native routing
+handles layout, scanning and reasoning. The model should emit `NO_ACTION`
+when no single supported function call is appropriate. Running the generator
+does not train or replace installed weights.
+
 ### Ferron AI settings
 
 Open `ferron-settings --ai` on Ferron OS. To test on another distribution,

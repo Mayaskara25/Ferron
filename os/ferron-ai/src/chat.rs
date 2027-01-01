@@ -1,10 +1,13 @@
 //! Session-only command chat. Replies describe observable desktop state.
-use crate::preview;
+use crate::{
+    desktop_commands::{self, CommandKind},
+    preview,
+};
 use ferron_ai::{Action, Desktop, Ferron, Mode, Result, Target, dispatch};
 use std::io::{self, BufRead, Write};
 use std::time::{Duration, Instant};
 
-const HELP: &str = "Try: Open Firefox · What apps are open? · Minimize it · Restore it · Make it fullscreen · Float this window. Ask questions directly or say “Search the web for Rust tutorials”. Type forget to clear memory or exit to leave.";
+const HELP: &str = "Try: Open Firefox · What apps are open? · Minimize it · Restore it · Make it fullscreen · Float this window. Try “tile all windows”, “float all windows”, “left”, “right” or “scan Brave and explain”. Ask questions directly or say “Search the web for Rust tutorials”. Type forget to clear memory or exit to leave.";
 const EXECUTE: Mode = Mode::Execute {
     confirmed_close: None,
 };
@@ -12,6 +15,7 @@ const EXECUTE: Mode = Mode::Execute {
 #[derive(Default)]
 struct Chat {
     last: Option<u64>,
+    pending_scan: Option<((crate::config::Config, bool), String)>,
     conversation: crate::conversation::Conversation,
 }
 
@@ -33,6 +37,9 @@ fn matches_app(app: &str, w: &Target) -> bool {
 }
 
 fn named_focus(name: &str, windows: &[Target]) -> Result<Action> {
+    window_id(name, windows, false).map(|id| Action::Focus { id })
+}
+fn window_id(name: &str, windows: &[Target], scan: bool) -> Result<u64> {
     let name = match name {
         "brave" => "brave-browser",
         "chrome" => "google-chrome",
@@ -46,12 +53,16 @@ fn named_focus(name: &str, windows: &[Target]) -> Result<Action> {
         .map(|w| w.id)
         .collect();
     match ids.as_slice() {
-        [id] => Ok(Action::Focus { id: *id }),
+        [id] => Ok(*id),
         [] => Err("No matching window. Ask “What apps are open?” to see window IDs.".into()),
         _ => Err(format!(
             "Which window? {}",
             ids.iter()
-                .map(|id| format!("focus #{id}"))
+                .map(|id| if scan {
+                    format!("scan #{id} and explain")
+                } else {
+                    format!("focus #{id}")
+                })
                 .collect::<Vec<_>>()
                 .join(" or ")
         )),
@@ -220,7 +231,13 @@ fn conversational(cmd: &str) -> bool {
         "can you solve ",
         "can you compare ",
         "can you calculate ",
-        "help me understand ",
+        "help me ",
+        "can you help ",
+        "could you help ",
+        "can you describe ",
+        "can you summarize ",
+        "can you give ",
+        "please tell ",
         "more details",
         "go on",
     ]
@@ -233,6 +250,17 @@ impl Chat {
         // Keep legacy /ask text-only. Stripping it must never turn a question into an action.
         let legacy = text == "/ask" || text.starts_with("/ask ");
         let text = if legacy { text[4..].trim() } else { text };
+        if let Some((provider, ocr)) = self.pending_scan.take() {
+            if !legacy && matches!(text.trim().to_ascii_lowercase().as_str(), "yes" | "send") {
+                return crate::conversation::explain_scan(provider, &ocr);
+            }
+            if matches!(
+                text.trim().to_ascii_lowercase().as_str(),
+                "no" | "cancel" | "stop"
+            ) {
+                return Ok("Scan discarded. Nothing sent.".into());
+            }
+        }
         if let Some(query) = crate::search::query(text) {
             return crate::search::search(query);
         }
@@ -251,6 +279,7 @@ impl Chat {
             .map_or(cmd, |(_, rest)| rest);
         match greeting.trim_end_matches('?') {
             "help" => return Ok(HELP.into()),
+            "help me" | "can you help me" | "could you help me" | "can you help" | "please help me" | "i need help" => return Ok("Of course. What would you like to do? I can explain a topic, scan an app, or arrange your windows.".into()),
             "hi" | "hey" | "hello" | "helo" | "hi ferron" | "hello ferron" => {
                 return Ok("Hi! What can I help you with?".into());
             }
@@ -303,17 +332,50 @@ impl Chat {
         if let Some(("pen" | "oen" | "opne", name)) = cmd.split_once(' ') {
             return Ok(format!("Did you mean “open {name}”?"));
         }
+        let polite = ["can you ", "could you ", "would you "]
+            .iter()
+            .find_map(|prefix| cmd.strip_prefix(prefix));
+        let phrase = polite.map(|s| s.trim_end_matches('?')).unwrap_or(cmd);
+        let phrase = phrase.strip_prefix("please ").unwrap_or(phrase);
+        if !legacy && let Some(command) = desktop_commands::parse(phrase) {
+            match command {
+                CommandKind::Direction(right) => {
+                    let (id, message) = desktop_commands::direction(d, right)?;
+                    self.last = Some(id);
+                    return Ok(message);
+                }
+                CommandKind::Layout(floating) => return desktop_commands::layout(d, floating),
+                CommandKind::Scan(name) => {
+                    let ws = d.windows()?;
+                    let id = window_id(name, &ws, true)?;
+                    if ws.iter().any(|w| w.id == id && w.minimized) {
+                        return Err("Restore that window before scanning.".into());
+                    }
+                    let provider = crate::conversation::current()?;
+                    let text = desktop_commands::ocr(id)?;
+                    if provider.0.custom {
+                        let host = reqwest::Url::parse(&provider.0.endpoint)
+                            .ok()
+                            .and_then(|u| u.host_str().map(str::to_owned))
+                            .ok_or("Invalid API endpoint.")?;
+                        let question = format!(
+                            "Send {} characters of OCR text from window #{id} to {} at {host}? Type yes or no.",
+                            text.chars().count(),
+                            provider.0.model
+                        );
+                        self.pending_scan = Some((provider, text));
+                        return Ok(question);
+                    }
+                    return crate::conversation::explain_scan(provider, &text);
+                }
+            }
+        }
         if conversational(greeting) {
             return self.conversation.ask(text);
         }
         if legacy {
             return Ok("I kept that local. Type the desktop command directly to use it.".into());
         }
-        let polite = ["can you ", "could you ", "would you "]
-            .iter()
-            .find_map(|prefix| cmd.strip_prefix(prefix));
-        let phrase = polite.map(|s| s.trim_end_matches('?')).unwrap_or(cmd);
-        let phrase = phrase.strip_prefix("please ").unwrap_or(phrase);
         let phrase = match phrase {
             "make this window full screen" | "make this window fullscreen" => {
                 "fullscreen this window"
@@ -335,6 +397,12 @@ impl Chat {
                 )
             {
                 return Ok("I couldn't identify a desktop action. Type help for examples.".into());
+            }
+            if !preview::looks_like_command(phrase) {
+                return Ok(
+                    "I’m not sure what you mean. Ask a question or type help for desktop commands."
+                        .into(),
+                );
             }
             let proposal = preview::propose(d, text)
                 .map_err(|_| "I couldn't match that to a command. Type help for examples.")?;
@@ -465,6 +533,8 @@ mod tests {
     fn routes_questions_without_sending_commands() {
         for q in [
             "explain rust",
+            "what is pyhton",
+            "can you help me understand python",
             "what is a window manager?",
             "solve 45 + 26",
             "can you compare rust and c?",
@@ -493,6 +563,11 @@ mod tests {
         let mut desktop = Ferron::default();
         for (input, expected) in [
             ("Hi!", "Hi!"),
+            ("can you help me", "Of course"),
+            ("can you help me?", "Of course"),
+            ("help me", "Of course"),
+            ("please help me?", "Of course"),
+            ("random words", "I’m not sure"),
             ("helo what is your name", "I'm Aether"),
             ("how are you?", "I'm ready"),
             ("oen firefox", "Did you mean"),

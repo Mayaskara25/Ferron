@@ -5,6 +5,43 @@ use serde_json::{Value, json};
 // Rendered with the adapter's developer message and tool declarations. llama.cpp adds BOS.
 const TEMPLATE: &str = include_str!("prompt-v2.txt");
 
+pub fn looks_like_command(phrase: &str) -> bool {
+    matches!(
+        phrase.split_whitespace().next(),
+        Some(
+            "focus"
+                | "open"
+                | "launch"
+                | "start"
+                | "run"
+                | "close"
+                | "quit"
+                | "bring"
+                | "activate"
+                | "switch"
+                | "go"
+                | "minimize"
+                | "minimise"
+                | "maximize"
+                | "maximise"
+                | "unmaximize"
+                | "float"
+                | "tile"
+                | "split"
+                | "fullscreen"
+                | "restore"
+                | "make"
+                | "put"
+                | "hide"
+                | "move"
+                | "show"
+                | "send"
+                | "exit"
+                | "take"
+        )
+    )
+}
+
 fn guard(text: &str) -> Result<bool> {
     let lower = text.trim().to_lowercase().replace('’', "'");
     let words: Vec<_> = lower
@@ -84,6 +121,12 @@ fn infer(text: &str, state: String) -> Result<Action> {
             "stop":["<end_function_call>"],"special":true,"cache_prompt":true
         }),
     )?;
+    if reply["content"]
+        .as_str()
+        .is_some_and(|s| s.trim().starts_with("NO_ACTION"))
+    {
+        return Err("No action proposed.".into());
+    }
     if reply["stop_type"] != "word" || reply["truncated"] == true {
         return Err("Incomplete model response".into());
     }
@@ -178,6 +221,15 @@ pub fn ask(d: &mut impl Desktop, text: &str) -> Result<Value> {
 
 pub fn propose(d: &mut impl Desktop, text: &str) -> Result<Action> {
     let launch = guard(text)?;
+    let lower = text.trim().to_lowercase();
+    let phrase = ["can you ", "could you ", "would you "]
+        .iter()
+        .find_map(|p| lower.strip_prefix(p))
+        .unwrap_or(&lower);
+    let phrase = phrase.strip_prefix("please ").unwrap_or(phrase);
+    if !looks_like_command(phrase) || crate::desktop_commands::parse(phrase).is_some() {
+        return Err("No model action proposed. Try ferron-ai chat.".into());
+    }
     let mut focused = None;
     let state = if launch {
         let apps = d.apps()?;

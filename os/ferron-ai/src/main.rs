@@ -1,6 +1,7 @@
 mod chat;
 mod config;
 mod conversation;
+mod desktop_commands;
 mod llama;
 mod preview;
 mod search;

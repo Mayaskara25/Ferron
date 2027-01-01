@@ -4,7 +4,8 @@ import json
 from pathlib import Path
 
 root = Path(__file__).resolve().parent
-v2 = "--v2" in sys.argv
+v3 = "--v3" in sys.argv
+v2 = "--v2" in sys.argv or v3
 cells = []
 
 def add(kind, text):
@@ -24,6 +25,10 @@ files = {n: (root/n).read_text() for n in ('train.jsonl','validation.jsonl','tra
 if v2:
     from augment import augment
     files["train.jsonl"] = augment(files["train.jsonl"], files["validation.jsonl"])
+    if v3:
+        from augment import with_abstentions
+        files["train.jsonl"], files["validation.jsonl"] = with_abstentions(
+            files["train.jsonl"], files["validation.jsonl"])
     for cell in cells:
         cell["source"] = [line.replace("40 examples", "552 examples").replace("270M", "270M · Pilot 2") for line in cell["source"]]
 add("code", """from pathlib import Path
@@ -64,4 +69,11 @@ if v2:
     for cell in cells:
         cell["source"] = [line.replace("/content/ferron'", "/content/ferron-v2'").replace("ferron-adapter", "ferron-adapter-v2") for line in cell["source"]]
 name = "Ferron-FunctionGemma-v2.ipynb" if v2 else "Ferron-FunctionGemma.ipynb"
+if v3:
+    name = "Ferron-FunctionGemma-v3.ipynb"
+    for cell in cells:
+        cell["source"] = [line.replace("ferron-v2", "ferron-v3").replace("adapter-v2", "adapter-v3")
+                          .replace("Pilot 2", "Pilot 3").replace("552 examples", "663 examples")
+                          .replace("10 validation", "20 validation").replace("These ten", "These twenty")
+                          for line in cell["source"]]
 (root/name).write_text(json.dumps(nb, indent=1)+'\n')
