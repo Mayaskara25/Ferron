@@ -27,11 +27,18 @@ pub fn set_muted(muted: bool) -> std::io::Result<()> {
     }
 }
 
-/// Ferron AI belongs to Ferron OS. Preview builds show it elsewhere for testing.
+/// Shows Ferron AI outside Ferron OS, whichever way the shell was built.
+/// `scripts/update-desktop.sh --ai-preview` creates it.
+const PREVIEW: &str = "ai-preview";
+
+/// Ferron AI belongs to Ferron OS. Previews show it elsewhere for testing.
 pub fn supported() -> bool {
     static OS: OnceLock<bool> = OnceLock::new();
     cfg!(feature = "ai-preview")
-        || *OS.get_or_init(|| is_ferron(&fs::read_to_string("/etc/os-release").unwrap_or_default()))
+        || *OS.get_or_init(|| {
+            path().with_file_name(PREVIEW).is_file()
+                || is_ferron(&fs::read_to_string("/etc/os-release").unwrap_or_default())
+        })
 }
 
 fn is_ferron(os_release: &str) -> bool {

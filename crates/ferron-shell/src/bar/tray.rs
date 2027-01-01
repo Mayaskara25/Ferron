@@ -309,6 +309,57 @@ pub async fn service(tx: Sender<Vec<Item>>, mut requests: Receiver<Request>) {
 mod tests {
     use super::*;
     #[test]
+    fn topbar_preserves_status_notifier_colors_and_attention_badges() {
+        use crate::bar::{
+            preferences,
+            topbar::{self, HoverTarget},
+        };
+        use ferron_themes::ThemeKind;
+        let item = Item {
+            address: String::new(),
+            menu_path: None,
+            menu_only: false,
+            items: vec![],
+            attention: true,
+            image: Some(RgbaImage::from_fn(16, 16, |x, _| {
+                image::Rgba(if x < 8 {
+                    [20, 90, 215, 255]
+                } else {
+                    [25, 180, 65, 255]
+                })
+            })),
+            initial: "A".into(),
+        };
+        let mut fonts = ferron_ui::font::Fonts::new();
+        for (theme, black) in [(ThemeKind::Black, false), (ThemeKind::White, true)] {
+            let mut pixels = vec![0; 800 * 28];
+            topbar::draw(
+                &mut Canvas::new(&mut pixels, 800, 28),
+                &mut fonts,
+                &mut Default::default(),
+                &mut Default::default(),
+                None,
+                false,
+                None,
+                &Default::default(),
+                std::slice::from_ref(&item),
+                &[preferences::Item::Tray],
+                &[],
+                crate::dynamic_island::Placement::Hidden,
+                HoverTarget::None,
+                1.,
+                HoverTarget::Tray(0),
+                false,
+                black,
+                theme,
+            );
+            for color in [0xff145ad7, 0xff19b441, 0xffff4d50] {
+                assert!(pixels.contains(&color));
+            }
+        }
+    }
+
+    #[test]
     fn validates_and_premultiplies_pixmaps() {
         let bad = IconPixmap {
             width: i32::MAX,

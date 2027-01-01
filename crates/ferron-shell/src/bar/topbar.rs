@@ -543,7 +543,7 @@ pub fn draw(
         );
     }
 
-    for (idx, bounds) in icons.into_iter().enumerate() {
+    for (idx, bounds) in icons.iter().enumerate() {
         if hovered == HoverTarget::Tray(idx) {
             let inset = (3.0 * scale).round() as i32;
             cv.fill_rounded_rect(
@@ -552,7 +552,6 @@ pub fn draw(
                 Color::rgba(255, 255, 255, 36),
             );
         }
-        tray[idx].draw(cv, fonts, bounds, scale);
     }
     if wifi_bounds.w > 0 {
         wifi::draw(cv, svgs, wifi_right, cv.h, scale, wifi_info, ethernet);
@@ -570,6 +569,10 @@ pub fn draw(
     // Tint only the bar frame, leaving shared SVGs, popup buffers, colored
     // extensions and the recording indicator intact.
     composite_bar(cv, black, theme);
+    // StatusNotifier artwork, fallback initials and badges carry their own colors.
+    for (item, bounds) in tray.iter().zip(icons) {
+        item.draw(cv, fonts, bounds, scale);
+    }
     draw_extensions(cv, false);
     if island.w > 0 {
         draw_island(cv, island, 11. * scale);

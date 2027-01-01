@@ -67,6 +67,10 @@ pub trait Desktop {
     fn apps(&mut self) -> Result<Vec<App>>;
     fn send(&mut self, action: Ipc) -> Result<()>;
     fn launch(&mut self, id: &str) -> Result<()>;
+    /// The position of a window's tab, or of the focused one. Unknown by default.
+    fn tab(&mut self, _window: Option<u64>) -> Result<Option<u8>> {
+        Ok(None)
+    }
     fn volume(&mut self, percent: u8) -> Result<()>;
     fn brightness(&mut self, percent: u8) -> Result<()>;
 }
@@ -125,6 +129,19 @@ impl Desktop for Ferron {
             Response::Handled => Ok(()),
             _ => Err("Unexpected action reply".into()),
         }
+    }
+    fn tab(&mut self, window: Option<u64>) -> Result<Option<u8>> {
+        let workspace = match window {
+            Some(id) => self.windows()?.iter().find(|w| w.id == id).and_then(|w| w.workspace),
+            None => None,
+        };
+        let Response::Workspaces(all) = self.request(Request::Workspaces)? else {
+            return Err("Unexpected workspaces reply".into());
+        };
+        Ok(all
+            .iter()
+            .find(|w| if window.is_some() { Some(w.id) == workspace } else { w.is_focused })
+            .map(|w| w.idx))
     }
     fn launch(&mut self, id: &str) -> Result<()> {
         // Launchers can pass standard streams to long-lived children. Never wait for pipe EOF.

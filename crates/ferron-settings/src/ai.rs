@@ -102,6 +102,14 @@ pub(crate) fn store_key(endpoint: &str, key: &str) -> Result<(), &'static str> {
     Ok(())
 }
 
+/// Returns whether the key is gone from Passwords.
+pub(crate) fn clear_key(endpoint: &str) -> bool {
+    Command::new("timeout")
+        .args(["15", "secret-tool", "clear", "application", "ferron-ai", "endpoint", endpoint])
+        .output()
+        .is_ok_and(|o| o.status.success())
+}
+
 pub(crate) fn program() -> std::path::PathBuf {
     std::env::current_exe()
         .ok()
@@ -136,19 +144,7 @@ fn save(
     file.persist(path).map_err(|_| "Cannot save settings.")?;
     let mut status = "Saved. Your next question uses the active model.".to_owned();
     if let Some(endpoint) = deleted {
-        if !Command::new("timeout")
-            .args([
-                "15",
-                "secret-tool",
-                "clear",
-                "application",
-                "ferron-ai",
-                "endpoint",
-                &endpoint,
-            ])
-            .output()
-            .is_ok_and(|o| o.status.success())
-        {
+        if !clear_key(&endpoint) {
             status = "Model removed. Could not clear its key from Passwords.".into();
         }
     }

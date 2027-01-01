@@ -4,10 +4,10 @@
 //! outlive the island. Speech programs run once per sentence and keep nothing loaded.
 use crate::{
     config,
-    conversation::{api_key, check_url},
+    conversation::api_key,
+    providers,
     voice_config::{self as voices, Engine, Kind},
 };
-use reqwest::{Url, blocking::Client, redirect::Policy};
 use serde_json::{Value, json};
 use std::{
     env, fs,
@@ -15,8 +15,8 @@ use std::{
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::{
-        Mutex,
-        atomic::{AtomicBool, Ordering},
+        Arc, Mutex, OnceLock,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
         mpsc,
     },
     thread,
@@ -31,6 +31,8 @@ const MAX_SPEECH: usize = RATE * 28;
 /// Children to stop when the island closes.
 static CHILDREN: Mutex<Vec<Child>> = Mutex::new(Vec::new());
 static STOPPING: AtomicBool = AtomicBool::new(false);
+/// A key that is being tested and not saved yet.
+static KEY: OnceLock<String> = OnceLock::new();
 
 type Result<T> = std::result::Result<T, String>;
 
@@ -99,6 +101,14 @@ fn finish(id: u32) -> bool {
     }
 }
 
+/// Stops the microphone and any unfinished live transcription.
+fn kill_all() {
+    for mut child in CHILDREN.lock().unwrap().drain(..) {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+}
+
 fn kill(id: u32) {
     if let Some(child) = CHILDREN.lock().unwrap().iter_mut().find(|c| c.id() == id) {
         let _ = child.kill();
@@ -106,7 +116,17 @@ fn kill(id: u32) {
     finish(id);
 }
 
-fn engine(kind: Kind) -> Result<Engine> {
+/// The saved choice, or the one on standard input that Settings wants to test.
+fn engine(kind: Kind, test: bool) -> Result<Engine> {
+    if test {
+        let mut line = String::new();
+        io::stdin().lock().read_line(&mut line).map_err(|_| "Invalid request.")?;
+        let mut request: Value = serde_json::from_str(&line).map_err(|_| "Invalid request.")?;
+        if let Some(key) = request["key"].as_str().map(str::trim).filter(|k| !k.is_empty()) {
+            let _ = KEY.set(key.into());
+        }
+        return serde_json::from_value(request["engine"].take()).map_err(|_| "Invalid request.".into());
+    }
     let path = config::path().map_err(|_| "No settings directory.")?;
     voices::read(&path)
         .map(|v| v.engine(kind).clone())
@@ -132,73 +152,46 @@ fn local(kind: Kind, id: &str) -> Result<Command> {
     Ok(command)
 }
 
-fn client(engine: &Engine, kind: Kind) -> Result<reqwest::blocking::RequestBuilder> {
-    let url = Url::parse(&voices::api_url(kind, &engine.endpoint)).map_err(|_| "Invalid speech URL.")?;
-    check_url(&url)?;
-    let client = Client::builder()
-        .timeout(Duration::from_secs(60))
-        .redirect(Policy::none())
-        .build()
-        .map_err(|_| "Could not initialize speech.")?;
-    let request = client.post(url);
-    Ok(if engine.has_key {
-        request.bearer_auth(api_key(&engine.endpoint)?)
-    } else {
-        request
-    })
-}
-
-fn send(request: reqwest::blocking::RequestBuilder) -> Result<reqwest::blocking::Response> {
-    let response = request.send().map_err(|_| "Couldn't reach the speech provider.")?;
-    if !response.status().is_success() {
-        return Err(format!("Speech provider returned {}.", response.status()));
+fn key(engine: &Engine) -> Result<Option<String>> {
+    match KEY.get() {
+        Some(key) => Ok(Some(key.clone())),
+        None if engine.has_key => api_key(&engine.endpoint).map(Some),
+        None => Ok(None),
     }
-    Ok(response)
 }
 
 /// Checks a choice without starting the microphone.
 fn check(kind: Kind, engine: &Engine) -> Result<()> {
-    if engine.custom { client(engine, kind).map(drop) } else { local(kind, &engine.local).map(drop) }
+    if engine.custom { key(engine).and_then(|key| providers::check(kind, engine, key)) } else { local(kind, &engine.local).map(drop) }
 }
 
-fn wav(samples: &[i16]) -> Vec<u8> {
-    let size = samples.len() as u32 * 2;
+/// Wraps mono 16-bit audio.
+pub fn wav(pcm: &[u8], rate: usize) -> Vec<u8> {
+    let size = pcm.len() as u32;
     let mut out = Vec::with_capacity(44 + size as usize);
     out.extend(b"RIFF");
     out.extend((36 + size).to_le_bytes());
     out.extend(b"WAVEfmt ");
     out.extend(16u32.to_le_bytes());
     out.extend([1, 0, 1, 0]);
-    out.extend((RATE as u32).to_le_bytes());
-    out.extend((RATE as u32 * 2).to_le_bytes());
+    out.extend((rate as u32).to_le_bytes());
+    out.extend((rate as u32 * 2).to_le_bytes());
     out.extend([2, 0, 16, 0]);
     out.extend(b"data");
     out.extend(size.to_le_bytes());
-    out.extend(samples.iter().flat_map(|s| s.to_le_bytes()));
+    out.extend(pcm);
     out
 }
 
 fn transcribe(engine: &Engine, samples: &[i16]) -> Result<String> {
-    let audio = wav(samples);
+    let pcm: Vec<u8> = samples.iter().flat_map(|s| s.to_le_bytes()).collect();
     let text = if engine.custom {
-        const BOUNDARY: &str = "ferron-4b1f7c2e9a6d4c0f";
-        let mut body = format!(
-            "--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\n{}\r\n\
-             --{BOUNDARY}\r\nContent-Disposition: form-data; name=\"response_format\"\r\n\r\njson\r\n\
-             --{BOUNDARY}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"speech.wav\"\r\n\
-             Content-Type: audio/wav\r\n\r\n",
-            engine.model.replace(['\r', '\n'], "")
-        )
-        .into_bytes();
-        body.extend(audio);
-        body.extend(format!("\r\n--{BOUNDARY}--\r\n").into_bytes());
-        let request = client(engine, Kind::Listen)?
-            .header("Content-Type", format!("multipart/form-data; boundary={BOUNDARY}"))
-            .body(body);
-        let reply: Value = send(request)?.json().map_err(|_| "Invalid speech response.")?;
-        reply["text"].as_str().ok_or("The provider returned no text.")?.to_owned()
+        providers::transcribe(engine, key(engine)?, &pcm, RATE)?
     } else {
-        let file = prepare()?.join("speech.wav");
+        let audio = wav(&pcm, RATE);
+        // Live and final transcriptions can overlap.
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let file = prepare()?.join(format!("speech-{}.wav", NEXT.fetch_add(1, Ordering::SeqCst)));
         fs::write(&file, audio).map_err(|_| "Cannot store audio.")?;
         // Results go to standard output or error, depending on the version.
         let log = file.with_extension("txt");
@@ -273,11 +266,67 @@ fn level(frame: &[i16]) -> f32 {
     (sum / frame.len().max(1) as f32).sqrt()
 }
 
+/// Transcribes what was said so far while the microphone stays on.
+struct Live {
+    tx: mpsc::SyncSender<Vec<i16>>,
+    texts: mpsc::Receiver<(usize, String)>,
+    /// Samples that were already sent.
+    sent: usize,
+    /// The newest text and how many samples it covers.
+    text: Option<(usize, String)>,
+    step: usize,
+}
+
+impl Live {
+    fn new(engine: &Engine) -> Self {
+        let (tx, jobs) = mpsc::sync_channel::<Vec<i16>>(0);
+        let (out, texts) = mpsc::channel();
+        let engine = engine.clone();
+        // Providers bill or limit requests, so ask them less often.
+        let step = if engine.custom { RATE * 2 } else { RATE * 3 / 5 };
+        thread::spawn(move || {
+            for samples in jobs {
+                // The complete sentence reports errors.
+                let Ok(text) = transcribe(&engine, &samples) else { return };
+                if out.send((samples.len(), text)).is_err() {
+                    return;
+                }
+            }
+        });
+        Self { tx, texts, sent: 0, text: None, step }
+    }
+
+    /// Sends at every short pause between words, or after a while without one. Skips a turn
+    /// while the previous text is still being worked on.
+    fn update(&mut self, samples: &[i16], pause: bool) {
+        let new = samples.len() - self.sent.min(samples.len());
+        let due = new >= self.step || pause && new >= RATE * 2 / 5;
+        if due && self.tx.try_send(samples.to_vec()).is_ok() {
+            self.sent = samples.len();
+        }
+        if let Some((size, text)) = self.texts.try_iter().last() {
+            if !text.is_empty() {
+                emit(json!({"partial": text}));
+            }
+            self.text = Some((size, text));
+        }
+    }
+
+    /// Reuses the newest text if nothing was said after it.
+    fn finish(mut self, spoken: usize) -> Option<String> {
+        if self.sent >= spoken && self.text.as_ref().is_none_or(|(size, _)| *size < spoken) {
+            drop(self.tx);
+            self.text = self.texts.iter().last();
+        }
+        self.text.filter(|(size, text)| *size >= spoken && !text.is_empty()).map(|(_, text)| text)
+    }
+}
+
 /// Waits for one spoken sentence and prints it. A line on standard input ends it early.
-fn listen() -> Result<()> {
-    let engine = engine(Kind::Listen)?;
+fn listen(test: bool) -> Result<()> {
+    let engine = engine(Kind::Listen, test)?;
     check(Kind::Listen, &engine)?;
-    let early = std::sync::Arc::new(AtomicBool::new(false));
+    let early = Arc::new(AtomicBool::new(false));
     let flag = early.clone();
     thread::spawn(move || {
         for line in io::stdin().lock().lines() {
@@ -300,6 +349,9 @@ fn listen() -> Result<()> {
     let mut samples: Vec<i16> = Vec::new();
     let mut bytes = [0; FRAME * 2];
     let mut frames = 0;
+    let mut live = Live::new(&engine);
+    // Where the last loud sound ended.
+    let mut spoken = 0;
     loop {
         if output.read_exact(&mut bytes).is_err() {
             kill(id);
@@ -318,6 +370,12 @@ fn listen() -> Result<()> {
             // Keep a moment from before the first word.
             let extra = samples.len().saturating_sub(RATE / 2);
             samples.drain(..extra);
+        } else {
+            if detector.quiet == 0 {
+                spoken = samples.len();
+            }
+            // A quarter of a second of silence.
+            live.update(&samples, (12..18).contains(&detector.quiet));
         }
         let asked = early.swap(false, Ordering::SeqCst) && heard == Heard::Speech;
         if heard == Heard::End || asked || samples.len() >= MAX_SPEECH {
@@ -326,7 +384,13 @@ fn listen() -> Result<()> {
     }
     kill(id);
     emit(json!({"transcribing": true}));
-    let text = transcribe(&engine, &samples)?;
+    let text = match live.finish(spoken) {
+        Some(text) => text,
+        None => {
+            kill_all();
+            transcribe(&engine, &samples)?
+        }
+    };
     emit(json!({"text": text}));
     Ok(())
 }
@@ -368,14 +432,8 @@ fn sentences(text: &str) -> Vec<String> {
 
 fn synthesize(engine: &Engine, text: &str, file: &Path) -> Result<()> {
     if engine.custom {
-        let mut body = json!({"model": engine.model, "input": text, "response_format": "wav"});
-        if !engine.voice.is_empty() {
-            body["voice"] = json!(engine.voice);
-        }
-        let response = send(client(engine, Kind::Speak)?.json(&body))?;
-        let mut out = fs::File::create(file).map_err(|_| "Cannot store audio.")?;
-        io::copy(&mut response.take(64 << 20), &mut out).map_err(|_| "Invalid speech response.")?;
-        return Ok(());
+        let audio = providers::speech(engine, key(engine)?, text)?;
+        return fs::write(file, audio).map_err(|_| "Cannot store audio.".into());
     }
     let mut command = local(Kind::Speak, &engine.local)?;
     command
@@ -392,8 +450,8 @@ fn synthesize(engine: &Engine, text: &str, file: &Path) -> Result<()> {
 }
 
 /// Reads one JSON string from standard input and says it.
-fn speak() -> Result<()> {
-    let engine = engine(Kind::Speak)?;
+fn speak(test: bool) -> Result<()> {
+    let engine = engine(Kind::Speak, test)?;
     check(Kind::Speak, &engine)?;
     let mut line = String::new();
     io::stdin().lock().read_line(&mut line).map_err(|_| "Invalid request.")?;
@@ -516,8 +574,11 @@ fn install(id: &str) -> Result<()> {
 pub fn run(args: &[&str]) -> bool {
     let started = Instant::now();
     let result = match args {
-        ["listen"] => listen(),
-        ["speak"] => speak(),
+        ["listen"] => listen(false),
+        ["speak"] => speak(false),
+        // Settings tries a model before saving it.
+        ["listen", "--test"] => listen(true),
+        ["speak", "--test"] => speak(true),
         ["voice-install", id] => install(id),
         _ => return false,
     };
@@ -573,7 +634,7 @@ mod tests {
 
     #[test]
     fn audio_and_results_have_the_expected_format() {
-        let data = wav(&[0, 1, -1]);
+        let data = wav(&[0, 0, 1, 0, 255, 255], RATE);
         assert_eq!((data.len(), &data[..4], &data[36..40]), (50, &b"RIFF"[..], &b"data"[..]));
         let output = "Started\n{\"lang\": \"\", \"text\": \" Open Firefox.\"}\n---\nRTF: 0.1";
         assert_eq!(recognized(output).unwrap(), " Open Firefox.");

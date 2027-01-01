@@ -71,6 +71,14 @@ pub fn load() -> io::Result<Vec<Item>> {
     }
 }
 
+pub fn save(items: &[Item]) -> io::Result<()> {
+    let path = path();
+    fs::create_dir_all(path.parent().unwrap())?;
+    let temp = path.with_extension(format!("{}.tmp", std::process::id()));
+    fs::write(&temp, serde_json::to_vec(items)?)?;
+    fs::rename(temp, path)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

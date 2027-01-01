@@ -10,6 +10,8 @@ use std::{
 pub(in crate::wayland) enum Event {
     Level(f32),
     Transcribing,
+    /// What was heard so far.
+    Partial(String),
     Text(String),
     Error(String),
     /// The program ended.
@@ -21,7 +23,11 @@ fn parse(line: &str) -> Option<Event> {
     if let Some(level) = value["level"].as_f64() {
         return Some(Event::Level(level as f32));
     }
-    for (name, event) in [("text", Event::Text as fn(String) -> Event), ("error", Event::Error)] {
+    for (name, event) in [
+        ("partial", Event::Partial as fn(String) -> Event),
+        ("text", Event::Text),
+        ("error", Event::Error),
+    ] {
         if let Some(text) = value[name].as_str() {
             return Some(event(text.to_owned()));
         }
@@ -165,7 +171,7 @@ impl Voice {
                     self.stop_listening();
                 }
             }
-            Event::Text(_) => {}
+            Event::Partial(_) | Event::Text(_) => {}
         }
         Some(event)
     }
@@ -179,6 +185,7 @@ mod tests {
     fn reads_events() {
         assert_eq!(parse(r#"{"level":0.5}"#), Some(Event::Level(0.5)));
         assert_eq!(parse(r#"{"transcribing":true}"#), Some(Event::Transcribing));
+        assert_eq!(parse(r#"{"partial":"open"}"#), Some(Event::Partial("open".into())));
         assert_eq!(parse(r#"{"text":"open firefox"}"#), Some(Event::Text("open firefox".into())));
         assert_eq!(parse(r#"{"after":3,"error":"No"}"#), Some(Event::Error("No".into())));
         for other in [r#"{"done":true}"#, r#"{"speaking":true}"#, "help text", ""] {

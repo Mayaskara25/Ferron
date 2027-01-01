@@ -139,6 +139,7 @@ enum PopupKind {
     Wifi,
     Battery,
     Extension(&'static str),
+    RemoveExtension(&'static str),
     Settings,
 }
 
@@ -189,8 +190,6 @@ pub struct ShellApp {
     pub menu: GlobalMenuSnapshot,
     dock_apps: dock::Apps,
     extensions: crate::extension_host::Host,
-    /// The bar whose extension dropdown opens once its first frame arrives.
-    opening: Option<(u32, &'static str)>,
     extension_tick: u32,
     status_items: Vec<crate::bar::preferences::Item>,
     ai: crate::dynamic_island::Placement,
@@ -583,20 +582,22 @@ impl ShellApp {
         self.mark_all_dirty();
     }
 
-    fn open_status_popup(&mut self, bar_id: u32, target: HoverTarget) {
-        let (kind, (width, height)) = match target {
-            HoverTarget::Extension(id) => {
-                self.opening = None;
-                let Some(size) = self.popup_size(bar_id, id) else {
-                    self.opening = Some((bar_id, id));
-                    self.request_popup(bar_id, id);
-                    return;
-                };
+    fn toggle_status_popup(&mut self, bar_id: u32, target: HoverTarget, button: u32) {
+        let (kind, (width, height)) = match (target, button) {
+            (HoverTarget::Extension(id), BTN_RIGHT) => {
+                (PopupKind::RemoveExtension(id), extensions::REMOVE_ONLY)
+            }
+            (HoverTarget::Extension(id), BTN_LEFT) => {
+                let size = self.popup_size(bar_id, id).unwrap_or(extensions::LOADING_SIZE);
                 (PopupKind::Extension(id), size)
             }
-            HoverTarget::Battery => (PopupKind::Battery, battery::status_popup_size()),
+            (HoverTarget::Battery, BTN_LEFT) => (PopupKind::Battery, battery::status_popup_size()),
             _ => return,
         };
+        if self.popup.as_ref().is_some_and(|p| p.bar_id == bar_id && p.kind == kind) {
+            self.close_popup();
+            return;
+        }
         let Some(bar) = self.bars.get(&bar_id) else {
             return;
         };
@@ -693,7 +694,7 @@ impl ShellApp {
         };
         let top_margin = if kind == PopupKind::Desktop {
             self.selected_file.as_ref().map_or(0, |(_, top)| *top)
-        } else if matches!(kind, PopupKind::Battery | PopupKind::Extension(_)) {
+        } else if matches!(kind, PopupKind::Battery | PopupKind::Extension(_) | PopupKind::RemoveExtension(_)) {
             battery::status_popup_top_margin()
         } else {
             menu_popup::top_margin_for_bar()
@@ -924,10 +925,10 @@ impl ShellApp {
         if let Some(popup) = self
             .popup
             .as_mut()
-            .filter(|p| p.bar_id == id && matches!(p.kind, PopupKind::Battery | PopupKind::Extension(_)))
+            .filter(|p| p.bar_id == id && matches!(p.kind, PopupKind::Battery | PopupKind::Extension(_) | PopupKind::RemoveExtension(_)))
         {
             let target = match popup.kind {
-                PopupKind::Extension(id) => HoverTarget::Extension(id),
+                PopupKind::Extension(id) | PopupKind::RemoveExtension(id) => HoverTarget::Extension(id),
                 _ => HoverTarget::Battery,
             };
             match topbar::status_anchor_logical_x(
@@ -992,7 +993,7 @@ impl ShellApp {
                 .filter(|p| p.bar_id == id)
                 .map_or(HoverTarget::None, |p| match p.kind {
                     PopupKind::System => HoverTarget::Logo,
-                    PopupKind::Extension(id) => HoverTarget::Extension(id),
+                    PopupKind::Extension(id) | PopupKind::RemoveExtension(id) => HoverTarget::Extension(id),
                     PopupKind::GlobalMenu => HoverTarget::Menu(p.menu_index),
                     _ => HoverTarget::None,
                 });
@@ -1129,6 +1130,10 @@ impl ShellApp {
                     if let Some(frame) = self.extensions.frame(id, Surface::Popup, scale as f32) {
                         frame.draw(&mut cv, 0, 0);
                     }
+                }
+                PopupKind::RemoveExtension(_) => {
+                    extensions::draw_remove(&mut cv, &mut self.fonts, self.theme,
+                        scale as f32, popup.hovered.is_some());
                 }
                 PopupKind::Battery => battery::draw_status(
                     &mut cv,
@@ -1383,7 +1388,6 @@ pub fn run(
         menu: GlobalMenuSnapshot::default(),
         dock_apps: dock::Apps::load(&dock_settings),
         extensions: crate::extension_host::Host::new(extension_tx),
-        opening: None,
         extension_tick: 0,
         ai: crate::dynamic_island::Placement::load(),
         status_items: crate::bar::preferences::load()
@@ -2307,6 +2311,10 @@ impl PointerHandler for ShellApp {
                             );
                             continue;
                         }
+                        if matches!(target, HoverTarget::Battery | HoverTarget::Extension(_)) {
+                            self.toggle_status_popup(bar_id, target, *button);
+                            continue;
+                        }
                         if *button != BTN_LEFT {
                             continue;
                         }
@@ -2350,19 +2358,6 @@ impl PointerHandler for ShellApp {
                                     self.close_popup();
                                 } else {
                                     self.open_wifi_popup(bar_id);
-                                }
-                            }
-                            target @ (HoverTarget::Battery | HoverTarget::Extension(_)) => {
-                                let kind = match target {
-                                    HoverTarget::Extension(id) => PopupKind::Extension(id),
-                                    _ => PopupKind::Battery,
-                                };
-                                if self.popup.as_ref().is_some_and(|p| {
-                                    p.bar_id == bar_id && p.kind == kind
-                                }) {
-                                    self.close_popup();
-                                } else {
-                                    self.open_status_popup(bar_id, target);
                                 }
                             }
                             HoverTarget::Settings => {
@@ -2493,6 +2488,18 @@ impl PointerHandler for ShellApp {
                     continue;
                 }
                 Some(PopupKind::Extension(_)) => continue,
+                Some(PopupKind::RemoveExtension(id)) => {
+                    let popup = self.popup.as_mut().unwrap();
+                    let hit = !matches!(event.kind, PointerEventKind::Leave { .. })
+                        && extensions::remove_at(popup.w, popup.h, event.position);
+                    if hit && matches!(event.kind, PointerEventKind::Press { button: BTN_LEFT, .. }) {
+                        self.remove_topbar_extension(id);
+                    } else if popup.hovered.is_some() != hit {
+                        popup.hovered = hit.then_some(PopupHit::Item(0));
+                        popup.dirty = true;
+                    }
+                    continue;
+                }
                 Some(PopupKind::Battery) => {
                     let hit = !matches!(event.kind, PointerEventKind::Leave { .. })
                         && battery::settings_at(event.position.0, event.position.1);

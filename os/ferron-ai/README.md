@@ -180,9 +180,25 @@ Choose models under Speech to text and Text to speech in Ferron AI settings. Loc
 models use sherpa-onnx, downloaded to `~/.local/lib/ferron/speech` with the first
 model. Models live in `~/.local/share/ferron/ai/voice/listen` and `speak`. Folders
 with other sherpa-onnx Whisper, Moonshine, NeMo transducer, SenseVoice, Piper, Kokoro
-or Kitten models appear in the lists too. Custom APIs use the OpenAI-compatible
-`/audio/transcriptions` and `/audio/speech` endpoints. Recording needs `pw-record`
-and playback needs `pw-play`.
+or Kitten models appear in the lists too. Custom APIs use
+the OpenAI-compatible `/audio/transcriptions` and `/audio/speech` endpoints. Fish Audio,
+ElevenLabs, Deepgram, Cartesia, Gemini and NVIDIA-hosted Riva models are recognized by
+their host and use their own formats (`src/providers.rs`, `src/riva.rs`). Saved APIs have
+a name and can be tested before saving. Recording needs `pw-record` and playback needs
+`pw-play`.
+
+While you speak, `listen` prints `partial` texts by transcribing the recording so far
+again at short pauses, or every two seconds with a custom API. The last one is reused as
+the final text when nothing was said after it. `listen --test` and `speak --test` read the model to try from
+the first line of standard input.
+
+### Commands while you type or speak
+
+The island sends unfinished text to `ferron-ai serve` as `{"live": TEXT, "idle": BOOL}`.
+`src/live.rs` recognizes exact app names, tabs (Ferron workspaces) and harmless window
+actions, so "open vscode in tab 2" opens the app right after its name and moves the
+window when the tab is known. Names that could still continue wait for the next word or a
+pause. Live text is never sent to a model. Closing windows and questions are not run early.
 
 ### Optional conversational API
 

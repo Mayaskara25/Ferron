@@ -2,6 +2,7 @@
 # Refresh the shell and Settings without reinstalling the desktop session.
 # Pass --ai-preview to show Ferron AI outside Ferron OS. It also installs ferron-ai
 # and adds the Super+Alt shortcut to your Ferron config if it is missing.
+# The choice is remembered in ~/.config/ferron/ai-preview. Delete that file to undo it.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 features=()
@@ -11,6 +12,8 @@ case "${1:-}" in
     --ai-preview) features=(--features ai-preview); preview=true ;;
     *) echo "Usage: $0 [--ai-preview]" >&2; exit 2 ;;
 esac
+marker="${XDG_CONFIG_HOME:-$HOME/.config}/ferron/ai-preview"
+if [[ -e "$marker" ]]; then features=(--features ai-preview); preview=true; fi
 cargo_cmd=(cargo)
 if command -v rtk >/dev/null; then cargo_cmd=(rtk cargo); fi
 
@@ -40,6 +43,7 @@ done
 bin="$HOME/.local/bin"
 install -d "$bin"
 install -m755 "${binaries[@]}" "$bin/"
+if $preview; then install -d "$(dirname "$marker")"; touch "$marker"; fi
 systemctl --user restart ferron-shell.service
 
 # Add the shortcut last. Shells without --island would start a second desktop.

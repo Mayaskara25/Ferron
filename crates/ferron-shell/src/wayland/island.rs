@@ -26,6 +26,8 @@ const LINE: f32 = 20.;
 /// Distance of the button centers from the right edge.
 const MIC: f32 = 74.;
 const VOLUME: f32 = 34.;
+/// A typed command counts as finished after this pause.
+const IDLE: Duration = Duration::from_millis(1500);
 const BUTTON: f32 = 16.;
 const INPUT_RIGHT: f32 = MIC + BUTTON + 10.;
 const MIC_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="8.5" y="2.5" width="7" height="12" rx="3.5"/><path d="M5 11.5a7 7 0 0 0 14 0M12 18.5v3"/></svg>"#;
@@ -74,9 +76,28 @@ struct Input {
     text: String,
     /// Byte offset, always on a character boundary.
     cursor: usize,
+    /// Where live speech is being written.
+    heard: Option<std::ops::Range<usize>>,
 }
 
 impl Input {
+    /// Replaces what was heard so far with a newer version.
+    fn dictate(&mut self, text: &str) {
+        let range = self.heard.take().unwrap_or(self.cursor..self.cursor);
+        self.delete(range.start, range.end);
+        if !text.is_empty() {
+            if !self.text[..range.start].is_empty() && !self.text[..range.start].ends_with(' ') {
+                self.insert(" ");
+            }
+            self.insert(text);
+        }
+        self.heard = Some(range.start..self.cursor);
+    }
+    /// Whether there is anything besides the live speech.
+    fn typed(&self) -> bool {
+        let heard = self.heard.clone().unwrap_or(0..0);
+        !self.text[..heard.start].trim().is_empty() || !self.text[heard.end..].trim().is_empty()
+    }
     fn insert(&mut self, text: &str) -> bool {
         let text: String = text.chars().filter(|c| !c.is_control()).collect();
         if text.is_empty() || self.text.len() + text.len() > MAX_INPUT {
@@ -136,9 +157,20 @@ fn program() -> PathBuf {
 
 /// Talks to one `ferron-ai serve` process, which remembers the conversation.
 pub(super) struct Ai {
-    tx: std::sync::mpsc::Sender<String>,
+    tx: std::sync::mpsc::Sender<Ask>,
     busy: bool,
     voice: Voice,
+}
+
+enum Ask {
+    Question(String),
+    /// An unfinished text. Clear commands in it run right away.
+    Live { text: String, idle: bool },
+}
+
+pub(super) enum Reply {
+    Answer(String),
+    Live { text: String, status: Option<String>, complete: bool },
 }
 
 struct Engine {
@@ -160,8 +192,8 @@ impl Engine {
         let stdout = BufReader::new(child.stdout.take()?);
         Some(Self { child, stdin, stdout })
     }
-    fn ask(&mut self, text: &str) -> Option<String> {
-        let mut line = serde_json::to_string(text).ok()?;
+    fn ask(&mut self, request: &serde_json::Value) -> Option<serde_json::Value> {
+        let mut line = request.to_string();
         line.push('\n');
         self.stdin.write_all(line.as_bytes()).ok()?;
         line.clear();
@@ -178,24 +210,46 @@ impl Drop for Engine {
 }
 
 impl Ai {
-    pub fn start(replies: Sender<String>, events: Sender<(u64, Event)>) -> Self {
-        let (tx, rx) = std::sync::mpsc::channel::<String>();
+    pub fn start(replies: Sender<Reply>, events: Sender<(u64, Event)>) -> Self {
+        let (tx, rx) = std::sync::mpsc::channel::<Ask>();
         thread::Builder::new()
             .name("ferron-island".into())
             .spawn(move || {
                 let mut engine: Option<Engine> = None;
-                for text in rx {
+                while let Ok(mut ask) = rx.recv() {
+                    // Only the newest unfinished text matters.
+                    while let Ask::Live { .. } = ask
+                        && let Ok(newer) = rx.try_recv()
+                    {
+                        ask = newer;
+                    }
                     if engine.is_none() {
                         engine = Engine::start();
                     }
-                    let reply = engine.as_mut().and_then(|e| e.ask(&text));
+                    let request = match &ask {
+                        Ask::Question(text) => serde_json::json!(text),
+                        Ask::Live { text, idle } => serde_json::json!({"live": text, "idle": idle}),
+                    };
+                    let reply = engine.as_mut().and_then(|e| e.ask(&request));
                     if reply.is_none() {
                         engine = None;
                     }
-                    let reply = reply.unwrap_or_else(|| {
-                        "Ferron AI stopped responding. Install or update ferron-ai, then try again."
-                            .into()
-                    });
+                    let reply = match ask {
+                        Ask::Question(_) => Reply::Answer(
+                            reply.as_ref().and_then(|r| r.as_str()).map_or_else(
+                                || "Ferron AI stopped responding. Install or update ferron-ai, then try again.".into(),
+                                str::to_owned,
+                            ),
+                        ),
+                        Ask::Live { text, .. } => {
+                            let reply = reply.unwrap_or_default();
+                            Reply::Live {
+                                text,
+                                status: reply["status"].as_str().map(str::to_owned),
+                                complete: reply["complete"] == true,
+                            }
+                        }
+                    };
                     if replies.send(reply).is_err() {
                         return;
                     }
@@ -210,7 +264,7 @@ type EventQueue = channel::Channel<(u64, Event)>;
 
 pub(super) fn install(
     handle: &calloop::LoopHandle<'_, ShellApp>,
-    replies: channel::Channel<String>,
+    replies: channel::Channel<Reply>,
     events: EventQueue,
 ) {
     handle
@@ -222,7 +276,15 @@ pub(super) fn install(
         .expect("register voice events");
     handle
         .insert_source(replies, |event, _, app| {
-            if let ChannelEvent::Msg(reply) = event {
+            let ChannelEvent::Msg(reply) = event else { return };
+            let reply = match reply {
+                Reply::Answer(reply) => reply,
+                Reply::Live { text, status, complete } => {
+                    app.island_live(&text, status, complete);
+                    return;
+                }
+            };
+            {
                 app.island_ai.busy = false;
                 if let Some(island) = app.island.as_mut() {
                     if !island.closing {
@@ -287,6 +349,12 @@ pub(super) struct Island {
     question: String,
     /// Explains why voice stopped. Cleared by the next key or click.
     notice: Option<String>,
+    /// The text that was last checked for commands, and when it changed.
+    checked: (String, Instant),
+    /// Whether the text was checked again after a pause.
+    idle: bool,
+    /// Enter was pressed while still listening.
+    send: bool,
     hover: Option<Button>,
     modifiers: Modifiers,
     held: Option<(KeyEvent, Instant)>,
@@ -379,7 +447,12 @@ impl Island {
     fn edit(&mut self, event: &KeyEvent) {
         let m = self.modifiers;
         self.notice = None;
+        let before = (self.input.text.clone(), self.input.cursor);
         self.input.key(event, m.ctrl, m.logo || m.alt);
+        if before != (self.input.text.clone(), self.input.cursor) {
+            // From here on the words belong to the person typing.
+            self.input.heard = None;
+        }
         self.view.energy = 1.;
     }
 }
@@ -458,6 +531,9 @@ impl ShellApp {
             scroll: 0,
             question: String::new(),
             notice: None,
+            checked: (String::new(), Instant::now()),
+            idle: true,
+            send: false,
             hover: None,
             modifiers: Modifiers::default(),
             held: None,
@@ -479,7 +555,12 @@ impl ShellApp {
             Keysym::Page_Up => island.scroll(1 - MAX_LINES as i32),
             Keysym::Page_Down => island.scroll(MAX_LINES as i32 - 1),
             _ => {
+                let dictating = island.input.heard.is_some();
                 island.edit(event);
+                if dictating && island.input.heard.is_none() {
+                    // Listening starts again and adds to the edited text.
+                    self.island_ai.voice.stop_listening();
+                }
                 island.held = Some((event.clone(), Instant::now() + Duration::from_millis(400)));
             }
         }
@@ -504,7 +585,9 @@ impl ShellApp {
         if self.island_ai.busy {
             return;
         }
-        if text.is_empty() {
+        if text.is_empty() || island.input.heard.is_some() && self.island_ai.voice.listening() {
+            // Send the complete sentence instead of the live text.
+            island.send = self.island_ai.voice.listening();
             self.island_ai.voice.finish_listening();
             return;
         }
@@ -514,6 +597,7 @@ impl ShellApp {
         }
         // The island keeps the keyboard, so the next question can be typed right away.
         island.input = Input::default();
+        island.send = false;
         island.question = text.clone();
         island.notice = None;
         island.answer.clear();
@@ -521,7 +605,7 @@ impl ShellApp {
         island.scroll = 0;
         self.island_ai.voice.stop_speaking();
         self.island_ai.voice.stop_listening();
-        self.island_ai.busy = self.island_ai.tx.send(text).is_ok();
+        self.island_ai.busy = self.island_ai.tx.send(Ask::Question(text)).is_ok();
     }
 
     /// Returns whether the event was on the island.
@@ -549,6 +633,8 @@ impl ShellApp {
                             voice.stop_speaking();
                         } else {
                             voice.stop_listening();
+                            // Keep the live text so it can be edited or sent.
+                            island.input.heard = None;
                         }
                     }
                     Some(Button::Volume) => {
@@ -582,14 +668,14 @@ impl ShellApp {
         let Some(event) = self.island_ai.voice.accept(id, event) else { return };
         let Some(island) = self.island.as_mut().filter(|i| !i.closing) else { return };
         match event {
-            Event::Text(text) if !text.is_empty() => {
-                let typing = !island.input.text.trim().is_empty();
-                if typing {
-                    // Never send a half-written question on its own.
-                    island.input.insert(" ");
-                }
-                island.input.insert(&text);
-                if !typing {
+            Event::Partial(text) => island.input.dictate(&text),
+            Event::Text(text) => {
+                island.input.dictate(&text);
+                // Never send a half-written question on its own.
+                let send = !island.input.typed() || island.send;
+                island.input.heard = None;
+                island.send = false;
+                if send && !text.is_empty() {
                     self.submit_island();
                 }
             }
@@ -598,14 +684,49 @@ impl ShellApp {
                 if !self.island_ai.voice.speaking() {
                     self.island_ai.voice.mic = false;
                 }
+                island.input.heard = None;
+                island.send = false;
                 island.notice = Some(error);
             }
             _ => {}
         }
     }
 
+    /// Lets Ferron act on commands before the text is finished.
+    fn check_island(&mut self) {
+        let Some(island) = self.island.as_mut().filter(|i| !i.closing) else { return };
+        let text = &island.input.text;
+        let idle = if island.checked.0 != *text {
+            island.checked = (text.clone(), Instant::now());
+            island.idle = text.trim().is_empty();
+            false
+        } else if !island.idle && island.input.heard.is_none() && island.checked.1.elapsed() >= IDLE {
+            // Speech has its own end. Typed commands end with a pause.
+            island.idle = true;
+            true
+        } else {
+            return;
+        };
+        let _ = self.island_ai.tx.send(Ask::Live { text: text.clone(), idle });
+    }
+
+    fn island_live(&mut self, text: &str, status: Option<String>, complete: bool) {
+        let busy = self.island_ai.busy;
+        let Some(island) = self.island.as_mut().filter(|i| !i.closing && !busy) else { return };
+        if let Some(status) = status {
+            island.answer = status;
+            island.wrapped = None;
+            island.scroll = 0;
+        }
+        // Everything was understood and nothing was typed since, so Enter is not needed.
+        if complete && island.input.text == text && island.input.heard.is_none() {
+            self.submit_island();
+        }
+    }
+
     /// Draws the next frame. The compositor paces it with frame callbacks.
     pub(super) fn paint_island(&mut self) -> Option<Duration> {
+        self.check_island();
         let island = self.island.as_mut()?;
         let now = Instant::now();
         let voice = &mut self.island_ai.voice;
@@ -1032,6 +1153,26 @@ mod tests {
         assert!(!input.insert("\u{1b}") && !input.insert(&"x".repeat(MAX_INPUT)));
         input.cursor = 0;
         assert_eq!((input.left(), input.word_left()), (0, 0));
+    }
+
+    #[test]
+    fn live_speech_replaces_itself_and_keeps_typed_text() {
+        let mut input = Input::default();
+        for text in ["open", "open fire", "Open Firefox."] {
+            input.dictate(text);
+        }
+        assert_eq!((input.text.as_str(), input.typed()), ("Open Firefox.", false));
+        input.dictate("");
+        assert!(input.text.is_empty());
+
+        let mut input = typed("search for");
+        input.dictate("rust");
+        input.dictate("Rust traits");
+        assert_eq!((input.text.as_str(), input.typed()), ("search for Rust traits", true));
+        // A second sentence is added behind the first one.
+        input.heard = None;
+        input.dictate("today");
+        assert_eq!(input.text, "search for Rust traits today");
     }
 
     #[test]

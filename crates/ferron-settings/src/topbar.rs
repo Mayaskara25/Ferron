@@ -1,9 +1,8 @@
 use cpui::{IconName, Style, Ui};
 use crate::{extension, extension_settings::{self, Configure}};
-use std::{fs, io};
 #[path = "../../ferron-shell/src/bar/preferences.rs"]
 mod preferences;
-use preferences::{DEFAULT, Item};
+use preferences::{DEFAULT, Item, save};
 
 #[derive(Default)]
 pub struct TopBar {
@@ -38,14 +37,6 @@ fn picture(ui: &mut Ui, item: Item, icon: IconName, market: &mut crate::market::
     } else {
         ui.icon(icon).size(18);
     }
-}
-
-fn save(items: &[Item]) -> io::Result<()> {
-    let path = preferences::path();
-    fs::create_dir_all(path.parent().unwrap())?;
-    let temp = path.with_extension(format!("{}.tmp", std::process::id()));
-    fs::write(&temp, serde_json::to_vec(items)?)?;
-    fs::rename(temp, path)
 }
 
 impl TopBar {

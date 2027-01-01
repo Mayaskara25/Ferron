@@ -124,6 +124,8 @@ pub fn download(id: &str) -> Option<&'static Download> {
 #[serde(default)]
 pub struct Engine {
     pub local: String,
+    /// What the user calls the custom API.
+    pub name: String,
     pub custom: bool,
     pub endpoint: String,
     pub model: String,
@@ -136,6 +138,7 @@ impl Default for Engine {
     fn default() -> Self {
         Self {
             local: String::new(),
+            name: String::new(),
             custom: false,
             endpoint: String::new(),
             model: String::new(),
@@ -150,9 +153,24 @@ impl Default for Engine {
 pub struct Voice {
     pub listen: Engine,
     pub speak: Engine,
+    /// Saved custom APIs.
+    pub listen_apis: Vec<Engine>,
+    pub speak_apis: Vec<Engine>,
 }
 
 impl Voice {
+    pub fn apis(&self, kind: Kind) -> &[Engine] {
+        match kind {
+            Kind::Listen => &self.listen_apis,
+            Kind::Speak => &self.speak_apis,
+        }
+    }
+    pub fn apis_mut(&mut self, kind: Kind) -> &mut Vec<Engine> {
+        match kind {
+            Kind::Listen => &mut self.listen_apis,
+            Kind::Speak => &mut self.speak_apis,
+        }
+    }
     pub fn engine(&self, kind: Kind) -> &Engine {
         match kind {
             Kind::Listen => &self.listen,
@@ -182,6 +200,12 @@ pub fn read(ai: &Path) -> io::Result<Voice> {
         let engine = voice.engine_mut(kind);
         if engine.local.is_empty() {
             engine.local = DOWNLOADS.iter().find(|d| d.kind == kind).unwrap().id.into();
+        }
+        // APIs saved before they had names.
+        if !engine.endpoint.is_empty() && engine.name.is_empty() {
+            engine.name = engine.model.clone();
+            let api = Engine { custom: true, ..engine.clone() };
+            voice.apis_mut(kind).push(api);
         }
     }
     Ok(voice)
@@ -274,6 +298,57 @@ pub fn arguments(kind: Kind, dir: &Path) -> Option<Vec<String>> {
     Some(args)
 }
 
+/// The function id of a speech model hosted by NVIDIA. These use Riva instead of
+/// the OpenAI-compatible endpoints.
+pub fn nvidia_function(endpoint: &str) -> Option<&str> {
+    let host = endpoint.trim().strip_prefix("https://")?.split('/').next()?;
+    let id = host.strip_suffix(".invocation.api.nvcf.nvidia.com")?;
+    (id.len() == 36 && id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')).then_some(id)
+}
+
+/// Speech services with their own request format. Everything else is treated as
+/// OpenAI-compatible, which covers OpenAI, Groq, Mistral, Together and local servers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Provider {
+    OpenAi,
+    Nvidia,
+    Fish,
+    ElevenLabs,
+    Deepgram,
+    Cartesia,
+    Gemini,
+}
+
+pub fn provider(endpoint: &str) -> Provider {
+    if nvidia_function(endpoint).is_some() {
+        return Provider::Nvidia;
+    }
+    let rest = endpoint.trim().strip_prefix("https://").unwrap_or_default();
+    let (host, path) = rest.split_once('/').unwrap_or((rest, ""));
+    match host {
+        "api.fish.audio" => Provider::Fish,
+        "api.elevenlabs.io" => Provider::ElevenLabs,
+        "api.deepgram.com" => Provider::Deepgram,
+        "api.cartesia.ai" => Provider::Cartesia,
+        "generativelanguage.googleapis.com" if !path.contains("openai") => Provider::Gemini,
+        _ => Provider::OpenAi,
+    }
+}
+
+impl Provider {
+    /// What to enter as the voice.
+    pub fn voice_hint(self) -> &'static str {
+        match self {
+            Provider::OpenAi => "alloy",
+            Provider::Nvidia => "Magpie-Multilingual.EN-US.Aria",
+            Provider::Fish => "Voice model ID · optional",
+            Provider::ElevenLabs | Provider::Cartesia => "Voice ID · optional",
+            Provider::Deepgram => "Part of the model ID",
+            Provider::Gemini => "Kore",
+        }
+    }
+}
+
 /// Accepts an API base ending in `/v1` or the full URL of the speech endpoint.
 pub fn api_url(kind: Kind, endpoint: &str) -> String {
     let path = match kind {
@@ -310,6 +385,44 @@ mod tests {
             assert!(!args.iter().any(|a| a.ends_with(".json") || a.ends_with("encoder.onnx")));
         }
         fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn older_custom_apis_get_a_name_once() {
+        let dir = env::temp_dir().join(format!("ferron-voice-old-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let ai = dir.join("ai.json");
+        fs::write(path(&ai), r#"{"speak":{"custom":true,"endpoint":"https://x.test","model":"tts"}}"#).unwrap();
+        let voice = read(&ai).unwrap();
+        assert_eq!((voice.speak.name.as_str(), voice.apis(Kind::Speak)), ("tts", &[voice.speak.clone()][..]));
+        assert!(voice.listen_apis.is_empty());
+        fs::write(path(&ai), serde_json::to_vec(&voice).unwrap()).unwrap();
+        assert_eq!(read(&ai).unwrap(), voice);
+        fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    fn recognizes_models_hosted_by_nvidia() {
+        let id = "877104f7-e885-42b9-8de8-f6e4c6303969";
+        for end in ["", "/", "/v1/audio/synthesize"] {
+            let url = format!("https://{id}.invocation.api.nvcf.nvidia.com{end}");
+            assert_eq!(nvidia_function(&url), Some(id));
+        }
+        for url in ["https://api.openai.com/v1", "https://evil.test/a.invocation.api.nvcf.nvidia.com"] {
+            assert_eq!(nvidia_function(url), None);
+        }
+    }
+    #[test]
+    fn recognizes_providers_by_their_host() {
+        for (url, expected) in [
+            ("https://api.fish.audio/v1/tts", Provider::Fish),
+            ("https://api.elevenlabs.io", Provider::ElevenLabs),
+            ("https://api.groq.com/openai/v1/audio/transcriptions", Provider::OpenAi),
+            ("https://generativelanguage.googleapis.com/v1beta/openai", Provider::OpenAi),
+            ("https://generativelanguage.googleapis.com/v1beta", Provider::Gemini),
+            ("http://127.0.0.1:8000/v1", Provider::OpenAi),
+            ("https://x.test/https://api.fish.audio", Provider::OpenAi),
+        ] {
+            assert_eq!(provider(url), expected, "{url}");
+        }
     }
     #[test]
     fn defaults_and_partial_files() {
