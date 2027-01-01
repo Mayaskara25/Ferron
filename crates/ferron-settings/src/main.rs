@@ -19,7 +19,7 @@ mod topbar;
 mod display;
 mod ethernet;
 mod gallery;
-mod claude;
+mod extension_settings;
 mod general;
 mod keybinds;
 mod notifications;

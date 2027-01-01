@@ -2,7 +2,6 @@
 set -euo pipefail
 cd "$(dirname "$(realpath "$0")")/../.."
 export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-2}"
-./scripts/prepare-extensions.sh
 build=(cargo build --release --locked -p ferron-shell)
 if command -v rtk >/dev/null; then
     rtk "${build[@]}"

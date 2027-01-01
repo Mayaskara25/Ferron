@@ -301,7 +301,6 @@ desktop user:
 ```sh
 git clone https://github.com/jeganxthan/Ferron.git
 cd Ferron
-./scripts/prepare-extensions.sh
 ./crates/compositor/install-sddm.sh --build-only
 ```
 

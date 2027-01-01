@@ -58,7 +58,7 @@ impl ShellApp {
             .popup
             .as_ref()
             .filter(|p| p.kind == PopupKind::Center)
-            .map(|p| (p.scale as f32, p.w - 28));
+            .map(|p| (p.scale.max(1.) as f32, p.w - 28));
         let height = center::card_height();
         for (id, placement) in &self.widgets.0 {
             if !placement.desktop && !placement.center {

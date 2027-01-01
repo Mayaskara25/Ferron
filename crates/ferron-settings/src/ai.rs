@@ -71,7 +71,11 @@ fn models() -> Result<Vec<String>, &'static str> {
     Ok(names)
 }
 
-fn save(mut cfg: Config, key: Zeroizing<String>) -> Result<Config, &'static str> {
+fn save(
+    mut cfg: Config,
+    key: Zeroizing<String>,
+    deleted: Option<String>,
+) -> Result<(Config, String), &'static str> {
     let path = ai_config::path().map_err(|_| "No settings directory.")?;
     let dir = path.parent().unwrap();
     fs::create_dir_all(dir).map_err(|_| "Could not create settings directory.")?;
@@ -116,20 +120,92 @@ fn save(mut cfg: Config, key: Zeroizing<String>) -> Result<Config, &'static str>
             cfg.has_key = true;
         }
     }
+    if cfg.custom {
+        cfg.remember();
+    }
     serde_json::to_writer(&mut file, &cfg).map_err(|_| "Cannot write settings.")?;
     file.persist(path).map_err(|_| "Cannot save settings.")?;
-    Ok(cfg)
+    let mut status = "Saved. Your next question uses the active model.".to_owned();
+    if let Some(endpoint) = deleted {
+        if !Command::new("timeout")
+            .args([
+                "15",
+                "secret-tool",
+                "clear",
+                "application",
+                "ferron-ai",
+                "endpoint",
+                &endpoint,
+            ])
+            .output()
+            .is_ok_and(|o| o.status.success())
+        {
+            status = "Model removed. Could not clear its key from Passwords.".into();
+        }
+    }
+    Ok((cfg, status))
 }
 
 const CUSTOM: &str = "@custom-api";
+fn profile_id(i: usize) -> String {
+    format!("@profile-{i}")
+}
+fn active_id(cfg: &Config) -> String {
+    if cfg.custom {
+        if let Some(i) = cfg
+            .profiles
+            .iter()
+            .position(|p| p.model == cfg.model && p.endpoint == cfg.endpoint)
+        {
+            return profile_id(i);
+        }
+    }
+    cfg.local.clone()
+}
+
+fn test(cfg: Config, prompt: String) -> Result<String, &'static str> {
+    let exe = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.join("ferron-ai")))
+        .filter(|p| p.is_file())
+        .unwrap_or_else(|| "ferron-ai".into());
+    let mut child = Command::new(exe)
+        .arg("test-model")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|_| "Install ferron-ai to test models.")?;
+    let wrote = serde_json::to_writer(child.stdin.take().unwrap(), &(cfg, prompt));
+    let out = child.wait_with_output().map_err(|_| "Model test failed.")?;
+    wrote.map_err(|_| "Could not send test prompt.")?;
+    let ok = out.status.success();
+    let reply: serde_json::Value =
+        serde_json::from_slice(if ok { &out.stdout } else { &out.stderr })
+            .map_err(|_| "Check your ferron-ai installation.")?;
+    let text = reply[if ok { "answer" } else { "error" }]
+        .as_str()
+        .ok_or("No response received.")?;
+    Ok(if ok {
+        format!("Response · {text}")
+    } else {
+        format!("Test failed · {text}")
+    })
+}
 pub struct Ai {
     cfg: Config,
     selected: String,
     models: Vec<String>,
     lookup: Option<Job<Vec<String>>>,
-    saving: Option<Job<Config>>,
+    saving: Option<Job<(Config, String)>>,
     key: Zeroizing<String>,
     message: String,
+    endpoint: String,
+    model: String,
+    confirm: bool,
+    prompt: String,
+    response: String,
+    testing: Option<Job<String>>,
 }
 impl Ai {
     pub fn load() -> Self {
@@ -141,18 +217,27 @@ impl Ai {
         };
         let cfg = saved.ok().flatten().unwrap_or_default();
         Self {
-            selected: if cfg.custom {
-                CUSTOM.into()
-            } else {
-                cfg.local.clone()
-            },
+            selected: active_id(&cfg),
             cfg,
             models: vec![],
             lookup: Some(spawn(models)),
             saving: None,
-            key: Default::default(),
+            key: Zeroizing::default(),
             message,
+            endpoint: String::new(),
+            model: String::new(),
+            confirm: false,
+            prompt: "What is the capital of France? Answer in one sentence.".into(),
+            response: String::new(),
+            testing: None,
         }
+    }
+    fn begin(&mut self, cfg: Config, deleted: Option<String>) {
+        let key = std::mem::take(&mut self.key);
+        self.saving = Some(spawn(move || save(cfg, key, deleted)));
+        self.response.clear();
+        self.message.clear();
+        self.confirm = false;
     }
     pub fn show(&mut self, ui: &mut Ui<'_>) {
         if let Some(result) = poll(&mut self.lookup) {
@@ -163,15 +248,21 @@ impl Ai {
         }
         if let Some(result) = poll(&mut self.saving) {
             match result {
-                Ok(cfg) => {
+                Ok((cfg, status)) => {
+                    self.selected = active_id(&cfg);
                     self.cfg = cfg;
-                    self.message = "Saved. Your next question uses this model.".into()
+                    self.message = status;
+                    self.model.clear();
+                    self.endpoint.clear();
                 }
                 Err(e) => self.message = e.into(),
             }
         }
-        if self.lookup.is_some() || self.saving.is_some() {
-            ui.request_repaint_after(Duration::from_millis(80));
+        if let Some(result) = poll(&mut self.testing) {
+            self.response = result.unwrap_or_else(String::from);
+        }
+        if self.lookup.is_some() || self.saving.is_some() || self.testing.is_some() {
+            ui.request_repaint_after(Duration::from_millis(100));
         }
         if self.saving.is_some() {
             ui.text("Saving AI settings…");
@@ -182,9 +273,16 @@ impl Ai {
                 ui.heading("Computer control").text_size(16).w_fill();
                 ui.text("Aether");
             });
-            ui.text("FunctionGemma 270M handles desktop actions locally. API providers cannot operate your computer.").muted().text_sm();
-            if self.lookup.is_none()&&!self.models.iter().any(|s|s==AETHER){ui.text("Aether is unavailable in Ollama.").muted().text_sm();}
+            ui.text("FunctionGemma 270M handles desktop actions locally.")
+                .muted()
+                .text_sm();
+            if self.lookup.is_none() && !self.models.iter().any(|s| s == AETHER) {
+                ui.text("Aether is unavailable in Ollama.")
+                    .muted()
+                    .text_sm();
+            }
         });
+        let active = active_id(&self.cfg);
         let mut options: Vec<_> = self
             .models
             .iter()
@@ -205,61 +303,115 @@ impl Ai {
                 format!("{} (unavailable)", self.cfg.local),
             ));
         }
-        options.push((CUSTOM.into(), "Custom API".to_string()));
-        ui.card().w_fill().gap(10).children(|ui| {
-            ui.row().w_fill().items_center().children(|ui| {
+        for (i, p) in self.cfg.profiles.iter().enumerate() {
+            let host = url::Url::parse(&p.endpoint)
+                .ok()
+                .and_then(|u| u.host_str().map(str::to_owned))
+                .unwrap_or_default();
+            options.push((profile_id(i), format!("{} · {host}", p.model)));
+        }
+        options.push((CUSTOM.into(), "Custom API".into()));
+        ui.card().w_fill().gap(10).children(|ui|{
+            ui.row().w_fill().items_center().children(|ui|{
                 ui.heading("Reasoning").text_size(16).w_fill();
-                if ui.button("Refresh").disabled(self.lookup.is_some()).clicked(){self.lookup=Some(spawn(models));self.message.clear();}
+                if ui.button("Refresh").disabled(self.lookup.is_some()).clicked(){
+                    self.lookup=Some(spawn(models));
+                }
             });
-            ui.text("General questions automatically use the selected model.").muted().text_sm();
+            ui.text(format!("Active · {}",self.cfg.active())).text_sm();
             let previous=self.selected.clone();
             ui.select(&mut self.selected,&options).w_fill();
-            if previous!=self.selected {
+            if previous!=self.selected{
+                self.confirm=false;
                 self.key=Zeroizing::default();
                 self.message.clear();
+                self.model.clear();
+                self.endpoint.clear();
             }
-            if self.selected==AETHER {
+            let index=self.cfg.profiles.iter().enumerate().position(|(i,_)|self.selected==profile_id(i));
+            if self.selected==AETHER{
                 ui.text("Aether is trained for actions. Choose a chat model for general answers.").muted().text_sm();
             }
             if self.selected==CUSTOM{
-                ui.separator();
-                ui.text("Chat Completions URL");
-                let previous_endpoint=self.cfg.endpoint.clone();
-                ui.text_input(&mut self.cfg.endpoint).placeholder("https://provider.example/v1/chat/completions").w_fill();
-                if previous_endpoint!=self.cfg.endpoint{
-                    self.key=Zeroizing::default();
-                    self.cfg.has_key=ai_config::read().ok().flatten().is_some_and(|old|old.has_key && old.endpoint==self.cfg.endpoint.trim());
-                }
+                ui.text("API base or Chat Completions URL");
+                let previous=self.endpoint.clone();
+                ui.text_input(&mut self.endpoint).placeholder("https://provider.example/v1").w_fill();
+                if previous!=self.endpoint{self.key=Zeroizing::default();}
                 ui.text("Model ID");
-                ui.text_input(&mut self.cfg.model).placeholder("Model name from your provider").w_fill();
+                ui.text_input(&mut self.model).placeholder("Provider model ID").w_fill();
+            }else if let Some(i)=index{
+                ui.text(&self.cfg.profiles[i].endpoint).muted().text_sm();
+            }
+            let mut cfg=self.cfg.clone();
+            cfg.custom=self.selected==CUSTOM || index.is_some();
+            if cfg.custom{
+                if let Some(i)=index{
+                    cfg.endpoint=cfg.profiles[i].endpoint.clone();
+                    cfg.model=cfg.profiles[i].model.clone();
+                }else{
+                    cfg.endpoint=self.endpoint.trim().into();
+                    cfg.model=self.model.trim().into();
+                }
+                cfg.has_key=cfg.profiles.iter().any(|p|p.endpoint==cfg.endpoint && p.has_key);
                 ui.text("API key");
-                ui.text_input(&mut *self.key).password().placeholder(if self.cfg.has_key{"Saved in Passwords • leave blank to keep"}else{"Optional for local servers"}).w_fill();
-                ui.text("Questions and up to four previous exchanges go to this provider. Switching models clears conversation history.").muted().text_sm();
+                ui.text_input(&mut *self.key).password().placeholder(if cfg.has_key{"Saved in Passwords · leave blank to keep"}else{"Optional for local servers"}).w_fill();
+                ui.text("Models at this URL share a key. Chat sends up to four previous exchanges to this provider.").muted().text_sm();
+            }else{cfg.local=self.selected.clone();}
+            ui.row().w_fill().gap(10).children(|ui|{
+                if self.confirm{
+                    if ui.button("Confirm deletion").clicked(){
+                        let mut next=self.cfg.clone();
+                        let deleted=next.remove(index.unwrap());
+                        self.key=Zeroizing::default();
+                        self.begin(next,deleted);
+                    }
+                    if ui.button("Cancel").clicked(){self.confirm=false;}
+                }else{
+                    if ui.button(if self.selected==active{"Save changes"}else{"Save and activate"}).disabled(self.testing.is_some()).clicked(){
+                        self.begin(cfg,None);
+                    }
+                    if index.is_some() && ui.button("Delete model").disabled(self.testing.is_some()).clicked(){self.confirm=true;}
+                }
+            });
+            if self.confirm && self.selected==active{
+                ui.text(format!("Deleting this model will activate {}.",self.cfg.local)).muted().text_sm();
             }
+            if !self.message.is_empty(){ui.text(&self.message).muted().text_sm();}
         });
-        if ui.button("Save changes").clicked() {
-            let mut cfg = if self.selected == CUSTOM {
-                self.cfg.clone()
-            } else {
-                ai_config::read().ok().flatten().unwrap_or_default()
-            };
-            cfg.custom = self.selected == CUSTOM;
-            if !cfg.custom {
-                cfg.local = self.selected.clone();
-            }
-            cfg.endpoint = cfg.endpoint.trim().to_string();
-            cfg.model = cfg.model.trim().to_string();
-            cfg.has_key = ai_config::read()
-                .ok()
-                .flatten()
-                .is_some_and(|old| old.endpoint == cfg.endpoint && old.has_key);
-            let key = std::mem::take(&mut self.key);
-            self.saving = Some(spawn(move || save(cfg, key)));
-            self.message.clear();
+        if self.saving.is_some() {
             ui.request_repaint();
+            return;
         }
-        if !self.message.is_empty() {
-            ui.text(&self.message).muted().text_sm();
+        if self.selected == active {
+            ui.card().w_fill().gap(10).children(|ui| {
+                ui.heading("Test active model").text_size(16);
+                ui.text("Only this prompt goes to the saved model. No desktop actions run.")
+                    .muted()
+                    .text_sm();
+                ui.text_input(&mut self.prompt).w_fill();
+                if ui
+                    .button(if self.testing.is_some() {
+                        "Waiting for response…"
+                    } else {
+                        "Test model"
+                    })
+                    .disabled(
+                        self.testing.is_some()
+                            || self.prompt.trim().is_empty()
+                            || !self.key.is_empty(),
+                    )
+                    .clicked()
+                {
+                    let cfg = self.cfg.clone();
+                    let prompt = self.prompt.clone();
+                    self.response.clear();
+                    self.testing = Some(spawn(move || test(cfg, prompt)));
+                    ui.request_repaint();
+                }
+                if !self.response.is_empty() {
+                    ui.text(&self.response).text_sm();
+                }
+            });
         }
     }
 }

@@ -82,10 +82,18 @@ commands still take the native Rust path. Model action suggestions remain
 previews. Reasoning replies never enter the action engine.
 
 Select a downloaded Ollama model under Reasoning, or choose Custom API
-and enter a complete Chat Completions URL and model ID. Refresh scans the
+and enter the API base ending in `/v1` or a complete Chat Completions URL and model ID. Refresh scans the
 local Ollama server using curl. API keys are saved using secret-tool and
 Secret Service, scoped to the endpoint. Use HTTPS except on loopback.
-Save changes to apply on the next question. Provider changes clear chat
+Save and activate keeps the model available across restarts. Saved API models
+remain in the dropdown until explicitly deleted. Deleting the active API
+model restores the last local selection. The last profile using an exact URL
+also removes its key from Passwords when the service is available.
+
+Use Test model to send the editable sample question to the saved selection
+and see the reply in Settings. Each test starts with an empty history and
+cannot execute actions. Tests may incur provider charges.
+ Provider changes clear chat
 history. Ask “Which model are you using?” to check the selected route.
 
 ### Optional conversational API

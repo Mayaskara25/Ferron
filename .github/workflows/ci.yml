@@ -17,10 +17,6 @@ jobs:
       CARGO_PROFILE_TEST_DEBUG: 0
     steps:
       - uses: actions/checkout@v4
-      - name: Prepare reviewed Ferron extensions
-        run: ./scripts/prepare-extensions.sh
-        working-directory: .
-
       - name: Install system libraries
         run: |
           sudo apt-get update
@@ -53,10 +49,6 @@ jobs:
         working-directory: crates/ferron-settings
     steps:
       - uses: actions/checkout@v4
-      - name: Prepare reviewed Ferron extensions
-        run: ./scripts/prepare-extensions.sh
-        working-directory: .
-
       - name: Install system libraries
         run: |
           sudo apt-get update

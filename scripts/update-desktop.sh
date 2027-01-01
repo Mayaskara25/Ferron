@@ -2,7 +2,6 @@
 # Refresh the shell and Settings without reinstalling the desktop session.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
-./scripts/prepare-extensions.sh
 cargo_cmd=(cargo)
 if command -v rtk >/dev/null; then cargo_cmd=(rtk cargo); fi
 

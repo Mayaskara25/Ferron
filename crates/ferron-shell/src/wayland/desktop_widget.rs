@@ -189,7 +189,7 @@ impl ShellApp {
                 .filter(|(_, placement)| placement.center)
                 .filter_map(|(id, _)| {
                     let id = crate::extension::intern(id)?;
-                    let frame = self.extensions.frame(id, Surface::Card, popup.scale as f32)?;
+                    let frame = self.extensions.frame(id, Surface::Card, popup.scale.max(1.) as f32)?;
                     Some(center::Card::new(id, frame.clone()))
                 })
                 .collect();
@@ -212,6 +212,8 @@ impl ShellApp {
                     continue;
                 };
                 let Some(frame) = self.extensions.frame(id, Surface::Card, scale as f32) else {
+                    // Keep its place, so the layout does not depend on which one draws first.
+                    y += center::card_height() + GAP;
                     continue;
                 };
                 let size = (frame.width, frame.height);

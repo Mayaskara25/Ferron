@@ -54,6 +54,9 @@ fn parse(args: &[&str]) -> Result<Action> {
     })
 }
 fn run(args: &[&str]) -> Result<Value> {
+    if args == ["test-model"] {
+        return conversation::test_model();
+    }
     let mut d = Ferron::default();
     let (mode, args) = match args {
         ["windows"] => return Ok(json!(d.windows()?)),

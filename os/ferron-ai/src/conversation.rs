@@ -98,6 +98,10 @@ impl Conversation {
             return Err("Please keep your question under 8,000 bytes.".into());
         }
         let (cfg, legacy) = current()?;
+        self.answer(question, cfg, legacy)
+    }
+
+    fn answer(&mut self, question: &str, cfg: Config, legacy: bool) -> Result<String, String> {
         self.select(&cfg, legacy);
         let answer = if cfg.custom {
             self.remote(question, &cfg, legacy)?
@@ -115,7 +119,7 @@ impl Conversation {
     }
 
     fn remote(&self, question: &str, cfg: &Config, legacy: bool) -> Result<String, String> {
-        let url = Url::parse(&cfg.endpoint).map_err(|_| "Invalid chat URL.")?;
+        let url = completion_url(&cfg.endpoint)?;
         if url.scheme() != "https"
             && !(url.scheme() == "http"
                 && matches!(url.host_str(), Some("127.0.0.1" | "[::1]" | "localhost")))
@@ -123,7 +127,7 @@ impl Conversation {
             return Err("Use HTTPS for remote chat endpoints.".into());
         }
         let client = Client::builder()
-            .timeout(Duration::from_secs(30))
+            .timeout(Duration::from_secs(90))
             .redirect(Policy::none())
             .build()
             .map_err(|_| "Could not initialize chat.")?;
@@ -174,9 +178,39 @@ impl Conversation {
     }
 }
 
+fn completion_url(endpoint: &str) -> Result<Url, String> {
+    let mut url = Url::parse(endpoint).map_err(|_| "Invalid chat URL.")?;
+    let path = url.path().trim_end_matches('/');
+    if path.ends_with("/v1") {
+        url.set_path(&format!("{path}/chat/completions"));
+    }
+    Ok(url)
+}
+
+pub fn test_model() -> Result<Value, String> {
+    let (expected, prompt): (Config, String) =
+        serde_json::from_reader(std::io::stdin().lock()).map_err(|_| "Invalid test request.")?;
+    let (cfg, legacy) = current()?;
+    if cfg != expected {
+        return Err("Settings changed. Reopen Ferron AI before testing.".into());
+    }
+    if prompt.trim().is_empty() || prompt.len() > 8000 {
+        return Err("Enter a short test prompt.".into());
+    }
+    let model = cfg.active().to_owned();
+    let answer = Conversation::default().answer(prompt.trim(), cfg, legacy)?;
+    Ok(json!({"model":model,"answer":answer}))
+}
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn api_base_and_full_url_match() {
+        let full = "https://integrate.api.nvidia.com/v1/chat/completions";
+        for input in ["https://integrate.api.nvidia.com/v1/", full] {
+            assert_eq!(completion_url(input).unwrap().as_str(), full);
+        }
+    }
     #[test]
     fn switching_provider_clears_history() {
         let mut chat = Conversation::default();

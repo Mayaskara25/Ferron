@@ -1,4 +1,5 @@
 use cpui::{IconName, Style, Ui};
+use crate::{extension, extension_settings::{self, Configure}};
 use std::{fs, io};
 #[path = "../../ferron-shell/src/bar/preferences.rs"]
 mod preferences;
@@ -8,19 +9,34 @@ use preferences::{DEFAULT, Item};
 pub struct TopBar {
     items: Option<Vec<Item>>,
     search: String,
+    configure: Configure,
     error: Option<String>,
 }
 
-fn label(item: Item) -> (&'static str, IconName) {
-    match item {
+fn label(item: Item, market: &crate::market::Market) -> (String, IconName) {
+    let (name, icon) = match item {
         Item::Tray => ("Application tray", IconName::Monitor),
         Item::Network => ("Wi-Fi & Ethernet", IconName::Globe),
         Item::Battery => ("Battery", IconName::Battery),
         Item::Controls => ("Control Center", IconName::Settings),
-        Item::Cpu => ("CPU usage", IconName::Cpu),
-        Item::Ram => ("RAM usage", IconName::Layers),
-        Item::Claude => ("Claude Code · 5h & weekly resets", IconName::Clock),
-        Item::Codex => ("Codex · 5h & weekly resets", IconName::Clock),
+        Item::Extension(id) => (
+            market.manifest(id).map_or(id, |m| m.name.as_str()),
+            IconName::Layers,
+        ),
+    };
+    (name.to_owned(), icon)
+}
+
+/// Shows the picture of an extension, or an icon for everything else.
+fn picture(ui: &mut Ui, item: Item, icon: IconName, market: &mut crate::market::Market) {
+    let dark = ui.theme().is_dark();
+    if let Item::Extension(id) = item
+        && let Some(bitmap) = market.preview(id, dark)
+    {
+        let (w, h) = bitmap.size();
+        ui.image(bitmap).size(w as f32 / 2., h as f32 / 2.);
+    } else {
+        ui.icon(icon).size(18);
     }
 }
 
@@ -43,6 +59,7 @@ impl TopBar {
         let before = items.clone();
         let mut remove = None;
         let mut uninstall = None;
+        let mut configure = None;
         let muted = ui.theme().muted_foreground;
         let hover = ui.theme().foreground.alpha(0.06);
         ui.card().w_fill().gap(8).children(|ui| {
@@ -61,7 +78,7 @@ impl TopBar {
                 .w_fill()
                 .gap(2)
                 .show(|ui, item, response| {
-                    let (name, icon) = label(*item);
+                    let (name, icon) = label(*item, market);
                     ui.container(
                         Style::row()
                             .items_center()
@@ -78,15 +95,31 @@ impl TopBar {
                     )
                     .children(|ui| {
                         ui.icon(IconName::GripVertical).size(16).text_color(muted);
-                        if *item == Item::Claude {
-                            crate::claude::icon(ui);
-                        } else {
-                            ui.icon(icon).size(18);
-                        }
-                        ui.text(name).font_medium().w_fill();
-                        if let Some(id) = item.extension() {
-                            if ui.button("Uninstall").small().ghost().clicked() {
-                                uninstall = Some((*item, id));
+                        picture(ui, *item, icon, market);
+                        ui.text(&name).font_medium().w_fill();
+                        if let Item::Extension(id) = *item {
+                            if market.installing(id) {
+                                ui.text("Installing…").muted().text_sm();
+                            } else if !market.installed(id) {
+                                if ui.button("Install").small().clicked() {
+                                    market.install(id);
+                                }
+                            } else {
+                                if market.update_available(id)
+                                    && ui.button("Update").small().primary().clicked()
+                                {
+                                    market.install(id);
+                                }
+                                if market
+                                    .manifest(id)
+                                    .is_some_and(|m| !m.settings.is_empty() || !m.actions.is_empty())
+                                    && ui.button("Configure").small().ghost().clicked()
+                                {
+                                    configure = Some(id);
+                                }
+                                if ui.button("Uninstall").small().ghost().clicked() {
+                                    uninstall = Some((*item, id));
+                                }
                             }
                         }
                         if ui
@@ -113,11 +146,17 @@ impl TopBar {
         if let Some(item) = remove {
             items.retain(|i| *i != item);
         }
-        let available =
-            DEFAULT
-                .into_iter()
-                .chain([Item::Cpu, Item::Ram, Item::Codex, Item::Claude]);
-        if available.clone().any(|item| !items.contains(&item)) {
+        let extensions = market.list("topbar", "");
+        let available: Vec<Item> = DEFAULT
+            .into_iter()
+            .chain(
+                extensions
+                    .iter()
+                    .filter_map(|m| Some(Item::Extension(extension::intern(&m.id)?))),
+            )
+            .filter(|item| !items.contains(item))
+            .collect();
+        if !available.is_empty() {
             ui.card().w_fill().gap(8).children(|ui| {
                 ui.heading("Available add-ons").text_size(14);
                 ui.text_input(&mut self.search)
@@ -125,62 +164,62 @@ impl TopBar {
                     .placeholder("Search add-ons")
                     .w_fill();
                 let query = self.search.trim().to_lowercase();
+                let matches = market.list("topbar", &query);
                 for item in available {
-                    if items.contains(&item) {
+                    let (name, icon) = label(item, market);
+                    let found = matches.iter().any(|m| m.id == item.name());
+                    if !found && !name.to_lowercase().contains(&query) {
                         continue;
                     }
-                    let (label, icon) = label(item);
-                    let id = item.extension();
-                    let name = id.map_or(label, |id| market.name(id)).to_owned();
-                    if !name.to_lowercase().contains(&query)
-                        && !label.to_lowercase().contains(&query)
-                    {
-                        continue;
-                    }
+                    let id = match item {
+                        Item::Extension(id) => Some(id),
+                        _ => None,
+                    };
                     let install = id.filter(|id| !market.installed(id));
-                    ui.row().items_center().w_fill().gap(12).children(|ui| {
-                        if item == Item::Claude {
-                            crate::claude::icon(ui);
-                        } else {
-                            ui.icon(icon).size(18);
-                        }
-                        ui.text(&name).w_fill();
-                        if let Some(id) = id.filter(|id| market.installed(id)) {
-                            if ui.key(("uninstall", id), |ui| {
-                                ui.button("Uninstall").small().ghost().clicked()
-                            }) {
+                    ui.key(item.name(), |ui| {
+                        ui.row().items_center().w_fill().gap(12).children(|ui| {
+                            picture(ui, item, icon, market);
+                            ui.text(&name).w_fill();
+                            if let Some(id) = id.filter(|id| market.installed(id))
+                                && ui.button("Uninstall").small().ghost().clicked()
+                            {
                                 uninstall = Some((item, id));
                             }
-                        }
-                        if ui.key(label, |ui| {
-                            ui.button(if install.is_some() { "Install" } else { "Add" })
+                            if ui
+                                .button(if install.is_some() { "Install" } else { "Add" })
                                 .icon(IconName::Plus)
                                 .small()
                                 .clicked()
-                        }) {
-                            if let Some(id) = install {
-                                if let Err(e) = market.install(id) {
-                                    self.error = Some(e.to_string());
-                                    return;
+                            {
+                                if let Some(id) = install {
+                                    market.install(id);
                                 }
+                                items.push(item);
                             }
-                            items.push(item);
-                        }
+                        });
                     });
                 }
             });
         }
-        if items.contains(&Item::Claude) {
-            crate::claude::connection(ui);
+        for item in items.iter() {
+            if let Some(error) = market.error(item.name()) {
+                ui.text(format!("{}: {error}", label(*item, market).0))
+                    .muted()
+                    .text_sm();
+            }
         }
-        market.additional(ui, "topbar", &self.search.trim().to_lowercase());
+        market.status(ui);
+        if let Some(id) = configure {
+            self.error = self.configure.open(ui, id).err();
+        }
+        self.configure.show(ui, market);
         if let Some((item, id)) = uninstall {
             items.retain(|i| *i != item);
             if let Err(error) = save(items) {
                 *items = before;
                 self.error = Some(error.to_string());
             } else {
-                self.error = market.uninstall(id).err().map(|e| e.to_string());
+                self.error = extension_settings::uninstall(market, id).err();
             }
             ui.request_repaint();
         } else if before != *items {
