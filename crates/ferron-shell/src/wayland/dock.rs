@@ -34,7 +34,7 @@ pub(super) fn watch_settings(
     agent: futures::channel::mpsc::UnboundedSender<bool>,
     tx: Sender<DockSettings>,
     catalog: Sender<Vec<ApplicationInfo>>,
-    status: Sender<Vec<crate::bar::preferences::Item>>,
+    status: Sender<crate::bar::preferences::Preferences>,
     ai: Sender<Placement>,
     widgets: Sender<super::widget_settings::Widgets>,
     files: Sender<Vec<super::desktop_files::Entry>>,

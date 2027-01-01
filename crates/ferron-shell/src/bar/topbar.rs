@@ -37,6 +37,7 @@ pub struct Layout<'a> {
     /// Logical widths of the extensions that have a picture.
     pub extensions: &'a [(&'static str, i32)],
     pub ai: Placement,
+    pub show_app_menu: bool,
 }
 
 pub(crate) static AGENT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -141,6 +142,9 @@ pub fn menu_item_bounds(
     layout: Layout<'_>,
     scale: f32,
 ) -> Vec<(usize, Rect)> {
+    if !layout.show_app_menu {
+        return Vec::new();
+    }
     let padding = (12.0 * scale).round() as i32;
     let logo_sz = (16.0 * scale).round().max(1.0) as i32;
 
@@ -374,6 +378,7 @@ pub fn draw(
     items: &[Item],
     frames: &[(&'static str, &Frame)],
     ai: Placement,
+    show_app_menu: bool,
     open_menu: HoverTarget,
     scale: f32,
     hovered: HoverTarget,
@@ -417,6 +422,7 @@ pub fn draw(
         tray_count: tray.len(),
         extensions: &widths,
         ai,
+        show_app_menu,
     };
     let menu_bounds = menu_item_bounds(cv.w, cv.h, fonts, battery_info, menu, layout, scale);
     let font_px = (13.0 * scale).round().clamp(8.0, 256.0) as u16;
@@ -666,6 +672,7 @@ mod tests {
             tray_count,
             extensions: &[],
             ai: Placement::Hidden,
+            show_app_menu: true,
         }
     }
 
@@ -721,6 +728,7 @@ mod tests {
             tray_count: 0,
             extensions: &[("b-topbar", 24), ("a-topbar", 61)],
             ai: Placement::Hidden,
+            show_app_menu: true,
         };
         for scale in [1., 1.25, 2.] {
             let (w, h) = ((1200. * scale) as i32, (28. * scale) as i32);
@@ -759,6 +767,7 @@ mod tests {
             tray_count: 2,
             extensions: &[],
             ai: Placement::Hidden,
+            show_app_menu: true,
         }
         .bounds(800, 28, 120, 60, 1.);
         assert_eq!(slots.battery.w, 0);
@@ -770,6 +779,7 @@ mod tests {
                 tray_count: 5,
                 extensions: &[],
                 ai: Placement::Hidden,
+                show_app_menu: true,
             }
             .bounds(800, 28, 120, 60, 1.)
             .left,
@@ -897,6 +907,7 @@ mod tests {
                     tray_count: 3,
                     extensions: &[],
                     ai: Placement::Hidden,
+                    show_app_menu: true,
                 },
             ] {
                 let clock = clock::measure(&mut fonts, scale);
@@ -1003,6 +1014,18 @@ mod tests {
 
     fn with_ai(ai: Placement, tray_count: usize) -> Layout<'static> {
         Layout { ai, ..layout(tray_count) }
+    }
+
+    #[test]
+    fn hiding_app_menu_clears_menu_bounds() {
+        let mut fonts = Fonts::new();
+        let menu = GlobalMenuSnapshot::default();
+        assert!(!menu_item_bounds(1200, 28, &mut fonts, None, &menu, layout(0), 1.).is_empty());
+        let hidden = Layout {
+            show_app_menu: false,
+            ..layout(0)
+        };
+        assert!(menu_item_bounds(1200, 28, &mut fonts, None, &menu, hidden, 1.).is_empty());
     }
 
     #[test]

@@ -3,11 +3,11 @@ use crate::{extension, extension_settings::{self, Configure}};
 use std::{fs, io};
 #[path = "../../ferron-shell/src/bar/preferences.rs"]
 mod preferences;
-use preferences::{DEFAULT, Item};
+use preferences::{DEFAULT, Item, Preferences};
 
 #[derive(Default)]
 pub struct TopBar {
-    items: Option<Vec<Item>>,
+    prefs: Option<Preferences>,
     search: String,
     configure: Configure,
     error: Option<String>,
@@ -40,23 +40,27 @@ fn picture(ui: &mut Ui, item: Item, icon: IconName, market: &mut crate::market::
     }
 }
 
-fn save(items: &[Item]) -> io::Result<()> {
+fn save(prefs: &Preferences) -> io::Result<()> {
     let path = preferences::path();
     fs::create_dir_all(path.parent().unwrap())?;
     let temp = path.with_extension(format!("{}.tmp", std::process::id()));
-    fs::write(&temp, serde_json::to_vec(items)?)?;
+    fs::write(&temp, prefs.to_json()?)?;
     fs::rename(temp, path)
 }
 
 impl TopBar {
     pub fn show(&mut self, ui: &mut Ui, market: &mut crate::market::Market) {
-        let items = self.items.get_or_insert_with(|| {
+        let prefs = self.prefs.get_or_insert_with(|| {
             preferences::load().unwrap_or_else(|e| {
                 self.error = Some(e.to_string());
-                DEFAULT.to_vec()
+                Preferences::default()
             })
         });
-        let before = items.clone();
+        let before = prefs.clone();
+        ui.card().w_fill().gap(8).children(|ui| {
+            ui.switch(&mut prefs.show_app_menu, "Show active app and menu");
+        });
+        let items = &mut prefs.items;
         let mut remove = None;
         let mut uninstall = None;
         let mut configure = None;
@@ -214,17 +218,17 @@ impl TopBar {
         }
         self.configure.show(ui, market);
         if let Some((item, id)) = uninstall {
-            items.retain(|i| *i != item);
-            if let Err(error) = save(items) {
-                *items = before;
+            prefs.items.retain(|i| *i != item);
+            if let Err(error) = save(prefs) {
+                *prefs = before;
                 self.error = Some(error.to_string());
             } else {
                 self.error = extension_settings::uninstall(market, id).err();
             }
             ui.request_repaint();
-        } else if before != *items {
-            self.error = save(items).err().map(|e| {
-                *items = before;
+        } else if before != *prefs {
+            self.error = save(prefs).err().map(|e| {
+                *prefs = before;
                 e.to_string()
             });
         }

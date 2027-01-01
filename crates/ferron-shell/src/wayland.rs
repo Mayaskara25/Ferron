@@ -193,6 +193,7 @@ pub struct ShellApp {
     opening: Option<(u32, &'static str)>,
     extension_tick: u32,
     status_items: Vec<crate::bar::preferences::Item>,
+    show_app_menu: bool,
     ai: crate::dynamic_island::Placement,
     dock_settings: DockSettings,
     tray: Vec<tray::Item>,
@@ -393,6 +394,7 @@ impl ShellApp {
                 ai: self.ai,
                 tray_count: self.tray.len(),
                 extensions: &self.extensions.bar_widths(),
+                show_app_menu: self.show_app_menu,
             },
             bar.scale as f32,
         )
@@ -478,6 +480,7 @@ impl ShellApp {
                 ai: self.ai,
                 tray_count: self.tray.len(),
                 extensions: &self.extensions.bar_widths(),
+                show_app_menu: self.show_app_menu,
             },
             width,
             bar.scale as f32,
@@ -511,6 +514,7 @@ impl ShellApp {
                 ai: self.ai,
                 tray_count: self.tray.len(),
                 extensions: &self.extensions.bar_widths(),
+                show_app_menu: self.show_app_menu,
             },
             width,
             bar.scale as f32,
@@ -611,6 +615,7 @@ impl ShellApp {
                 ai: self.ai,
                 tray_count: self.tray.len(),
                 extensions: &self.extensions.bar_widths(),
+                show_app_menu: self.show_app_menu,
             },
             width,
             bar.scale as f32,
@@ -665,6 +670,7 @@ impl ShellApp {
                 ai: self.ai,
                 tray_count: self.tray.len(),
                 extensions: &self.extensions.bar_widths(),
+                show_app_menu: self.show_app_menu,
             },
             width,
             bar.scale as f32,
@@ -941,6 +947,7 @@ impl ShellApp {
                     ai: self.ai,
                     tray_count: self.tray.len(),
                     extensions: &self.extensions.bar_widths(),
+                    show_app_menu: self.show_app_menu,
                 },
                 popup.w,
                 scale as f32,
@@ -1024,6 +1031,7 @@ impl ShellApp {
                 &self.status_items,
                 &frames,
                 self.ai,
+                self.show_app_menu,
                 open_menu,
                 scale as f32,
                 self.bar_hovered,
@@ -1337,6 +1345,7 @@ pub fn run(
         theme,
     );
     let audio_state = AudioBackend::get().ok();
+    let topbar_prefs = crate::bar::preferences::load().unwrap_or_default();
     let mut app = ShellApp {
         wallpaper,
         bar_icons: SvgCache::icon_masks(),
@@ -1386,8 +1395,8 @@ pub fn run(
         opening: None,
         extension_tick: 0,
         ai: crate::dynamic_island::Placement::load(),
-        status_items: crate::bar::preferences::load()
-            .unwrap_or_else(|_| crate::bar::preferences::DEFAULT.to_vec()),
+        status_items: topbar_prefs.items,
+        show_app_menu: topbar_prefs.show_app_menu,
         dock_settings,
         tray: Vec::new(),
         tray_tx,
@@ -1532,8 +1541,9 @@ pub fn run(
 
     loop_handle
         .insert_source(status_rx, |event, _, app| {
-            if let ChannelEvent::Msg(items) = event {
-                app.status_items = items;
+            if let ChannelEvent::Msg(prefs) = event {
+                app.status_items = prefs.items;
+                app.show_app_menu = prefs.show_app_menu;
                 app.request_extensions();
                 app.bar_hovered = HoverTarget::None;
                 app.mark_all_dirty();
@@ -2245,6 +2255,7 @@ impl PointerHandler for ShellApp {
                         ai: self.ai,
                         tray_count: self.tray.len(),
                         extensions: &self.extensions.bar_widths(),
+                        show_app_menu: self.show_app_menu,
                     },
                     bar_scale as f32,
                 );
