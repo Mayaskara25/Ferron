@@ -103,10 +103,18 @@ fn run(name: &str, args: &[&str]) -> Result<Vec<u8>> {
 }
 impl Desktop for Ferron {
     fn windows(&mut self) -> Result<Vec<Target>> {
-        match self.request(Request::Windows)? {
-            Response::Windows(ws) => Ok(ws.into_iter().map(Target::from).collect()),
-            _ => Err("Unexpected windows reply".into()),
+        let mut ws: Vec<Target> = match self.request(Request::Windows)? {
+            Response::Windows(ws) => ws.into_iter().map(Target::from).collect(),
+            _ => return Err("Unexpected windows reply".into()),
+        };
+        // The Dynamic Island takes the keyboard, which leaves no window focused. The active
+        // window of the focused workspace is the one the user means.
+        if !ws.iter().any(|w| w.focused)
+            && let Response::Workspaces(workspaces) = self.request(Request::Workspaces)?
+        {
+            mark_active(&mut ws, &workspaces);
         }
+        Ok(ws)
     }
     fn apps(&mut self) -> Result<Vec<App>> {
         serde_json::from_slice(&run("ferron-apps", &["--list-applications"])?)
@@ -145,6 +153,13 @@ impl Desktop for Ferron {
             &["--class=backlight", "set", &format!("{percent}%")],
         )
         .map(drop)
+    }
+}
+
+fn mark_active(windows: &mut [Target], workspaces: &[ferron_ipc::Workspace]) {
+    let active = workspaces.iter().find(|w| w.is_focused).and_then(|w| w.active_window_id);
+    for window in windows {
+        window.focused = active == Some(window.id) && !window.minimized;
     }
 }
 
@@ -322,4 +337,37 @@ pub fn dispatch(d: &mut impl Desktop, action: Action, mode: Mode) -> Result<Acti
         }
     }
     Ok(action)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn active_window_counts_as_focused_behind_the_island() {
+        let window = |id, minimized| Target {
+            id,
+            app_id: None,
+            title: None,
+            workspace: Some(1),
+            focused: false,
+            minimized,
+            floating: false,
+            column: None,
+        };
+        let workspace = |id, is_focused, active_window_id| ferron_ipc::Workspace {
+            id,
+            idx: 1,
+            name: None,
+            output: None,
+            is_urgent: false,
+            is_active: true,
+            is_focused,
+            active_window_id,
+        };
+        let mut windows = [window(3, false), window(4, false), window(5, true)];
+        mark_active(&mut windows, &[workspace(1, false, Some(3)), workspace(2, true, Some(4))]);
+        assert_eq!(windows.each_ref().map(|w| w.focused), [false, true, false]);
+        mark_active(&mut windows, &[workspace(2, true, Some(5))]);
+        assert!(!windows.iter().any(|w| w.focused));
+    }
 }

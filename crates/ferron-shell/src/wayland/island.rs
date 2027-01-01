@@ -1,6 +1,7 @@
 //! Ferron AI conversation. It grows out of the Dynamic Island at the top of the screen.
 use super::*;
 use crate::dynamic_island::Placement;
+use voice::{Event, Voice};
 use std::{
     io::{BufRead, BufReader, Write},
     os::unix::net::UnixDatagram,
@@ -9,6 +10,9 @@ use std::{
     process::{Child, ChildStdin, ChildStdout, Command, Stdio},
     time::{Duration, Instant},
 };
+
+#[path = "island_voice.rs"]
+pub(super) mod voice;
 
 const WIDTH: i32 = 560;
 const HEIGHT: i32 = 300;
@@ -19,6 +23,15 @@ const INPUT_HEIGHT: f32 = 58.;
 const TEXT_X: f32 = 64.;
 const TEXT_RIGHT: f32 = 24.;
 const LINE: f32 = 20.;
+/// Distance of the button centers from the right edge.
+const MIC: f32 = 74.;
+const VOLUME: f32 = 34.;
+const BUTTON: f32 = 16.;
+const INPUT_RIGHT: f32 = MIC + BUTTON + 10.;
+const MIC_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="8.5" y="2.5" width="7" height="12" rx="3.5"/><path d="M5 11.5a7 7 0 0 0 14 0M12 18.5v3"/></svg>"#;
+const MIC_OFF_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M15.5 9.5V6a3.5 3.5 0 0 0-6.8-1.1M8.5 8.5V11a3.5 3.5 0 0 0 5.6 2.8M5 11.5a7 7 0 0 0 11.3 5.5M19 11.5a7 7 0 0 1-.6 2.8M12 18.5v3M3.5 3.5l17 17"/></svg>"#;
+const VOLUME_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6.5 9H3v6h3.5L11 19zM15 9a4.2 4.2 0 0 1 0 6M17.8 6.2a8.2 8.2 0 0 1 0 11.6"/></svg>"#;
+const MUTED_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6.5 9H3v6h3.5L11 19zM16 9.5l5 5M21 9.5l-5 5"/></svg>"#;
 const MAX_LINES: usize = 9;
 const MAX_INPUT: usize = 2000;
 
@@ -91,7 +104,7 @@ impl Input {
         self.text.replace_range(from..to, "");
         self.cursor = from;
     }
-    fn key(&mut self, event: &KeyEvent, ctrl: bool) {
+    fn key(&mut self, event: &KeyEvent, ctrl: bool, shortcut: bool) {
         match event.keysym {
             Keysym::BackSpace => {
                 let from = if ctrl { self.word_left() } else { self.left() };
@@ -102,7 +115,7 @@ impl Input {
             Keysym::Right => self.cursor = self.right(),
             Keysym::Home => self.cursor = 0,
             Keysym::End => self.cursor = self.text.len(),
-            _ if ctrl => {}
+            _ if ctrl || shortcut => {}
             _ => {
                 if let Some(text) = &event.utf8 {
                     self.insert(text);
@@ -112,10 +125,20 @@ impl Input {
     }
 }
 
+/// The installed `ferron-ai`, next to this shell when possible.
+fn program() -> PathBuf {
+    std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.join("ferron-ai")))
+        .filter(|p| p.is_file())
+        .unwrap_or_else(|| "ferron-ai".into())
+}
+
 /// Talks to one `ferron-ai serve` process, which remembers the conversation.
 pub(super) struct Ai {
     tx: std::sync::mpsc::Sender<String>,
     busy: bool,
+    voice: Voice,
 }
 
 struct Engine {
@@ -126,12 +149,7 @@ struct Engine {
 
 impl Engine {
     fn start() -> Option<Self> {
-        let program = std::env::current_exe()
-            .ok()
-            .and_then(|p| p.parent().map(|d| d.join("ferron-ai")))
-            .filter(|p| p.is_file())
-            .unwrap_or_else(|| "ferron-ai".into());
-        let mut child = Command::new(program)
+        let mut child = Command::new(program())
             .arg("serve")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -160,16 +178,13 @@ impl Drop for Engine {
 }
 
 impl Ai {
-    pub fn start(replies: Sender<String>) -> Self {
+    pub fn start(replies: Sender<String>, events: Sender<(u64, Event)>) -> Self {
         let (tx, rx) = std::sync::mpsc::channel::<String>();
         thread::Builder::new()
             .name("ferron-island".into())
             .spawn(move || {
                 let mut engine: Option<Engine> = None;
                 for text in rx {
-                    // Let the compositor return focus to the user's window first, so that
-                    // "this window" means what they were looking at.
-                    thread::sleep(Duration::from_millis(80));
                     if engine.is_none() {
                         engine = Engine::start();
                     }
@@ -187,22 +202,36 @@ impl Ai {
                 }
             })
             .expect("start Ferron AI thread");
-        Self { tx, busy: false }
+        Self { tx, busy: false, voice: Voice::new(events) }
     }
 }
 
-pub(super) fn install(handle: &calloop::LoopHandle<'_, ShellApp>, replies: channel::Channel<String>) {
+type EventQueue = channel::Channel<(u64, Event)>;
+
+pub(super) fn install(
+    handle: &calloop::LoopHandle<'_, ShellApp>,
+    replies: channel::Channel<String>,
+    events: EventQueue,
+) {
+    handle
+        .insert_source(events, |event, _, app| {
+            if let ChannelEvent::Msg((id, event)) = event {
+                app.island_voice(id, event);
+            }
+        })
+        .expect("register voice events");
     handle
         .insert_source(replies, |event, _, app| {
             if let ChannelEvent::Msg(reply) = event {
                 app.island_ai.busy = false;
                 if let Some(island) = app.island.as_mut() {
+                    if !island.closing {
+                        app.island_ai.voice.speak(&reply);
+                    }
+                    island.question.clear();
                     island.answer = reply;
                     island.wrapped = None;
                     island.scroll = 0;
-                    island.input = Input::default();
-                    // Window focus updates can arrive just after the reply.
-                    island.replied = Some(Instant::now());
                 }
             }
         })
@@ -254,12 +283,27 @@ pub(super) struct Island {
     answer: String,
     wrapped: Option<Vec<String>>,
     scroll: usize,
-    ctrl: bool,
+    /// Shown in place of the hint while Ferron thinks.
+    question: String,
+    /// Explains why voice stopped. Cleared by the next key or click.
+    notice: Option<String>,
+    hover: Option<Button>,
+    modifiers: Modifiers,
     held: Option<(KeyEvent, Instant)>,
-    /// The window in use before the last question.
-    window: Option<u64>,
-    replied: Option<Instant>,
-    close_at: Option<Instant>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Button {
+    Mic,
+    Volume,
+}
+
+fn button_at(x: f64, y: f64) -> Option<Button> {
+    let right = (WIDTH as f32 + OPEN_WIDTH) / 2.;
+    [(Button::Mic, MIC), (Button::Volume, VOLUME)].into_iter().find_map(|(button, offset)| {
+        let (dx, dy) = (x as f32 - (right - offset), y as f32 - INPUT_HEIGHT / 2.);
+        (dx.abs() <= 20. && dy.abs() <= 20.).then_some(button)
+    })
 }
 
 /// Everything that moves.
@@ -271,6 +315,28 @@ struct View {
     /// Jumps on every key and fades, so the blob reacts to typing.
     energy: f32,
     thinking: f32,
+    level: f32,
+    mic: f32,
+    sound: f32,
+    hover: [f32; 2],
+}
+
+impl View {
+    fn still(rest: (f32, f32)) -> Self {
+        let still = |value| Spring { value, velocity: 0. };
+        Self {
+            width: still(rest.0),
+            height: still(rest.1),
+            caret: None,
+            phase: 0.,
+            energy: 0.,
+            thinking: 0.,
+            level: 0.,
+            mic: 0.,
+            sound: 0.,
+            hover: [0.; 2],
+        }
+    }
 }
 
 impl Drop for Island {
@@ -311,7 +377,9 @@ impl Island {
     }
 
     fn edit(&mut self, event: &KeyEvent) {
-        self.input.key(event, self.ctrl);
+        let m = self.modifiers;
+        self.notice = None;
+        self.input.key(event, m.ctrl, m.logo || m.alt);
         self.view.energy = 1.;
     }
 }
@@ -329,6 +397,9 @@ impl ShellApp {
             island.closing = true;
             island.focus(false);
         }
+        // Speech never runs behind a closed island.
+        self.island_ai.voice.stop_listening();
+        self.island_ai.voice.stop_speaking();
     }
 
     fn open_island(&mut self, output: Option<&wl_output::WlOutput>) {
@@ -341,8 +412,7 @@ impl ShellApp {
         self.close_popup();
         if let Some(island) = self.island.as_mut() {
             island.closing = false;
-            island.close_at = None;
-            island.focus(!self.island_ai.busy);
+            island.focus(true);
             return;
         }
         let layer = self.layer_shell.create_layer_surface(
@@ -366,7 +436,8 @@ impl ShellApp {
         } else {
             1.
         };
-        let still = |value| Spring { value, velocity: 0. };
+        // Settings can change it while the island is closed.
+        self.island_ai.voice.muted = crate::dynamic_island::muted();
         let mut island = Island {
             layer,
             viewport,
@@ -379,26 +450,19 @@ impl ShellApp {
             closing: false,
             rest,
             region: (0, 0),
-            view: View {
-                width: still(rest.0),
-                height: still(rest.1),
-                caret: None,
-                phase: 0.,
-                energy: 0.,
-                thinking: 0.,
-            },
+            view: View::still(rest),
             last: Instant::now(),
             input: Input::default(),
             answer: String::new(),
             wrapped: None,
             scroll: 0,
-            ctrl: false,
+            question: String::new(),
+            notice: None,
+            hover: None,
+            modifiers: Modifiers::default(),
             held: None,
-            window: None,
-            replied: None,
-            close_at: None,
         };
-        island.focus(!self.island_ai.busy);
+        island.focus(true);
         self.island = Some(island);
     }
 
@@ -430,26 +494,33 @@ impl ShellApp {
 
     pub(super) fn island_modifiers(&mut self, modifiers: Modifiers) {
         if let Some(island) = self.island.as_mut() {
-            island.ctrl = modifiers.ctrl;
+            island.modifiers = modifiers;
         }
     }
 
     fn submit_island(&mut self) {
         let Some(island) = self.island.as_mut() else { return };
         let text = island.input.text.trim().to_owned();
-        if text.is_empty() || self.island_ai.busy {
+        if self.island_ai.busy {
+            return;
+        }
+        if text.is_empty() {
+            self.island_ai.voice.finish_listening();
             return;
         }
         if matches!(text.to_ascii_lowercase().as_str(), "exit" | "quit") {
             self.close_island();
             return;
         }
-        island.window = self.menu.focused_window_id;
+        // The island keeps the keyboard, so the next question can be typed right away.
+        island.input = Input::default();
+        island.question = text.clone();
+        island.notice = None;
         island.answer.clear();
         island.wrapped = None;
         island.scroll = 0;
-        // Desktop commands act on the focused window, so give the keyboard back.
-        island.focus(false);
+        self.island_ai.voice.stop_speaking();
+        self.island_ai.voice.stop_listening();
         self.island_ai.busy = self.island_ai.tx.send(text).is_ok();
     }
 
@@ -463,11 +534,34 @@ impl ShellApp {
             return false;
         };
         match &event.kind {
-            PointerEventKind::Press { button: BTN_LEFT, .. }
-                if !island.closing && !self.island_ai.busy =>
-            {
-                island.close_at = None;
-                island.focus(true);
+            PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } => {
+                island.hover = button_at(event.position.0, event.position.1);
+            }
+            PointerEventKind::Leave { .. } => island.hover = None,
+            PointerEventKind::Press { button: BTN_LEFT, .. } if !island.closing => {
+                island.notice = None;
+                let voice = &mut self.island_ai.voice;
+                match button_at(event.position.0, event.position.1) {
+                    Some(Button::Mic) => {
+                        voice.mic = !voice.mic;
+                        if voice.mic {
+                            // Talking over an answer stops it.
+                            voice.stop_speaking();
+                        } else {
+                            voice.stop_listening();
+                        }
+                    }
+                    Some(Button::Volume) => {
+                        voice.muted = !voice.muted;
+                        if voice.muted {
+                            voice.stop_speaking();
+                        }
+                        if let Err(error) = crate::dynamic_island::set_muted(voice.muted) {
+                            eprintln!("Ferron AI volume setting: {error}");
+                        }
+                    }
+                    None => {}
+                }
             }
             PointerEventKind::Axis { vertical, .. } => {
                 let lines = if vertical.value120 != 0 {
@@ -484,29 +578,40 @@ impl ShellApp {
         true
     }
 
+    fn island_voice(&mut self, id: u64, event: Event) {
+        let Some(event) = self.island_ai.voice.accept(id, event) else { return };
+        let Some(island) = self.island.as_mut().filter(|i| !i.closing) else { return };
+        match event {
+            Event::Text(text) if !text.is_empty() => {
+                let typing = !island.input.text.trim().is_empty();
+                if typing {
+                    // Never send a half-written question on its own.
+                    island.input.insert(" ");
+                }
+                island.input.insert(&text);
+                if !typing {
+                    self.submit_island();
+                }
+            }
+            Event::Error(error) => {
+                // Turn the microphone off instead of failing again and again.
+                if !self.island_ai.voice.speaking() {
+                    self.island_ai.voice.mic = false;
+                }
+                island.notice = Some(error);
+            }
+            _ => {}
+        }
+    }
+
     /// Draws the next frame. The compositor paces it with frame callbacks.
     pub(super) fn paint_island(&mut self) -> Option<Duration> {
         let island = self.island.as_mut()?;
         let now = Instant::now();
-        if let Some(at) = island.replied {
-            let settle = Duration::from_millis(150);
-            let elapsed = now.saturating_duration_since(at);
-            if elapsed >= settle {
-                island.replied = None;
-                let current = self.menu.focused_window_id;
-                if island.closing {
-                } else if current.is_none() || current == island.window {
-                    island.focus(true);
-                } else {
-                    // The command moved the user to another window. Stay out of the way.
-                    let reading = (island.answer.chars().count() as u64 * 45).min(9000);
-                    island.close_at = Some(now + Duration::from_millis(3000 + reading));
-                }
-            }
-        }
-        if island.close_at.is_some_and(|at| now >= at) {
-            island.close_at = None;
-            island.closing = true;
+        let voice = &mut self.island_ai.voice;
+        // Listen only while the island is open, and never to Ferron's own voice.
+        if voice.mic && !island.closing && !self.island_ai.busy && !voice.speaking() {
+            voice.listen();
         }
         if let Some((event, at)) = island.held.take() {
             if now >= at {
@@ -533,7 +638,23 @@ impl ShellApp {
         view.width.step(w, dt, !island.closing);
         view.height.step(h, dt, !island.closing);
         view.energy *= (-4. * dt).exp();
-        view.thinking += (f32::from(busy) - view.thinking) * (1. - (-6. * dt).exp());
+        let ease = |value: &mut f32, target: f32, speed: f32| {
+            *value += (target - *value) * (1. - (-speed * dt).exp());
+        };
+        let voice = &self.island_ai.voice;
+        ease(&mut view.thinking, f32::from(busy || voice.transcribing), 6.);
+        ease(&mut view.level, voice.level, 14.);
+        ease(&mut view.mic, f32::from(voice.mic), 14.);
+        ease(&mut view.sound, f32::from(!voice.muted), 14.);
+        for (value, button) in view.hover.iter_mut().zip([Button::Mic, Button::Volume]) {
+            ease(value, f32::from(island.hover == Some(button)), 16.);
+        }
+        if voice.speaking() {
+            // The blob talks along with the answer.
+            let beat = (view.phase * 7.).sin() * (view.phase * 3.1).sin();
+            view.energy = view.energy.max(0.35 + 0.35 * beat.abs());
+        }
+        view.energy = view.energy.max(view.level);
         view.phase += dt * (1. + 1.2 * view.energy + 2.6 * view.thinking);
         if island.closing && view.width.settled(w) && view.height.settled(h) {
             self.island = None;
@@ -559,6 +680,19 @@ impl ShellApp {
         let pixels = unsafe {
             std::slice::from_raw_parts_mut(bytes.as_mut_ptr().cast::<u32>(), bytes.len() / 4)
         };
+        let hint = if let Some(notice) = &island.notice {
+            notice.as_str()
+        } else if busy {
+            if island.question.is_empty() { "Thinking…" } else { &island.question }
+        } else if voice.transcribing {
+            "Transcribing…"
+        } else if voice.listening() {
+            "Listening…"
+        } else if island.answer.is_empty() {
+            "Ask Ferron anything…"
+        } else {
+            "Ask a follow-up…"
+        };
         let mut cv = Canvas::with_scale(pixels, pw, ph, scale as f32);
         cv.clear(Color::TRANSPARENT);
         draw(
@@ -569,7 +703,9 @@ impl ShellApp {
             island.wrapped.as_deref().unwrap_or_default(),
             island.scroll,
             island.focused,
-            busy,
+            &hint,
+            [voice.mic, !voice.muted],
+            &mut self.svgs,
             scale as f32,
             dt,
         );
@@ -641,6 +777,20 @@ fn visible<'a>(fonts: &mut Fonts, input: &'a Input, px: u16, width: i32) -> (&'a
     (&input.text[start..end], fonts.measure(px, &input.text[start..input.cursor]).0)
 }
 
+fn shorten(fonts: &mut Fonts, text: &str, px: u16, width: i32) -> String {
+    if fonts.measure(px, text).0 <= width {
+        return text.to_owned();
+    }
+    let mut short = text.to_owned();
+    while short.pop().is_some() {
+        let cut = format!("{}…", short.trim_end());
+        if fonts.measure(px, &cut).0 <= width {
+            return cut;
+        }
+    }
+    String::new()
+}
+
 fn smooth(from: f32, to: f32, value: f32) -> f32 {
     let t = ((value - from) / (to - from)).clamp(0., 1.);
     t * t * (3. - 2. * t)
@@ -655,7 +805,9 @@ fn draw(
     answer: &[String],
     scroll: usize,
     focused: bool,
-    busy: bool,
+    hint: &str,
+    [mic, sound]: [bool; 2],
+    svgs: &mut SvgCache,
     s: f32,
     dt: f32,
 ) {
@@ -670,7 +822,8 @@ fn draw(
         return;
     }
     let left = center - w * s / 2.;
-    let right = center + w * s / 2. - TEXT_RIGHT * s;
+    let edge = center + w * s / 2.;
+    let right = edge - TEXT_RIGHT * s;
     let middle = INPUT_HEIGHT * s / 2.;
     blob(cv, left + 33. * s, middle, 13. * s * (0.4 + 0.6 * shown), shown, view);
 
@@ -678,26 +831,18 @@ fn draw(
     let px = (16. * s).round().clamp(8., 256.) as u16;
     // The text follows the blob and slides into place.
     let x = (left + (TEXT_X + 14. * (1. - shown)) * s).round() as i32;
-    let width = (right as i32 - x).max(0);
+    let width = ((edge - INPUT_RIGHT * s) as i32 - x).max(0);
     let baseline = (middle + fonts.cap_height(px) / 2.).round() as i32;
     let (text, caret) = visible(fonts, input, px, width);
     if text.is_empty() {
-        let hint = if busy {
-            "Thinking…"
-        } else if answer.is_empty() {
-            "Ask Ferron anything…"
-        } else {
-            "Ask a follow-up…"
-        };
-        if fonts.measure(px, hint).0 <= width {
-            // Leave room for the caret.
-            fonts.draw(cv, x + (5. * s) as i32, baseline, px, fade(0.42), hint);
-        }
-    } else {
         // The question breathes while Ferron thinks.
-        let pulse = 0.55 + 0.12 * (view.phase * 1.6).sin();
-        let alpha = 1. + (pulse - 1.) * view.thinking;
-        fonts.draw(cv, x, baseline, px, fade(alpha), text);
+        let pulse = 0.12 * (view.phase * 1.6).sin() * view.thinking;
+        let alpha = 0.42 + 0.16 * view.thinking + pulse;
+        let hint = shorten(fonts, hint, px, width - (5. * s) as i32);
+        // Leave room for the caret.
+        fonts.draw(cv, x + (5. * s) as i32, baseline, px, fade(alpha), &hint);
+    } else {
+        fonts.draw(cv, x, baseline, px, fade(1.), text);
     }
     let target = caret as f32 / s;
     let at = view.caret.map_or(target, |at| at + (target - at) * (1. - (-28. * dt).exp()));
@@ -715,6 +860,34 @@ fn draw(
             s,
             Color::rgba(140, 150, 255, (255. * alpha * shown) as u8),
         );
+    }
+
+    let icons = [
+        (MIC, if mic { MIC_ICON } else { MIC_OFF_ICON }, view.mic, view.hover[0]),
+        (VOLUME, if sound { VOLUME_ICON } else { MUTED_ICON }, 0., view.hover[1]),
+    ];
+    for (i, (offset, icon, active, hover)) in icons.into_iter().enumerate() {
+        let on = if i == 0 { view.mic } else { view.sound };
+        let cx = edge - offset * s;
+        let circle = |cv: &mut Canvas<'_>, radius: f32, color: Color| {
+            let size = (radius * 2.).round() as i32;
+            let at = |c: f32| (c - size as f32 / 2.).round() as i32;
+            cv.fill_rounded_rect(Rect::new(at(cx), at(middle), size, size), radius, color);
+        };
+        let violet = |alpha: f32| Color::rgba(106, 92, 255, (255. * alpha * shown) as u8);
+        if active > 0.01 {
+            // The ring follows the voice.
+            circle(cv, (BUTTON + 6. * view.level) * s, violet(0.35 * active));
+            circle(cv, BUTTON * s, violet(active));
+        }
+        circle(cv, BUTTON * s, fade(0.06 + 0.10 * hover));
+        let size = (18. * s).round() as i32;
+        // The island is black, so darker means more transparent.
+        let light = Color::rgb(0, 0, 0).lerp(Color::WHITE, (0.5 + 0.45 * on.max(hover)) * shown);
+        let at = |c: f32| (c - size as f32 / 2.).round() as i32;
+        if active < 0.5 || shown >= 1. {
+            settings::draw_tinted_svg(cv, svgs, icon, at(cx), at(middle), size, light);
+        }
     }
 
     let px = (14. * s).round().clamp(8., 256.) as u16;
@@ -880,6 +1053,19 @@ mod tests {
         }
     }
 
+    #[test]
+    fn buttons_have_their_own_targets() {
+        let right = (WIDTH as f32 + OPEN_WIDTH) as f64 / 2.;
+        let middle = INPUT_HEIGHT as f64 / 2.;
+        assert_eq!(button_at(right - MIC as f64, middle), Some(Button::Mic));
+        assert_eq!(button_at(right - VOLUME as f64, middle), Some(Button::Volume));
+        assert_eq!(button_at(right - INPUT_RIGHT as f64, middle), None);
+        assert_eq!(button_at(right - MIC as f64, middle + 30.), None);
+        let mut fonts = Fonts::new();
+        let short = shorten(&mut fonts, &"long question ".repeat(20), 16, 200);
+        assert!(short.ends_with('…') && fonts.measure(16, &short).0 <= 200);
+    }
+
     /// Set FERRON_PANEL_PREVIEW to a directory to look at the frames.
     #[test]
     fn draws_every_stage_of_opening() {
@@ -888,25 +1074,25 @@ mod tests {
         let full = INPUT_HEIGHT + answer.len() as f32 * LINE + 18.;
         for (name, w, h, text, busy) in [
             ("1-rest", 120., 25., "", false),
-            ("2-opening", 330., 46., "", false),
-            ("3-open", 520., 58., "", false),
+            ("2-opening", 330., 46., "Ask Ferron anything…", false),
+            ("3-open", 520., 58., "Listening…", false),
             ("4-thinking", 520., 58., "What is Rust?", true),
-            ("5-answer", 520., full, "", false),
+            ("5-answer", 520., full, "Ask a follow-up…", false),
         ] {
             let s = 2;
             let (pw, ph) = (WIDTH * s, HEIGHT * s);
             let mut pixels = vec![0; (pw * ph) as usize];
-            let mut view = View {
-                width: Spring { value: w, velocity: 0. },
-                height: Spring { value: h, velocity: 0. },
-                caret: None,
-                phase: 1.7,
-                energy: 0.,
-                thinking: f32::from(busy),
-            };
+            let mut view = View::still((w, h));
+            view.phase = 1.7;
+            view.thinking = f32::from(busy);
+            let mic = name == "3-open";
+            view.mic = f32::from(mic);
+            view.sound = f32::from(!busy);
+            view.level = 0.6 * view.mic;
             let lines: &[String] = if name == "5-answer" { &answer } else { &[] };
             draw(&mut Canvas::with_scale(&mut pixels, pw, ph, s as f32), &mut fonts, &mut view,
-                &typed(text), lines, 0, !busy, busy, s as f32, 0.016);
+                &Input::default(), lines, 0, true, text, [mic, !busy], &mut SvgCache::default(),
+                s as f32, 0.016);
             let alpha = |x: i32, y: i32| pixels[(y * pw + x) as usize] >> 24;
             let (left, bottom) = ((WIDTH - w as i32) / 2 * s, h as i32 * s);
             assert_eq!(alpha(left, 0), 255);

@@ -5,6 +5,8 @@ mod desktop_commands;
 mod llama;
 mod preview;
 mod search;
+mod voice;
+mod voice_config;
 use ferron_ai::{Action, Desktop, Ferron, Mode, Result, dispatch};
 use serde_json::{Value, json};
 
@@ -110,6 +112,9 @@ fn main() {
             eprintln!("{e}");
             std::process::exit(1);
         }
+        return;
+    }
+    if voice::run(&args.iter().map(String::as_str).collect::<Vec<_>>()) {
         return;
     }
     if args.is_empty() || args == ["--help"] {

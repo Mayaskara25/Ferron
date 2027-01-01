@@ -1,6 +1,9 @@
 #[path = "../../../os/ferron-ai/src/config.rs"]
 mod ai_config;
 mod ai;
+mod ai_voice;
+#[path = "../../../os/ferron-ai/src/voice_config.rs"]
+mod voice_config;
 #[path = "../../ferron-shell/src/agent_config.rs"]
 mod agent_config;
 #[path = "../../ferron-shell/src/dynamic_island.rs"]

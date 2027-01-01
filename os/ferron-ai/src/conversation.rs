@@ -112,12 +112,7 @@ impl Conversation {
 
     fn remote(&self, question: &str, cfg: &Config, legacy: bool) -> Result<String, String> {
         let url = completion_url(&cfg.endpoint)?;
-        if url.scheme() != "https"
-            && !(url.scheme() == "http"
-                && matches!(url.host_str(), Some("127.0.0.1" | "[::1]" | "localhost")))
-        {
-            return Err("Use HTTPS for remote chat endpoints.".into());
-        }
+        check_url(&url)?;
         let client = Client::builder()
             .timeout(Duration::from_secs(90))
             .redirect(Policy::none())
@@ -125,25 +120,7 @@ impl Conversation {
             .map_err(|_| "Could not initialize chat.")?;
         let mut request = client.post(url).json(&self.payload(&cfg.model, question));
         if cfg.has_key && !legacy {
-            let output = std::process::Command::new("timeout")
-                .args([
-                    "15",
-                    "secret-tool",
-                    "lookup",
-                    "application",
-                    "ferron-ai",
-                    "endpoint",
-                    &cfg.endpoint,
-                ])
-                .output()
-                .map_err(|_| "Cannot access Passwords.")?;
-            let key = std::str::from_utf8(&output.stdout)
-                .unwrap_or_default()
-                .trim();
-            if !output.status.success() || key.is_empty() {
-                return Err("Unlock Passwords or save your API key again.".into());
-            }
-            request = request.bearer_auth(key);
+            request = request.bearer_auth(api_key(&cfg.endpoint)?);
         } else if let Some(path) = env::var_os("FERRON_CHAT_KEY_FILE").filter(|_| legacy) {
             let file = fs::File::open(PathBuf::from(path))
                 .map_err(|_| "Cannot open FERRON_CHAT_KEY_FILE.")?;
@@ -168,6 +145,41 @@ impl Conversation {
             .ok_or("The provider returned no text.")?;
         Ok(answer.into())
     }
+}
+
+/// API keys and recordings must not cross the network unencrypted.
+pub fn check_url(url: &Url) -> Result<(), String> {
+    if url.scheme() == "https"
+        || url.scheme() == "http"
+            && matches!(url.host_str(), Some("127.0.0.1" | "[::1]" | "localhost"))
+    {
+        Ok(())
+    } else {
+        Err("Use HTTPS for remote endpoints.".into())
+    }
+}
+
+/// Reads the key saved for an endpoint from Passwords.
+pub fn api_key(endpoint: &str) -> Result<String, String> {
+    let output = std::process::Command::new("timeout")
+        .args([
+            "15",
+            "secret-tool",
+            "lookup",
+            "application",
+            "ferron-ai",
+            "endpoint",
+            endpoint,
+        ])
+        .output()
+        .map_err(|_| "Cannot access Passwords.")?;
+    let key = std::str::from_utf8(&output.stdout)
+        .unwrap_or_default()
+        .trim();
+    if !output.status.success() || key.is_empty() {
+        return Err("Unlock Passwords or save your API key again.".into());
+    }
+    Ok(key.into())
 }
 
 fn completion_url(endpoint: &str) -> Result<Url, String> {

@@ -8,6 +8,25 @@ pub fn path() -> PathBuf {
     crate::agent_config::path().with_file_name(FILE)
 }
 
+/// Answers are not read aloud while this file exists.
+pub const MUTED: &str = "ferron-ai-muted";
+
+pub fn muted() -> bool {
+    path().with_file_name(MUTED).is_file()
+}
+
+pub fn set_muted(muted: bool) -> std::io::Result<()> {
+    let path = path().with_file_name(MUTED);
+    if muted {
+        fs::create_dir_all(path.parent().unwrap())?;
+        return fs::write(path, b"");
+    }
+    match fs::remove_file(path) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    }
+}
+
 /// Ferron AI belongs to Ferron OS. Preview builds show it elsewhere for testing.
 pub fn supported() -> bool {
     static OS: OnceLock<bool> = OnceLock::new();

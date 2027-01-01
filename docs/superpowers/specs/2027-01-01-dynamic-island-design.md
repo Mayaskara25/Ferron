@@ -11,12 +11,19 @@
 **Constraints:** only on Ferron OS (`ID=ferron` or `ferron-os`), or in builds with the `ai-preview` feature. This Fedora machine uses `ai-preview` builds of both Settings and the shell for testing.
 
 **Conversation (second step)**
-- A Ctrl+Alt tap, or a click on the island or the button, opens the island with a spring animation.
+- A Super+Alt tap, or a click on the island or the button, opens the island with a spring animation.
 - An animated listening blob sits on the left, the text input on the right, answers below.
-- Enter sends to `ferron-ai serve`. Keyboard focus returns to the previous window while it works, so "this window" stays correct. If focus moved to another window, the island closes by itself; otherwise it takes the keyboard back for a follow-up.
-- Escape or Ctrl+Alt closes it.
+- Enter sends to `ferron-ai serve`. The island keeps the keyboard the whole time. "This window" means the active window of the focused workspace.
+- Escape or Super+Alt closes it.
 
-**Non-goals:** microphone and voice input.
+**Voice (third step)**
+- Microphone and volume buttons sit at the right of the input, volume last.
+- With the microphone on, the island listens, sends each sentence after a pause, and listens again after the answer. It never listens while it speaks.
+- With the volume on, answers are read aloud. Muted answers start no speech model.
+- Speech programs run only while the island is open. The microphone is off after login; the volume setting is kept.
+- Settings has Speech to text and Text to speech cards with local models, downloads and a custom API.
+
+**Non-goals:** wake word, listening while the island is closed.
 
 **Approaches**
 - *Draw both in the existing bar (chosen):* reuses layout, hover and live settings reload.

@@ -11,8 +11,8 @@ use std::{
 };
 use zeroize::Zeroizing;
 
-type Job<T> = Receiver<Result<T, &'static str>>;
-fn spawn<T: Send + 'static>(
+pub(crate) type Job<T> = Receiver<Result<T, &'static str>>;
+pub(crate) fn spawn<T: Send + 'static>(
     job: impl FnOnce() -> Result<T, &'static str> + Send + 'static,
 ) -> Job<T> {
     let (tx, rx) = mpsc::channel();
@@ -21,7 +21,7 @@ fn spawn<T: Send + 'static>(
     });
     rx
 }
-fn poll<T>(pending: &mut Option<Job<T>>) -> Option<Result<T, &'static str>> {
+pub(crate) fn poll<T>(pending: &mut Option<Job<T>>) -> Option<Result<T, &'static str>> {
     let result = match pending.as_ref()?.try_recv() {
         Ok(r) => r,
         Err(mpsc::TryRecvError::Empty) => return None,
@@ -62,6 +62,54 @@ fn models() -> Result<Vec<String>, &'static str> {
     Ok(names)
 }
 
+pub(crate) fn check_endpoint(endpoint: &str) -> Result<(), &'static str> {
+    let url = url::Url::parse(endpoint).map_err(|_| "Enter a full API URL.")?;
+    if !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+        || !(url.scheme() == "https"
+            || url.scheme() == "http"
+                && matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]")))
+    {
+        return Err("Use HTTPS or local HTTP without credentials or query parameters.");
+    }
+    Ok(())
+}
+
+/// Saves an API key for one endpoint in Passwords.
+pub(crate) fn store_key(endpoint: &str, key: &str) -> Result<(), &'static str> {
+    let mut child = Command::new("timeout")
+        .args([
+            "30",
+            "secret-tool",
+            "store",
+            "--label=Ferron AI",
+            "application",
+            "ferron-ai",
+            "endpoint",
+            endpoint,
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|_| "Install secret-tool to save API keys.")?;
+    let wrote = child.stdin.take().unwrap().write_all(key.trim().as_bytes());
+    if !child.wait().is_ok_and(|s| s.success()) || wrote.is_err() {
+        return Err("Unlock Passwords and try saving again.");
+    }
+    Ok(())
+}
+
+pub(crate) fn program() -> std::path::PathBuf {
+    std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.join("ferron-ai")))
+        .filter(|p| p.is_file())
+        .unwrap_or_else(|| "ferron-ai".into())
+}
+
 fn save(
     mut cfg: Config,
     key: Zeroizing<String>,
@@ -72,42 +120,12 @@ fn save(
     fs::create_dir_all(dir).map_err(|_| "Could not create settings directory.")?;
     let mut file = tempfile::NamedTempFile::new_in(dir).map_err(|_| "Cannot write settings.")?;
     if cfg.custom {
-        let url =
-            url::Url::parse(&cfg.endpoint).map_err(|_| "Enter a full Chat Completions URL.")?;
-        if !url.username().is_empty()
-            || url.password().is_some()
-            || url.query().is_some()
-            || url.fragment().is_some()
-            || !(url.scheme() == "https"
-                || url.scheme() == "http"
-                    && matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]")))
-        {
-            return Err("Use HTTPS or local HTTP without credentials or query parameters.");
-        }
+        check_endpoint(&cfg.endpoint)?;
         if cfg.model.is_empty() {
             return Err("Enter the provider model ID.");
         }
         if !key.trim().is_empty() {
-            let mut child = Command::new("timeout")
-                .args([
-                    "30",
-                    "secret-tool",
-                    "store",
-                    "--label=Ferron AI",
-                    "application",
-                    "ferron-ai",
-                    "endpoint",
-                    &cfg.endpoint,
-                ])
-                .stdin(Stdio::piped())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn()
-                .map_err(|_| "Install secret-tool to save API keys.")?;
-            let wrote = child.stdin.take().unwrap().write_all(key.trim().as_bytes());
-            if !child.wait().is_ok_and(|s| s.success()) || wrote.is_err() {
-                return Err("Unlock Passwords and try saving again.");
-            }
+            store_key(&cfg.endpoint, &key)?;
             cfg.has_key = true;
         }
     }
@@ -155,12 +173,7 @@ fn active_id(cfg: &Config) -> String {
 }
 
 fn test(cfg: Config, prompt: String) -> Result<String, &'static str> {
-    let exe = std::env::current_exe()
-        .ok()
-        .and_then(|p| p.parent().map(|d| d.join("ferron-ai")))
-        .filter(|p| p.is_file())
-        .unwrap_or_else(|| "ferron-ai".into());
-    let mut child = Command::new(exe)
+    let mut child = Command::new(program())
         .arg("test-model")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -185,6 +198,8 @@ fn test(cfg: Config, prompt: String) -> Result<String, &'static str> {
 }
 pub struct Ai {
     island: bool,
+    listen: crate::ai_voice::Section,
+    speak: crate::ai_voice::Section,
     cfg: Config,
     selected: String,
     models: Vec<String>,
@@ -210,6 +225,8 @@ impl Ai {
         let cfg = saved.ok().flatten().unwrap_or_default();
         Self {
             island: dynamic_island::path().is_file(),
+            listen: crate::ai_voice::Section::load(crate::voice_config::Kind::Listen),
+            speak: crate::ai_voice::Section::load(crate::voice_config::Kind::Speak),
             selected: active_id(&cfg),
             cfg,
             models: vec![],
@@ -236,7 +253,7 @@ impl Ai {
         ui.card().w_fill().gap(6).children(|ui| {
             let before = self.island;
             ui.switch(&mut self.island, "Dynamic Island");
-            ui.text("Shows Ferron AI in the center of the top bar. Turn off to use the AI button beside the status icons.")
+            ui.text("Shows Ferron AI in the center of the top bar. Turn off to use the AI button beside the status icons. Tap Super+Alt to open or close it.")
                 .muted()
                 .text_sm();
             if before != self.island {
@@ -281,6 +298,8 @@ impl Ai {
             ui.request_repaint_after(Duration::from_millis(100));
         }
         self.show_island(ui);
+        self.listen.show(ui);
+        self.speak.show(ui);
         if self.saving.is_some() {
             ui.text("Saving AI settings…");
             return;

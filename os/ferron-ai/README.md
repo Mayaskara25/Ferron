@@ -146,8 +146,8 @@ and restart chat. No model output authorizes executing desktop actions.
 Open `ferron-settings --ai` on Ferron OS. To test on another distribution,
 run `scripts/update-desktop.sh --ai-preview`.
 The Dynamic Island switch there moves Ferron AI between the top bar center and
-a button beside the status icons. Tap Ctrl+Alt, or click either one, to open the
-conversation at the top of the screen. Escape or Ctrl+Alt closes it. The shell
+a button beside the status icons. Tap Super+Alt, or click either one, to open the
+conversation at the top of the screen. It keeps the keyboard until Super+Alt or Escape. The shell
 keeps one `ferron-ai serve` process for it, which reads and writes one JSON
 string per line. Aether is the display
 name of the tuned FunctionGemma action model. Exact desktop
@@ -168,6 +168,21 @@ and see the reply in Settings. Each test starts with an empty history and
 cannot execute actions. Tests may incur provider charges.
  Provider changes clear chat
 history. Ask “Which model are you using?” to check the selected route.
+
+### Voice
+
+The island has a microphone and a volume button. `ferron-ai listen` waits for one
+sentence and prints its text. `ferron-ai speak` reads a JSON string from standard
+input and says it. Both stop as soon as their standard input closes, which the shell
+does when the island closes, the microphone turns off or the volume is muted.
+
+Choose models under Speech to text and Text to speech in Ferron AI settings. Local
+models use sherpa-onnx, downloaded to `~/.local/lib/ferron/speech` with the first
+model. Models live in `~/.local/share/ferron/ai/voice/listen` and `speak`. Folders
+with other sherpa-onnx Whisper, Moonshine, NeMo transducer, SenseVoice, Piper, Kokoro
+or Kitten models appear in the lists too. Custom APIs use the OpenAI-compatible
+`/audio/transcriptions` and `/audio/speech` endpoints. Recording needs `pw-record`
+and playback needs `pw-play`.
 
 ### Optional conversational API
 

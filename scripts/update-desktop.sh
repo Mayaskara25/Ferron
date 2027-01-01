@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Refresh the shell and Settings without reinstalling the desktop session.
 # Pass --ai-preview to show Ferron AI outside Ferron OS. It also installs ferron-ai
-# and adds the Ctrl+Alt shortcut to your Ferron config if it is missing.
+# and adds the Super+Alt shortcut to your Ferron config if it is missing.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 features=()
@@ -46,16 +46,18 @@ systemctl --user restart ferron-shell.service
 add_shortcut() {
     local config="${XDG_CONFIG_HOME:-$HOME/.config}/ferron/config.kdl" new
     [[ -f "$config" ]] || return 0
-    if grep -q -- '"--island"' "$config"; then return 0; fi
+    # Done already, or moved to another key by hand.
+    if grep -- '"--island"' "$config" | grep -qv '^ *Ctrl+Alt '; then return 0; fi
     new=$(mktemp)
-    awk -v bind="    Ctrl+Alt hotkey-overlay-title=\"Ask Ferron AI\" { release { spawn \"$bin/ferron-shell\" \"--island\"; }; }" \
-        '{ print } /^binds[ \t]*\{[ \t]*$/ && !done { print bind; done = 1 }' "$config" >"$new"
+    awk -v bind="    Super+Alt hotkey-overlay-title=\"Ask Ferron AI\" { release { spawn \"$bin/ferron-shell\" \"--island\"; }; }" \
+        '/^ *Ctrl\+Alt .*"--island"/ { next } { print } /^binds[ \t]*\{[ \t]*$/ && !done { print bind; done = 1 }' "$config" >"$new"
     if grep -q -- '"--island"' "$new" && ferron validate -c "$new" >/dev/null 2>&1; then
-        cp -p "$config" "$config.before-island"
+        # Keep the oldest backup.
+        [[ -e "$config.before-island" ]] || cp -p "$config" "$config.before-island"
         cat "$new" >"$config"
-        echo "Added the Ctrl+Alt shortcut. Backup: $config.before-island"
+        echo "Added the Super+Alt shortcut. Backup: $config.before-island"
     else
-        echo "Could not add the Ctrl+Alt shortcut. Add it to $config yourself." >&2
+        echo "Could not add the Super+Alt shortcut. Add it to $config yourself." >&2
     fi
     rm -f "$new"
 }

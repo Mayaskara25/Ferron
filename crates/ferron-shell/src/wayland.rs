@@ -1315,6 +1315,7 @@ pub fn run(
     let (status_tx, status_rx) = channel::channel();
     let (ai_tx, ai_rx) = channel::channel();
     let (reply_tx, reply_rx) = channel::channel();
+    let (voice_tx, voice_rx) = channel::channel();
     let (widgets_tx, widgets_rx) = channel::channel();
     let (extension_tx, extension_rx) = channel::channel();
     let (files_tx, files_rx) = channel::channel();
@@ -1366,7 +1367,7 @@ pub fn run(
         popup: None,
         osd: None,
         island: None,
-        island_ai: island::Ai::start(reply_tx),
+        island_ai: island::Ai::start(reply_tx, voice_tx),
         next_id: 1,
         fonts: Fonts::new(),
         svgs: SvgCache::default(),
@@ -1412,7 +1413,7 @@ pub fn run(
         EventLoop::try_new().expect("failed to create calloop event loop");
     let loop_handle = event_loop.handle();
     osd::install(loop_handle.clone());
-    island::install(&loop_handle, reply_rx);
+    island::install(&loop_handle, reply_rx, voice_rx);
     loop_handle
         .insert_source(files_rx, |event, _, app| {
             if let ChannelEvent::Msg(entries) = event {
