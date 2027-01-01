@@ -3154,11 +3154,32 @@ mod tests {
         +        },
         +    ],
 
+        -            width: 4.0,
+        +            width: 2.0,
+
         -                0.3333333333333333,
         +                0.33333,
 
         -                0.6666666666666666,
         +                0.66667,
+
+        -                0.5,
+        +                1.0,
+
+        -        always_center_single_column: false,
+        +        always_center_single_column: true,
+
+        -            r: 0.25,
+        -            g: 0.25,
+        -            b: 0.25,
+        -            a: 1.0,
+        +            r: 0.0,
+        +            g: 0.0,
+        +            b: 0.0,
+        +            a: 0.0,
+
+        -            a: 1.0,
+        +            a: 0.0,
 
         -    prefer_no_csd: false,
         +    prefer_no_csd: true,
@@ -3167,5 +3188,71 @@ mod tests {
         +        skip_at_startup: true,
         "#,
         );
+    }
+
+    #[test]
+    fn appearance_override_kdl_parses_cleanly() {
+        let kdl = r##"
+            layout {
+                gaps 16
+                center-focused-column "always"
+                always-center-single-column true
+                default-column-width { proportion 0.66667; }
+                background-color "transparent"
+                fullscreen-backdrop-color "#00000000"
+                focus-ring {
+                    on
+                }
+                shadow {
+                    on
+                }
+            }
+
+            blur {
+                on
+                passes 3
+                offset 3.0
+            }
+
+            animations {
+                on
+            }
+
+            layer-rule {
+                match namespace="^ferron-wallpaper$"
+                place-within-backdrop true
+            }
+
+            window-rule {
+                geometry-corner-radius 14
+                clip-to-geometry true
+            }
+
+            window-rule {
+                match app-id=r#"^(alacritty|foot|kitty|com\.mitchellh\.ghostty|org\.wezfurlong\.wezterm)$"#
+                draw-border-with-background false
+                background-effect {
+                    blur false
+                    xray false
+                }
+            }
+
+            window-rule {
+                match is-focused=false
+                opacity 0.90
+            }
+        "##;
+
+        let config = Config::parse_mem(kdl).expect("appearance.kdl override should parse");
+        assert!(config.layout.always_center_single_column);
+        assert_eq!(
+            config.layout.center_focused_column,
+            CenterFocusedColumn::Always
+        );
+        assert!(config.layout.shadow.on);
+        assert!(!config.blur.off);
+        assert!(!config.animations.off);
+        assert_eq!(config.window_rules.len(), 3);
+        assert_eq!(config.layer_rules.len(), 1);
     }
 }
