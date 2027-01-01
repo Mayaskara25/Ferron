@@ -1,9 +1,13 @@
+mod browser;
 mod chat;
 mod config;
 mod conversation;
 mod desktop_commands;
+mod live;
 mod llama;
 mod preview;
+mod providers;
+mod riva;
 mod search;
 mod voice;
 mod voice_config;

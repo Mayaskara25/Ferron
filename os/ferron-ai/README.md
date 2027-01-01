@@ -180,9 +180,27 @@ Choose models under Speech to text and Text to speech in Ferron AI settings. Loc
 models use sherpa-onnx, downloaded to `~/.local/lib/ferron/speech` with the first
 model. Models live in `~/.local/share/ferron/ai/voice/listen` and `speak`. Folders
 with other sherpa-onnx Whisper, Moonshine, NeMo transducer, SenseVoice, Piper, Kokoro
-or Kitten models appear in the lists too. Custom APIs use the OpenAI-compatible
-`/audio/transcriptions` and `/audio/speech` endpoints. Recording needs `pw-record`
-and playback needs `pw-play`.
+or Kitten models appear in the lists too. Custom APIs use
+the OpenAI-compatible `/audio/transcriptions` and `/audio/speech` endpoints. Fish Audio,
+ElevenLabs, Deepgram, Cartesia, Gemini and NVIDIA-hosted Riva models are recognized by
+their host and use their own formats (`src/providers.rs`, `src/riva.rs`). Saved APIs have
+a name and can be tested before saving. Recording needs `pw-record` and playback needs
+`pw-play`.
+
+While you speak, `listen` prints `partial` texts by transcribing the recording so far
+again at short pauses, or every two seconds with a custom API. The last one is reused as
+the final text when nothing was said after it. `listen --test` and `speak --test` read the model to try from
+the first line of standard input.
+
+### Commands while you type or speak
+
+The island sends unfinished text to `ferron-ai serve` as `{"live": TEXT, "idle": BOOL}`.
+`src/live.rs` recognizes exact app names, tabs (Ferron workspaces) and harmless window
+actions, so "open vscode in tab 2" opens the app right after its name and moves the
+window when the tab is known. Names that could still continue wait for the next word or a
+pause. Live text is never sent to a model. Closing windows and questions are not run early.
+Commands can follow each other without "and". When all of them are known, the island
+ends the recording after half a second of silence with the line `complete`.
 
 ### Optional conversational API
 
@@ -227,3 +245,15 @@ endpoint, e.g. `http://127.0.0.1:8080/search`. No fallback to Bing occurs
 when this variable is set. Set `FERRON_SEARCH_SUMMARY=1` for an optional
 local summary. Results are untrusted snippets with source links, not
 instructions. Verify answers against the linked pages.
+
+### Monitor, terminal and power requests
+
+In `ferron-ai chat`, try `list monitors`, `open second screen`, `move Brave to monitor 1` or `open VS Code on monitor 2`. Active outputs are numbered from 1 by horizontal position, then vertical position and name. Left and right focus can cross monitor boundaries.
+
+`run codex in aether` starts a new Alacritty in ~/aether with ~/.local/bin/codex. This fixed command does not type into an existing terminal. `shutdown` and `reboot` request a click in Ferron Shell's Dynamic Island. Cancel, Escape or a 20-second timeout dismisses the request.
+
+### Web explanations and training
+
+Run `bash os/ferron-ai/runtime/install-blood.sh` from the repository root. Try `read https://example.com and explain` or `search the web for Rust programming language and explain`. Blood Browser reads public pages without JavaScript in a bubblewrap sandbox. Explanations send page extracts to the selected reasoning provider, which may be remote.
+
+Regenerate the self-contained Colab notebook with `python3 -B os/ferron-ai/training/make_colab.py --v4`. Use a GPU runtime with HF_TOKEN and FunctionGemma access. Save ferron-adapter-v4.zip for evaluation and runtime integration. The v4 tool schema differs from v3. Generating the notebook leaves the installed model unchanged.

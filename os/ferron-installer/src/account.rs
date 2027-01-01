@@ -1,3 +1,4 @@
+use super::Page;
 use cpui::{Color, Style, Ui};
 use zeroize::{Zeroize, Zeroizing};
 
@@ -112,7 +113,11 @@ impl Account {
         }
     }
 
-    pub fn show(&mut self, ui: &mut Ui<'_>, compact: bool) -> bool {
+    pub fn summary(&self) -> String {
+        format!("{}  ·  {}", self.full_name.trim(), self.username)
+    }
+
+    pub(super) fn show(&mut self, ui: &mut Ui<'_>, compact: bool) -> Option<Page> {
         ui.container(
             Style::column()
                 .w(if compact { 362 } else { 456 })
@@ -136,26 +141,25 @@ impl Account {
                 self.fields(ui, compact);
             }
         });
-        let mut back = false;
-        ui.row().gap(12).children(|ui| {
-            back = ui.button("Back").outline().w(112).clicked();
-            if self.checked {
-                if ui.button("Edit details").primary().w(164).clicked() {
-                    self.checked = false;
-                }
-            } else if ui.button("Check details").primary().w(164).clicked() {
+        let mut next = None;
+        ui.row().gap(8).children(|ui| {
+            if ui.button("Back").outline().w(90).clicked() {
+                self.clear_passwords();
+                next = Some(Page::Disk);
+            }
+            if self.checked && ui.button("Edit details").outline().w(110).clicked() {
+                self.checked = false;
+            }
+            if ui.button("Continue").primary().w(124).clicked() {
                 self.submitted = true;
-                if self.validate().is_ok() {
+                if self.checked || self.validate().is_ok() {
                     self.checked = true;
                     self.clear_passwords();
+                    next = Some(Page::Appearance);
                 }
             }
         });
-        if back {
-            self.clear_passwords();
-            self.checked = false;
-        }
-        back
+        next
     }
 }
 

@@ -73,6 +73,14 @@ fn ethernet() -> bool {
 }
 
 impl Wifi {
+    pub fn summary(&self) -> &str {
+        self.networks
+            .iter()
+            .find(|n| n.connected)
+            .map(|n| n.label.as_str())
+            .unwrap_or("No Wi-Fi connection recorded")
+    }
+
     pub fn scan(&mut self) {
         self.password.clear();
         self.networks.clear();

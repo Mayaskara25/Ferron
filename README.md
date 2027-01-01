@@ -37,15 +37,18 @@ Our next goal is to carry your setup choices into your first desktop session.
 
 > **Live preview · x86_64**
 >
-> Setup ends at Create account. The preview leaves your disks untouched.
+> Setup ends with a review of your choices. The preview leaves your disks untouched.
 
 | Screen | What you can try |
 | --- | --- |
 | Welcome | Boot **Ferron OS** and select **Install Ferron OS** on the Vernazza welcome screen. |
 | Keyboard | Compare US, UK, Dvorak and Colemak layouts. The preview leaves the active keyboard layout unchanged. |
 | Wi-Fi | Choose **Continue**, scan for networks and connect. A virtual machine normally provides Ethernet. Pass through a USB Wi-Fi adapter to test wireless setup. |
-| Disk configuration | Continue with or without Wi-Fi. Review partitions and preview an ext4 or Btrfs layout on an unused drive. |
+| Disk configuration | Continue with or without Wi-Fi. Review partitions and preview an ext4 or Btrfs layout on an unused drive. Custom layouts let you size `/home` and swap. |
 | Create account | Enter a name, edit the suggested username and check a matching test password. No system account is created. |
+| Appearance and time zone | Preview Light or Dark, then search for your city or region. |
+| Profile and mail | Optionally choose a display name and avatar color, or enter an email address and server names. Skip either step independently. |
+| Review | Check your choices, including partition sizes, and edit individual steps. |
 
 ### Try the installer
 

@@ -63,7 +63,7 @@ fn rss(body: &str) -> Result<Vec<Hit>, String> {
         .collect())
 }
 
-fn clean(s: &str, max: usize) -> String {
+pub(crate) fn clean(s: &str, max: usize) -> String {
     s.split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")
@@ -102,6 +102,11 @@ pub fn search(q: &str) -> Result<String, String> {
             "Give me a short search, for example “Search the web for Rust tutorials”.".into(),
         );
     }
+    let lower = q.to_ascii_lowercase();
+    let explain = [" and explain", " and explain it", " and summarize"]
+        .iter()
+        .find_map(|suffix| lower.strip_suffix(suffix));
+    let q = explain.map_or(q, |s| &q[..s.len()]);
     let custom = env::var("FERRON_SEARXNG_URL").ok();
     let url = Url::parse(custom.as_deref().unwrap_or("https://www.bing.com/search"))
         .map_err(|_| "Invalid search URL.")?;
@@ -152,6 +157,35 @@ pub fn search(q: &str) -> Result<String, String> {
         .map(|(i, d)| format!("{}. {d}", i + 1))
         .collect::<Vec<_>>()
         .join("\n");
+    if explain.is_some() {
+        let mut pages = Vec::new();
+        for (i, doc) in docs.iter().enumerate() {
+            let url = doc.lines().last().unwrap_or_default().trim();
+            if let Ok(page) = crate::browser::read(url) {
+                pages.push(format!(
+                    "[{}] {}",
+                    i + 1,
+                    page.chars().take(1500).collect::<String>()
+                ));
+            }
+            if pages.len() == 2 {
+                break;
+            }
+        }
+        let evidence = if pages.is_empty() {
+            format!("Only search snippets were accessible. {result}")
+        } else {
+            pages.join("\n")
+        };
+        let summary = crate::browser::explain(q, &evidence)
+            .unwrap_or_else(|err| format!("Summary unavailable. {err}"));
+        let source = if pages.is_empty() {
+            "Search snippets only"
+        } else {
+            "Blood Browser"
+        };
+        return Ok(format!("{source} · {summary}\n{result}"));
+    }
     if env::var("FERRON_SEARCH_SUMMARY").as_deref() == Ok("1") {
         let evidence = docs
             .iter()

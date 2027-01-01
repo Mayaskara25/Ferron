@@ -1670,6 +1670,7 @@ dependencies = [
 name = "ferron-ai"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "ferron-ipc",
  "reqwest",
  "roxmltree 0.21.2",
@@ -6153,6 +6154,7 @@ dependencies = [
  "futures-channel",
  "futures-core",
  "futures-util",
+ "h2",
  "http",
  "http-body",
  "http-body-util",

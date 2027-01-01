@@ -769,6 +769,8 @@ impl State {
 
                 let is_locked = this.ferron.is_locked();
                 let is_in_screenshot = this.ferron.screenshot_ui.is_open();
+                // The press that wakes the computer arrives after resume. It must not suspend again.
+                let just_woke = this.ferron.wake_watch.just_woke();
                 let res = {
                     let config = this.ferron.config.borrow();
                     let bindings = make_binds_iter(
@@ -792,7 +794,7 @@ impl State {
                         raw,
                         pressed,
                         modifiers,
-                        this.ferron.config.borrow().input.disable_power_key_handling,
+                        just_woke || this.ferron.config.borrow().input.disable_power_key_handling,
                         is_inhibiting_shortcuts,
                         is_locked,
                         is_in_screenshot,

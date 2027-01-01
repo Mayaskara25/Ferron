@@ -7,7 +7,7 @@ installer and system defaults that we can test together.
 ![Ferron OS welcome card on the blurred Vernazza coastline](../docs/ferron-docs/public/screenshots/os.png)
 
 **Current milestone · x86_64 live preview**
-The installer ends at Create account. It does not partition drives, install
+The installer ends with a review of your choices. It does not partition drives, install
 packages onto a target disk or create an installed user account.
 
 [Desktop guide](../README.md#install-ferron-desktop) ·
@@ -36,7 +36,10 @@ Choose **Continue** on Wi-Fi to review drives and partitions, even offline.
 Preview an ext4 or Btrfs layout on an unused virtual disk without writing to it.
 
 Continue to **Create account** with or without a virtual disk. Use a test password
-and select **Check details** to validate the form. No user is created.
+and select **Continue** to validate the form. No user is created.
+Choose a desktop appearance and time zone, then optionally add profile and
+mail details. The final review lets you revisit each step. Custom disk plans
+show the estimated sizes for boot, root, home and swap without writing them.
 
 ## Boot the live image
 

@@ -108,6 +108,7 @@ enum Layout {
     Current,
     Ext4,
     Btrfs,
+    Custom,
 }
 
 #[derive(Default)]
@@ -115,6 +116,7 @@ pub struct Disks {
     drives: Vec<Device>,
     selected: usize,
     layout: Layout,
+    custom: Custom,
     job: Option<JoinHandle<Result<Vec<Device>, &'static str>>>,
     status: &'static str,
 }
@@ -128,47 +130,187 @@ fn row(ui: &mut Ui<'_>, name: &str, fs: &str, size: u64) {
     });
 }
 
-fn partitions(ui: &mut Ui<'_>, disk: &Device, layout: Layout) {
+#[derive(Default)]
+struct Custom {
+    btrfs: bool,
+    home: String,
+    swap: String,
+}
+
+struct Partition {
+    name: &'static str,
+    fs: &'static str,
+    bytes: u64,
+}
+
+fn gib(text: &str) -> Result<u64, &'static str> {
+    if text.is_empty() {
+        return Ok(0);
+    }
+    text.parse::<u64>()
+        .ok()
+        .and_then(|n| n.checked_mul(GIB))
+        .ok_or("Enter whole GiB values of zero or more.")
+}
+
+// Planning only. Reserve space for GPT headers and alignment at both ends.
+fn plan(
+    size: u64,
+    efi: bool,
+    layout: Layout,
+    custom: &Custom,
+) -> Result<Vec<Partition>, &'static str> {
     if layout == Layout::Current {
-        let mut parts = disk.children.iter().filter(|p| p.kind == "part").peekable();
-        if parts.peek().is_none() {
-            ui.text(disk.fstype.as_deref().unwrap_or("No partitions detected"))
-                .muted()
-                .text_size(13);
-        }
-        for part in parts {
-            row(
-                ui,
-                &part.name,
-                part.fstype.as_deref().unwrap_or("Unknown"),
-                part.size,
-            );
+        return Ok(Vec::new());
+    }
+    let boot = if efi {
+        Partition {
+            name: "EFI system",
+            fs: "FAT32",
+            bytes: GIB,
         }
     } else {
-        let boot = if Path::new("/sys/firmware/efi").exists() {
-            row(ui, "EFI system", "FAT32", GIB);
-            GIB
-        } else {
-            row(ui, "BIOS boot", "GPT", 2 << 20);
-            2 << 20
-        };
+        Partition {
+            name: "BIOS boot",
+            fs: "GPT",
+            bytes: 2 << 20,
+        }
+    };
+    let (home, swap) = if layout == Layout::Custom {
+        (gib(&custom.home)?, gib(&custom.swap)?)
+    } else {
+        (0, 0)
+    };
+    let root = (size & !((1u64 << 20) - 1))
+        .checked_sub(2 << 20)
+        .and_then(|n| n.checked_sub(boot.bytes))
+        .and_then(|n| n.checked_sub(home))
+        .and_then(|n| n.checked_sub(swap))
+        .filter(|n| *n >= GIB)
+        .ok_or("Leave at least 1 GiB for the root preview.")?;
+    let fs = if layout == Layout::Btrfs || (layout == Layout::Custom && custom.btrfs) {
+        "Btrfs"
+    } else {
+        "ext4"
+    };
+    let mut parts = vec![
+        boot,
+        Partition {
+            name: "Root  /",
+            fs,
+            bytes: root,
+        },
+    ];
+    if home > 0 {
+        parts.push(Partition {
+            name: "/home",
+            fs,
+            bytes: home,
+        });
+    }
+    if swap > 0 {
+        parts.push(Partition {
+            name: "Swap",
+            fs: "swap",
+            bytes: swap,
+        });
+    }
+    Ok(parts)
+}
+
+impl Custom {
+    fn controls(&mut self, ui: &mut Ui<'_>) {
+        ui.select(
+            &mut self.btrfs,
+            &[
+                (false, "Root and home · ext4"),
+                (true, "Root and home · Btrfs"),
+            ],
+        )
+        .w_fill();
+        ui.row().w_fill().gap(8).items_center().children(|ui| {
+            ui.text("/home GiB").text_size(13);
+            ui.text_input(&mut self.home)
+                .placeholder("0")
+                .max_length(10)
+                .w_fill();
+            ui.text("Swap GiB").text_size(13);
+            ui.text_input(&mut self.swap)
+                .placeholder("0")
+                .max_length(10)
+                .w_fill();
+        });
+        ui.text("Zero omits a partition. Root takes the rest.")
+            .muted()
+            .text_size(13);
+    }
+}
+
+fn current(ui: &mut Ui<'_>, disk: &Device) {
+    let mut parts = disk.children.iter().filter(|p| p.kind == "part").peekable();
+    if parts.peek().is_none() {
+        ui.text(disk.fstype.as_deref().unwrap_or("No partitions detected"))
+            .muted()
+            .text_size(13);
+    }
+    for part in parts {
         row(
             ui,
-            "Root  /",
-            if layout == Layout::Ext4 {
-                "ext4"
-            } else {
-                "Btrfs"
-            },
-            disk.size.saturating_sub(boot),
+            &part.name,
+            part.fstype.as_deref().unwrap_or("Unknown"),
+            part.size,
         );
-        ui.text("Whole-drive estimate · Replaces all partitions")
-            .text_size(13)
-            .text_color(Color::hex(0x974509));
     }
 }
 
 impl Disks {
+    fn proposed(&self) -> Result<Vec<Partition>, &'static str> {
+        if self.layout == Layout::Current {
+            return Ok(vec![]);
+        }
+        let disk = self
+            .drives
+            .get(self.selected)
+            .ok_or("Rescan drives first.")?;
+        if let Some(reason) = disk.restriction() {
+            return Err(reason);
+        }
+        plan(
+            disk.size,
+            Path::new("/sys/firmware/efi").exists(),
+            self.layout,
+            &self.custom,
+        )
+    }
+
+    pub fn summary(&self) -> String {
+        if self.layout == Layout::Current {
+            return self
+                .drives
+                .get(self.selected)
+                .map(|disk| format!("{}\nNo partition changes", disk.label()))
+                .unwrap_or_else(|| "No drive selected".into());
+        }
+        let Ok(parts) = self.proposed() else {
+            return "Invalid layout".into();
+        };
+        let mut text = format!("{} · Whole disk · GPT", self.drives[self.selected].label());
+        for part in parts {
+            text.push_str(&format!(
+                "\n{} · {} · {}",
+                part.name,
+                part.fs,
+                capacity(part.bytes)
+            ));
+        }
+        text.push_str("\nWould replace all existing partitions.");
+        text
+    }
+
+    pub fn scanned(&self) -> bool {
+        !self.drives.is_empty()
+    }
+
     pub fn scan(&mut self) {
         *self = Self {
             job: Some(thread::spawn(discover)),
@@ -219,6 +361,7 @@ impl Disks {
                 .collect();
             if ui.select(&mut self.selected, &choices).w_fill().changed() {
                 self.layout = Layout::Current;
+                self.custom = Custom::default();
             }
             let disk = &self.drives[self.selected];
             if let Some(reason) = disk.restriction() {
@@ -230,6 +373,7 @@ impl Disks {
                         (Layout::Current, "Current partitions"),
                         (Layout::Ext4, "Preview whole disk · ext4"),
                         (Layout::Btrfs, "Preview whole disk · Btrfs"),
+                        (Layout::Custom, "Custom partitions · Whole disk"),
                     ],
                 )
                 .w_fill();
@@ -238,10 +382,36 @@ impl Disks {
             ui.key((self.selected, self.layout), |ui| {
                 ui.scroll()
                     .w_fill()
-                    .h(if compact { 82 } else { 144 })
-                    .gap(7)
-                    .children(|ui| partitions(ui, disk, self.layout));
+                    .h(if compact { 100 } else { 206 })
+                    .gap(8)
+                    .children(|ui| {
+                        if self.layout == Layout::Current {
+                            current(ui, disk);
+                            return;
+                        }
+                        ui.text("Would replace all partitions · Preview only")
+                            .text_size(13)
+                            .text_color(Color::hex(0x974509));
+                        if self.layout == Layout::Custom {
+                            self.custom.controls(ui);
+                        }
+                        if let Ok(parts) = plan(
+                            disk.size,
+                            Path::new("/sys/firmware/efi").exists(),
+                            self.layout,
+                            &self.custom,
+                        ) {
+                            for part in parts {
+                                row(ui, part.name, part.fs, part.bytes);
+                            }
+                        }
+                    });
             });
+            if let Err(message) = self.proposed() {
+                ui.text(message)
+                    .text_size(13)
+                    .text_color(Color::hex(0xb42318));
+            }
         });
         let mut next = None;
         ui.row().gap(8).children(|ui| {
@@ -261,7 +431,7 @@ impl Disks {
                 .button("Continue")
                 .primary()
                 .w(112)
-                .disabled(self.job.is_some())
+                .disabled(self.job.is_some() || self.proposed().is_err())
                 .clicked()
             {
                 next = Some(Page::Account);
@@ -274,6 +444,28 @@ impl Disks {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn layouts_reserve_boot_and_gpt_and_reject_overflow() {
+        let mut c = Custom {
+            btrfs: true,
+            home: "8".into(),
+            swap: "2".into(),
+        };
+        for efi in [true, false] {
+            let parts = plan(32 * GIB, efi, Layout::Custom, &c).unwrap();
+            assert_eq!(parts.len(), 4);
+            assert_eq!(parts[1].fs, "Btrfs");
+            assert_eq!(
+                parts.iter().map(|p| p.bytes).sum::<u64>(),
+                32 * GIB - (2 << 20)
+            );
+        }
+        for invalid in ["-1", "1.5", "32", "18446744073709551615"] {
+            c.home = invalid.into();
+            assert!(plan(32 * GIB, true, Layout::Custom, &c).is_err());
+        }
+    }
 
     #[test]
     fn hides_virtual_memory_and_optical_media_and_protects_mounted_drives() {

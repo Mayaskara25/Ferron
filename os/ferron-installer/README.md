@@ -22,11 +22,31 @@ Click **Continue** on Wi-Fi, even when offline. The installer reads drive sizes 
 
 **Rescan drives** refreshes the inventory and clears the proposed layout. The preview never formats, mounts or writes to a drive.
 
+### Custom partitions
+
+Choose **Custom partitions · Whole disk** to model a replacement GPT layout.
+Select ext4 or Btrfs and enter whole GiB for a separate `/home` and swap.
+Zero or blank omits that partition. Root uses the remainder after boot,
+alignment and GPT space. The planner rejects oversized entries and reserves
+at least 1 GiB for the root estimate. This is an arithmetic check, not an
+installation space requirement. Choose **Current partitions** to leave the
+drive unchanged in the plan. Rescan after hardware changes.
+
 ## Create account
 
 Choose **Continue** on Disk configuration. You can preview account setup without a disk. Enter your full name, then accept the suggested username or edit it. Start with a lowercase letter and use up to 32 lowercase ASCII letters, digits, hyphens or underscores.
 
-Use a test password of at least 8 characters and repeat it. **Check details** validates the form locally. Successful validation and **Back** both clear the password fields. **Edit details** returns to the form. The preview does not check username availability on a target system or create a Linux account.
+Use a test password of at least 8 characters and repeat it. **Continue** validates the form locally. Successful validation and **Back** both clear the password fields. **Edit details** returns to the form. The preview does not check username availability on a target system or create a Linux account.
+
+## Personalize and review
+
+Choose a Light or Dark desktop preview and search the system time zone list.
+The installer keeps its white card in both modes. These choices remain in memory.
+
+- **Profile** previews your display name and an initials avatar.
+- **Mail** checks the format of an email address and optional IMAP and SMTP hostnames. It never requests mail credentials or contacts a provider.
+- **Skip** clears the current optional step without affecting the other.
+- **Review** shows the selections and disk estimates without passwords. Choose **Edit** and then **Continue** to return to the summary. There is no install action.
 
 ## Create an x86_64 ISO
 

@@ -4,19 +4,20 @@
 //! outlive the island. Speech programs run once per sentence and keep nothing loaded.
 use crate::{
     config,
-    conversation::{api_key, check_url},
+    conversation::api_key,
+    providers,
     voice_config::{self as voices, Engine, Kind},
 };
-use reqwest::{Url, blocking::Client, redirect::Policy};
 use serde_json::{Value, json};
 use std::{
+    collections::VecDeque,
     env, fs,
     io::{self, BufRead, Read, Write},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::{
-        Mutex,
-        atomic::{AtomicBool, Ordering},
+        Arc, Mutex, OnceLock,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
         mpsc,
     },
     thread,
@@ -26,11 +27,17 @@ use std::{
 const RATE: usize = 16_000;
 /// 20 ms of audio.
 const FRAME: usize = RATE / 50;
+/// A sentence ends after this many quiet frames.
+const END: usize = 50;
+/// A complete command ends sooner.
+const COMMAND_END: usize = 25;
 const MAX_SPEECH: usize = RATE * 28;
 
 /// Children to stop when the island closes.
 static CHILDREN: Mutex<Vec<Child>> = Mutex::new(Vec::new());
 static STOPPING: AtomicBool = AtomicBool::new(false);
+/// A key that is being tested and not saved yet.
+static KEY: OnceLock<String> = OnceLock::new();
 
 type Result<T> = std::result::Result<T, String>;
 
@@ -99,6 +106,14 @@ fn finish(id: u32) -> bool {
     }
 }
 
+/// Stops the microphone and any unfinished live transcription.
+fn kill_all() {
+    for mut child in CHILDREN.lock().unwrap().drain(..) {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+}
+
 fn kill(id: u32) {
     if let Some(child) = CHILDREN.lock().unwrap().iter_mut().find(|c| c.id() == id) {
         let _ = child.kill();
@@ -106,7 +121,17 @@ fn kill(id: u32) {
     finish(id);
 }
 
-fn engine(kind: Kind) -> Result<Engine> {
+/// The saved choice, or the one on standard input that Settings wants to test.
+fn engine(kind: Kind, test: bool) -> Result<Engine> {
+    if test {
+        let mut line = String::new();
+        io::stdin().lock().read_line(&mut line).map_err(|_| "Invalid request.")?;
+        let mut request: Value = serde_json::from_str(&line).map_err(|_| "Invalid request.")?;
+        if let Some(key) = request["key"].as_str().map(str::trim).filter(|k| !k.is_empty()) {
+            let _ = KEY.set(key.into());
+        }
+        return serde_json::from_value(request["engine"].take()).map_err(|_| "Invalid request.".into());
+    }
     let path = config::path().map_err(|_| "No settings directory.")?;
     voices::read(&path)
         .map(|v| v.engine(kind).clone())
@@ -132,73 +157,46 @@ fn local(kind: Kind, id: &str) -> Result<Command> {
     Ok(command)
 }
 
-fn client(engine: &Engine, kind: Kind) -> Result<reqwest::blocking::RequestBuilder> {
-    let url = Url::parse(&voices::api_url(kind, &engine.endpoint)).map_err(|_| "Invalid speech URL.")?;
-    check_url(&url)?;
-    let client = Client::builder()
-        .timeout(Duration::from_secs(60))
-        .redirect(Policy::none())
-        .build()
-        .map_err(|_| "Could not initialize speech.")?;
-    let request = client.post(url);
-    Ok(if engine.has_key {
-        request.bearer_auth(api_key(&engine.endpoint)?)
-    } else {
-        request
-    })
-}
-
-fn send(request: reqwest::blocking::RequestBuilder) -> Result<reqwest::blocking::Response> {
-    let response = request.send().map_err(|_| "Couldn't reach the speech provider.")?;
-    if !response.status().is_success() {
-        return Err(format!("Speech provider returned {}.", response.status()));
+fn key(engine: &Engine) -> Result<Option<String>> {
+    match KEY.get() {
+        Some(key) => Ok(Some(key.clone())),
+        None if engine.has_key => api_key(&engine.endpoint).map(Some),
+        None => Ok(None),
     }
-    Ok(response)
 }
 
 /// Checks a choice without starting the microphone.
 fn check(kind: Kind, engine: &Engine) -> Result<()> {
-    if engine.custom { client(engine, kind).map(drop) } else { local(kind, &engine.local).map(drop) }
+    if engine.custom { key(engine).and_then(|key| providers::check(kind, engine, key)) } else { local(kind, &engine.local).map(drop) }
 }
 
-fn wav(samples: &[i16]) -> Vec<u8> {
-    let size = samples.len() as u32 * 2;
+/// Wraps mono 16-bit audio.
+pub fn wav(pcm: &[u8], rate: usize) -> Vec<u8> {
+    let size = pcm.len() as u32;
     let mut out = Vec::with_capacity(44 + size as usize);
     out.extend(b"RIFF");
     out.extend((36 + size).to_le_bytes());
     out.extend(b"WAVEfmt ");
     out.extend(16u32.to_le_bytes());
     out.extend([1, 0, 1, 0]);
-    out.extend((RATE as u32).to_le_bytes());
-    out.extend((RATE as u32 * 2).to_le_bytes());
+    out.extend((rate as u32).to_le_bytes());
+    out.extend((rate as u32 * 2).to_le_bytes());
     out.extend([2, 0, 16, 0]);
     out.extend(b"data");
     out.extend(size.to_le_bytes());
-    out.extend(samples.iter().flat_map(|s| s.to_le_bytes()));
+    out.extend(pcm);
     out
 }
 
 fn transcribe(engine: &Engine, samples: &[i16]) -> Result<String> {
-    let audio = wav(samples);
+    let pcm: Vec<u8> = samples.iter().flat_map(|s| s.to_le_bytes()).collect();
     let text = if engine.custom {
-        const BOUNDARY: &str = "ferron-4b1f7c2e9a6d4c0f";
-        let mut body = format!(
-            "--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\n{}\r\n\
-             --{BOUNDARY}\r\nContent-Disposition: form-data; name=\"response_format\"\r\n\r\njson\r\n\
-             --{BOUNDARY}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"speech.wav\"\r\n\
-             Content-Type: audio/wav\r\n\r\n",
-            engine.model.replace(['\r', '\n'], "")
-        )
-        .into_bytes();
-        body.extend(audio);
-        body.extend(format!("\r\n--{BOUNDARY}--\r\n").into_bytes());
-        let request = client(engine, Kind::Listen)?
-            .header("Content-Type", format!("multipart/form-data; boundary={BOUNDARY}"))
-            .body(body);
-        let reply: Value = send(request)?.json().map_err(|_| "Invalid speech response.")?;
-        reply["text"].as_str().ok_or("The provider returned no text.")?.to_owned()
+        providers::transcribe(engine, key(engine)?, &pcm, RATE)?
     } else {
-        let file = prepare()?.join("speech.wav");
+        let audio = wav(&pcm, RATE);
+        // Live and final transcriptions can overlap.
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let file = prepare()?.join(format!("speech-{}.wav", NEXT.fetch_add(1, Ordering::SeqCst)));
         fs::write(&file, audio).map_err(|_| "Cannot store audio.")?;
         // Results go to standard output or error, depending on the version.
         let log = file.with_extension("txt");
@@ -228,7 +226,8 @@ fn recognized(output: &str) -> Option<String> {
 /// Finds where speech starts and ends, so the model only runs on real speech.
 #[derive(Default)]
 struct Detector {
-    floor: Option<f32>,
+    /// The last two seconds. Speech always has short gaps, so the quietest moment is the room.
+    recent: VecDeque<f32>,
     loud: usize,
     quiet: usize,
     speaking: bool,
@@ -243,11 +242,12 @@ enum Heard {
 
 impl Detector {
     fn frame(&mut self, level: f32) -> Heard {
-        let floor = self.floor.get_or_insert(level.min(0.01));
-        // Follow quieter rooms quickly and louder ones slowly.
-        let rate = if level < *floor { 0.2 } else if self.speaking { 0. } else { 0.01 };
-        *floor += (level - *floor) * rate;
-        let threshold = (*floor * 3.).clamp(0.007, 0.08);
+        self.recent.push_back(level);
+        if self.recent.len() > 100 {
+            self.recent.pop_front();
+        }
+        let room = self.recent.iter().copied().fold(f32::MAX, f32::min);
+        let threshold = (room * 2.5).clamp(0.007, 0.25);
         if level > threshold {
             self.loud += 1;
             self.quiet = 0;
@@ -261,7 +261,7 @@ impl Detector {
             self.speaking = true;
         }
         match self.speaking {
-            true if self.quiet >= 55 => Heard::End,
+            true if self.quiet >= END => Heard::End,
             true => Heard::Speech,
             false => Heard::Nothing,
         }
@@ -273,18 +273,95 @@ fn level(frame: &[i16]) -> f32 {
     (sum / frame.len().max(1) as f32).sqrt()
 }
 
+/// Transcribes what was said so far while the microphone stays on.
+struct Live {
+    tx: mpsc::SyncSender<Vec<i16>>,
+    texts: mpsc::Receiver<(usize, String)>,
+    /// Samples that were already sent.
+    sent: usize,
+    /// The newest text and how many samples it covers.
+    text: Option<(usize, String)>,
+    /// How much audio there was when the text last changed.
+    changed: usize,
+    step: usize,
+}
+
+/// Transcripts of the same words can differ in punctuation.
+fn same(a: &str, b: &str) -> bool {
+    let letters = |s: &str| s.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect::<String>();
+    letters(a) == letters(b)
+}
+
+impl Live {
+    fn new(engine: &Engine) -> Self {
+        let (tx, jobs) = mpsc::sync_channel::<Vec<i16>>(0);
+        let (out, texts) = mpsc::channel();
+        let engine = engine.clone();
+        // Providers bill or limit requests, so ask them less often.
+        let step = if engine.custom { RATE * 2 } else { RATE * 3 / 5 };
+        thread::spawn(move || {
+            for samples in jobs {
+                // The complete sentence reports errors.
+                let Ok(text) = transcribe(&engine, &samples) else { return };
+                if out.send((samples.len(), text)).is_err() {
+                    return;
+                }
+            }
+        });
+        Self { tx, texts, sent: 0, text: None, changed: 0, step }
+    }
+
+    /// Sends at every short pause between words, or after a while without one. Skips a turn
+    /// while the previous text is still being worked on.
+    /// `spoken` is where the last loud sound ended.
+    fn update(&mut self, samples: &[i16], pause: bool, spoken: usize) {
+        let new = samples.len() - self.sent.min(samples.len());
+        let due = new >= self.step || pause && new >= RATE * 2 / 5;
+        if due && self.tx.try_send(samples.to_vec()).is_ok() {
+            self.sent = samples.len();
+        }
+        if let Some((size, text)) = self.texts.try_iter().last() {
+            if !self.text.as_ref().is_some_and(|(_, old)| same(old, &text)) {
+                self.changed = size;
+            }
+            if !text.is_empty() {
+                // Nothing was said since, so a complete command can run.
+                emit(json!({"partial": text, "pause": size >= spoken}));
+            }
+            self.text = Some((size, text));
+        }
+    }
+
+    /// Whether the microphone hears sounds, but no new words for a while.
+    fn stale(&self) -> bool {
+        self.text.as_ref().is_some_and(|(size, text)| !text.is_empty() && *size >= self.changed + RATE * 6 / 5)
+    }
+
+    /// Reuses the newest text if nothing was said after it.
+    fn finish(mut self, spoken: usize) -> Option<String> {
+        if self.sent >= spoken && self.text.as_ref().is_none_or(|(size, _)| *size < spoken) {
+            drop(self.tx);
+            self.text = self.texts.iter().last();
+        }
+        self.text.filter(|(size, text)| *size >= spoken && !text.is_empty()).map(|(_, text)| text)
+    }
+}
+
 /// Waits for one spoken sentence and prints it. A line on standard input ends it early.
-fn listen() -> Result<()> {
-    let engine = engine(Kind::Listen)?;
+/// The line `complete` ends it only if no more words follow.
+fn listen(test: bool) -> Result<()> {
+    let engine = engine(Kind::Listen, test)?;
     check(Kind::Listen, &engine)?;
-    let early = std::sync::Arc::new(AtomicBool::new(false));
-    let flag = early.clone();
+    let early = Arc::new(AtomicBool::new(false));
+    let complete = Arc::new(AtomicBool::new(false));
+    let (flag, command) = (early.clone(), complete.clone());
     thread::spawn(move || {
         for line in io::stdin().lock().lines() {
-            if line.is_err() {
-                break;
+            match line.as_deref() {
+                Ok("complete") => command.store(true, Ordering::SeqCst),
+                Ok(_) => flag.store(true, Ordering::SeqCst),
+                Err(_) => break,
             }
-            flag.store(true, Ordering::SeqCst);
         }
         stop()
     });
@@ -300,6 +377,9 @@ fn listen() -> Result<()> {
     let mut samples: Vec<i16> = Vec::new();
     let mut bytes = [0; FRAME * 2];
     let mut frames = 0;
+    let mut live = Live::new(&engine);
+    // Where the last loud sound ended.
+    let mut spoken = 0;
     loop {
         if output.read_exact(&mut bytes).is_err() {
             kill(id);
@@ -318,15 +398,35 @@ fn listen() -> Result<()> {
             // Keep a moment from before the first word.
             let extra = samples.len().saturating_sub(RATE / 2);
             samples.drain(..extra);
+        } else {
+            if detector.quiet == 0 {
+                spoken = samples.len();
+                complete.store(false, Ordering::SeqCst);
+            }
+            // A quarter of a second of silence.
+            live.update(&samples, (12..18).contains(&detector.quiet), spoken);
         }
-        let asked = early.swap(false, Ordering::SeqCst) && heard == Heard::Speech;
+        let asked = heard == Heard::Speech
+            && (early.swap(false, Ordering::SeqCst)
+                || complete.load(Ordering::SeqCst) && detector.quiet >= COMMAND_END);
+        if heard == Heard::Speech && live.stale() {
+            // Only noise is left. The newest text has every word.
+            spoken = 0;
+            break;
+        }
         if heard == Heard::End || asked || samples.len() >= MAX_SPEECH {
             break;
         }
     }
     kill(id);
     emit(json!({"transcribing": true}));
-    let text = transcribe(&engine, &samples)?;
+    let text = match live.finish(spoken) {
+        Some(text) => text,
+        None => {
+            kill_all();
+            transcribe(&engine, &samples)?
+        }
+    };
     emit(json!({"text": text}));
     Ok(())
 }
@@ -368,14 +468,8 @@ fn sentences(text: &str) -> Vec<String> {
 
 fn synthesize(engine: &Engine, text: &str, file: &Path) -> Result<()> {
     if engine.custom {
-        let mut body = json!({"model": engine.model, "input": text, "response_format": "wav"});
-        if !engine.voice.is_empty() {
-            body["voice"] = json!(engine.voice);
-        }
-        let response = send(client(engine, Kind::Speak)?.json(&body))?;
-        let mut out = fs::File::create(file).map_err(|_| "Cannot store audio.")?;
-        io::copy(&mut response.take(64 << 20), &mut out).map_err(|_| "Invalid speech response.")?;
-        return Ok(());
+        let audio = providers::speech(engine, key(engine)?, text)?;
+        return fs::write(file, audio).map_err(|_| "Cannot store audio.".into());
     }
     let mut command = local(Kind::Speak, &engine.local)?;
     command
@@ -392,8 +486,8 @@ fn synthesize(engine: &Engine, text: &str, file: &Path) -> Result<()> {
 }
 
 /// Reads one JSON string from standard input and says it.
-fn speak() -> Result<()> {
-    let engine = engine(Kind::Speak)?;
+fn speak(test: bool) -> Result<()> {
+    let engine = engine(Kind::Speak, test)?;
     check(Kind::Speak, &engine)?;
     let mut line = String::new();
     io::stdin().lock().read_line(&mut line).map_err(|_| "Invalid request.")?;
@@ -516,8 +610,11 @@ fn install(id: &str) -> Result<()> {
 pub fn run(args: &[&str]) -> bool {
     let started = Instant::now();
     let result = match args {
-        ["listen"] => listen(),
-        ["speak"] => speak(),
+        ["listen"] => listen(false),
+        ["speak"] => speak(false),
+        // Settings tries a model before saving it.
+        ["listen", "--test"] => listen(true),
+        ["speak", "--test"] => speak(true),
         ["voice-install", id] => install(id),
         _ => return false,
     };
@@ -548,7 +645,25 @@ mod tests {
             heard.extend((0..frames).map(|_| d.frame(level)));
         }
         let end = heard.iter().position(|h| *h == Heard::End).unwrap();
-        assert!((40 + 25 + 40 + 50..).contains(&end));
+        assert_eq!(end, 40 + 25 + 40 + END - 1);
+    }
+
+    #[test]
+    fn hears_the_end_of_a_sentence_in_a_noisy_room() {
+        // Noise before and after is the same. A fan can also start during the sentence.
+        for (before, after) in [(0.02, 0.02), (0.04, 0.04), (0.002, 0.03), (0.01, 0.05)] {
+            let mut d = Detector::default();
+            for _ in 0..150 {
+                assert_eq!(d.frame(before), Heard::Nothing);
+            }
+            for i in 0..90 {
+                // Syllables with short gaps.
+                let heard = d.frame(if i % 15 < 11 { 0.2 } else { after });
+                assert_ne!(heard, Heard::End);
+            }
+            let end = (0..400).position(|_| d.frame(after) == Heard::End);
+            assert!(end.is_some_and(|frames| frames < 170), "{before} {after} {end:?}");
+        }
     }
 
     #[test]
@@ -573,7 +688,7 @@ mod tests {
 
     #[test]
     fn audio_and_results_have_the_expected_format() {
-        let data = wav(&[0, 1, -1]);
+        let data = wav(&[0, 0, 1, 0, 255, 255], RATE);
         assert_eq!((data.len(), &data[..4], &data[36..40]), (50, &b"RIFF"[..], &b"data"[..]));
         let output = "Started\n{\"lang\": \"\", \"text\": \" Open Firefox.\"}\n---\nRTF: 0.1";
         assert_eq!(recognized(output).unwrap(), " Open Firefox.");

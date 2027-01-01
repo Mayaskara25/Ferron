@@ -64,9 +64,14 @@ pub enum Mode {
 
 pub trait Desktop {
     fn windows(&mut self) -> Result<Vec<Target>>;
+    fn outputs(&mut self) -> Result<Vec<String>> { Ok(Vec::new()) }
     fn apps(&mut self) -> Result<Vec<App>>;
     fn send(&mut self, action: Ipc) -> Result<()>;
     fn launch(&mut self, id: &str) -> Result<()>;
+    /// The position of a window's tab, or of the focused one. Unknown by default.
+    fn tab(&mut self, _window: Option<u64>) -> Result<Option<u8>> {
+        Ok(None)
+    }
     fn volume(&mut self, percent: u8) -> Result<()>;
     fn brightness(&mut self, percent: u8) -> Result<()>;
 }
@@ -116,6 +121,17 @@ impl Desktop for Ferron {
         }
         Ok(ws)
     }
+    fn outputs(&mut self) -> Result<Vec<String>> {
+        let Response::Outputs(outputs) = self.request(Request::Outputs)? else {
+            return Err("Unexpected outputs reply".into());
+        };
+        let mut ordered: Vec<_> = outputs.into_values().filter_map(|o| {
+            let pos = o.logical?;
+            Some((pos.x, pos.y, o.name))
+        }).collect();
+        ordered.sort();
+        Ok(ordered.into_iter().map(|(_, _, name)| name).collect())
+    }
     fn apps(&mut self) -> Result<Vec<App>> {
         serde_json::from_slice(&run("ferron-apps", &["--list-applications"])?)
             .map_err(|e| e.to_string())
@@ -125,6 +141,19 @@ impl Desktop for Ferron {
             Response::Handled => Ok(()),
             _ => Err("Unexpected action reply".into()),
         }
+    }
+    fn tab(&mut self, window: Option<u64>) -> Result<Option<u8>> {
+        let workspace = match window {
+            Some(id) => self.windows()?.iter().find(|w| w.id == id).and_then(|w| w.workspace),
+            None => None,
+        };
+        let Response::Workspaces(all) = self.request(Request::Workspaces)? else {
+            return Err("Unexpected workspaces reply".into());
+        };
+        Ok(all
+            .iter()
+            .find(|w| if window.is_some() { Some(w.id) == workspace } else { w.is_focused })
+            .map(|w| w.idx))
     }
     fn launch(&mut self, id: &str) -> Result<()> {
         // Launchers can pass standard streams to long-lived children. Never wait for pipe EOF.

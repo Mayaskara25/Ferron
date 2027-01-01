@@ -106,7 +106,8 @@ impl ShellApp {
     pub(super) fn popup_size(&self, bar_id: u32, id: &str) -> Option<(i32, i32)> {
         let scale = self.bars.get(&bar_id)?.scale.max(1.) as f32;
         let frame = self.extensions.frame(id, Surface::Popup, scale)?;
-        (frame.dark == (self.theme == ThemeKind::Black)).then_some((frame.width, frame.height))
+        (frame.dark == (self.theme == ThemeKind::Black))
+            .then_some((frame.width, frame.height))
     }
 
     pub(super) fn request_popup(&mut self, bar_id: u32, id: &'static str) {
@@ -130,15 +131,6 @@ impl ShellApp {
             }
             Surface::Card => self.sync_widget(),
             Surface::Popup => {
-                if let Some((bar_id, opening)) = self.opening
-                    && opening == id
-                {
-                    self.opening = None;
-                    if self.popup_size(bar_id, id).is_some() {
-                        self.open_status_popup(bar_id, HoverTarget::Extension(id));
-                    }
-                    return;
-                }
                 let Some((bar_id, open)) = self.extension_popup() else {
                     return;
                 };
@@ -159,4 +151,74 @@ impl ShellApp {
             }
         }
     }
+}
+
+const REMOVE_HEIGHT: i32 = 44;
+pub(super) const LOADING_SIZE: (i32, i32) = (POPUP_WIDTH, 44);
+pub(super) const REMOVE_ONLY: (i32, i32) = (200, REMOVE_HEIGHT);
+
+pub(super) fn remove_at(w: i32, h: i32, (x, y): (f64, f64)) -> bool {
+    (4.0..(w - 4) as f64).contains(&x)
+        && ((h - REMOVE_HEIGHT + 4) as f64..(h - 4) as f64).contains(&y)
+}
+
+pub(super) fn draw_remove(
+    cv: &mut ferron_ui::gfx::Canvas<'_>,
+    fonts: &mut ferron_ui::font::Fonts,
+    theme: ThemeKind,
+    scale: f32,
+    hovered: bool,
+) {
+    use ferron_ui::gfx::Rect;
+    let px = |v: i32| (v as f32 * scale).round() as i32;
+    let top = cv.h - px(REMOVE_HEIGHT);
+    let rect = Rect::new(px(4), top + px(4), cv.w - px(8), px(REMOVE_HEIGHT - 8));
+    let color = if hovered {
+        cv.fill_rounded_rect(rect, 12. * scale, Color::rgb(190, 48, 55));
+        Color::WHITE
+    } else if theme == ThemeKind::Black {
+        crate::bar::components::utils::black_blur(cv, rect, 12. * scale);
+        Color::WHITE
+    } else {
+        ferron_ui::white_blur(cv, rect, 12. * scale);
+        Color::rgb(24, 27, 33)
+    };
+    fonts.draw(
+        cv,
+        px(18),
+        top + px(27),
+        px(13) as u16,
+        color,
+        "Remove from topbar",
+    );
+}
+
+impl ShellApp {
+    pub(super) fn remove_topbar_extension(&mut self, id: &'static str) {
+        use crate::bar::preferences;
+        let result = preferences::load().and_then(|mut items| {
+            items.retain(|item| *item != Item::Extension(id));
+            preferences::save(&items)?;
+            Ok(items)
+        });
+        match result {
+            Ok(items) => {
+                self.close_popup();
+                self.status_items = items;
+                self.bar_hovered = HoverTarget::None;
+                self.request_extensions();
+                self.mark_all_dirty();
+            }
+            Err(error) => eprintln!("Ferron: cannot remove {id} from topbar: {error}"),
+        }
+    }
+}
+
+#[test]
+fn removal_only_hits_the_action_row() {
+    let (w, h) = REMOVE_ONLY;
+    assert!(remove_at(w, h, (25., 20.)));
+    assert!(!remove_at(w, h, (25., 0.)));
+    assert!(!remove_at(w, h, (1., 20.)));
+    assert!(!remove_at(w, h, (w as f64, 20.)));
 }

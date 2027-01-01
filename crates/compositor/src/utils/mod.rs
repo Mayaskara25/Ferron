@@ -165,6 +165,38 @@ pub fn get_monotonic_time() -> Duration {
     Duration::new(ts.tv_sec as u64, ts.tv_nsec as u32)
 }
 
+/// Notices when the computer wakes up.
+///
+/// The monotonic clock stops during suspend and the boot clock does not, so their distance grows
+/// with every suspend, no matter who asked for it.
+#[derive(Debug, Default)]
+pub struct WakeWatch {
+    asleep: Option<Duration>,
+    woke_at: Option<Duration>,
+}
+
+impl WakeWatch {
+    /// How long a power button press still belongs to waking up.
+    const GRACE: Duration = Duration::from_secs(3);
+
+    /// Returns whether the computer woke up a moment ago. Call this regularly.
+    pub fn just_woke(&mut self) -> bool {
+        let now = get_monotonic_time();
+        let boot = clock_gettime(ClockId::Boottime);
+        self.update(now, Duration::new(boot.tv_sec as u64, boot.tv_nsec as u32))
+    }
+
+    fn update(&mut self, now: Duration, boot: Duration) -> bool {
+        let asleep = boot.saturating_sub(now);
+        // The clocks are read one after the other, so ignore tiny differences.
+        if self.asleep.is_some_and(|old| asleep > old + Duration::from_millis(100)) {
+            self.woke_at = Some(now);
+        }
+        self.asleep = Some(asleep);
+        self.woke_at.is_some_and(|at| now.saturating_sub(at) < Self::GRACE)
+    }
+}
+
 pub fn center(rect: Rectangle<i32, Logical>) -> Point<i32, Logical> {
     rect.loc + rect.size.downscale(2).to_point()
 }
@@ -610,6 +642,25 @@ pub fn cause_panic() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn notices_every_wakeup_for_a_moment() {
+        let s = Duration::from_secs_f64;
+        let mut watch = WakeWatch::default();
+        // Time slept before the compositor started does not count.
+        assert!(!watch.update(s(10.), s(500.)));
+        assert!(!watch.update(s(60.), s(550.)));
+        // The first event after sleeping for 14 minutes is the power button.
+        assert!(watch.update(s(60.1), s(1390.1)));
+        assert!(watch.update(s(62.), s(1392.)));
+        // A later press is a real request.
+        assert!(!watch.update(s(64.), s(1394.)));
+        // Sleeping again, even for a few seconds, is noticed as well.
+        assert!(watch.update(s(64.5), s(1401.)));
+        // Waking up by the lid, and pressing the button much later.
+        assert!(watch.update(s(70.), s(5000.)));
+        assert!(!watch.update(s(700.), s(5630.)));
+    }
 
     #[test]
     fn test_clamp_preferring_top_left() {

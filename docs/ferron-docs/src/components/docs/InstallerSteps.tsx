@@ -3,7 +3,12 @@ const steps = [
   ["Keyboard layout", "Compare US, UK, Dvorak and Colemak. Your active keyboard layout still controls password input."],
   ["Wi-Fi", "Choose Continue to scan and connect. In a VM, pass through a USB Wi-Fi adapter to test wireless setup."],
   ["Disk configuration", "Continue even when offline. Review existing partitions or preview a whole-drive ext4 or Btrfs layout on an unused disk."],
-  ["Create account", "Edit the suggested username and confirm a test password. Choose Check details to validate the form without creating a user."],
+  ["Create account", "Edit the suggested username and confirm a test password. Continue to validate the form locally."],
+  ["Appearance", "Compare light and dark desktop previews."],
+  ["Time zone", "Find your city or region in the searchable time zone list."],
+  ["Profile · Optional", "Choose a display name and color for your initials avatar, or skip this step."],
+  ["Mail · Optional", "Preview an email address and optional server names. No provider sign-in is needed."],
+  ["Review", "Check the partition plan and personal settings. Edit a step to change your choices."],
 ];
 
 export default function InstallerSteps() {

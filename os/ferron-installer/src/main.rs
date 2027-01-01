@@ -2,6 +2,7 @@
 mod account;
 mod artwork;
 mod disk;
+mod setup;
 mod wifi;
 
 use cpui::{Align, App, Appearance, Bitmap, Color, Options, Style, Theme, Ui};
@@ -32,19 +33,27 @@ impl Layout {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, PartialOrd, Hash)]
 enum Page {
     Welcome,
     Keyboard,
     Wifi,
     Disk,
     Account,
+    Appearance,
+    Timezone,
+    Profile,
+    Mail,
+    Review,
 }
 
 struct Welcome {
     page: Page,
+    editing: bool,
     wifi: wifi::Wifi,
     disk: disk::Disks,
     account: account::Account,
+    setup: setup::Setup,
     layout: Layout,
     background: Bitmap,
     logo: Bitmap,
@@ -97,7 +106,9 @@ impl Welcome {
             }
             if ui.button("Continue").primary().w(140).clicked() {
                 self.page = Page::Wifi;
-                self.wifi.scan();
+                if !self.editing {
+                    self.wifi.scan();
+                }
             }
         });
     }
@@ -155,7 +166,7 @@ impl App for Welcome {
                         let (title, subtitle) = match self.page {
                             Page::Welcome => (
                                 "Welcome to Ferron OS",
-                                "Preview setup from keyboard to account.",
+                                "Personalize your Ferron OS preview.",
                             ),
                             Page::Keyboard => (
                                 "Keyboard layout",
@@ -169,6 +180,16 @@ impl App for Welcome {
                             Page::Account => {
                                 ("Create account", "Preview only. Use a test password.")
                             }
+                            Page::Appearance => ("Appearance", "Choose a look for your desktop."),
+                            Page::Timezone => ("Time zone", "Search by city or region."),
+                            Page::Profile => {
+                                ("Profile", "Optional · Choose a display name and avatar.")
+                            }
+                            Page::Mail => ("Mail", "Optional · Preview your email settings."),
+                            Page::Review => (
+                                "Review your setup",
+                                "Preview only. Nothing will be installed.",
+                            ),
                         };
                         ui.column().items_center().gap(8).w_fill().children(|ui| {
                             ui.text(title)
@@ -183,6 +204,7 @@ impl App for Welcome {
                                 .text_size(if compact { 14 } else { 16 })
                                 .text_color(Color::hex(0x606a7d));
                         });
+                        let previous = self.page;
                         match self.page {
                             Page::Welcome => {
                                 if ui
@@ -198,7 +220,10 @@ impl App for Welcome {
                             Page::Keyboard => self.keyboard(ui, compact),
                             Page::Wifi => {
                                 if let Some(next) = self.wifi.show(ui, compact) {
-                                    if matches!(next, Page::Disk) {
+                                    if matches!(next, Page::Disk)
+                                        && !self.editing
+                                        && !self.disk.scanned()
+                                    {
                                         self.disk.scan();
                                     }
                                     self.page = next;
@@ -210,10 +235,20 @@ impl App for Welcome {
                                 }
                             }
                             Page::Account => {
-                                if self.account.show(ui, compact) {
-                                    self.page = Page::Disk;
+                                if let Some(next) = self.account.show(ui, compact) {
+                                    self.page = next;
                                 }
                             }
+                            Page::Review => self.review(ui, compact),
+                            page => self.page = self.setup.show(ui, page, compact),
+                        }
+                        // Continue from a review edit goes straight back to the summary.
+                        // Back resumes the normal ordered wizard, including validation.
+                        if self.editing && previous != Page::Review && previous != self.page {
+                            if self.page > previous {
+                                self.page = Page::Review;
+                            }
+                            self.editing = false;
                         }
                     });
                 });
@@ -240,9 +275,11 @@ fn main() -> Result<(), cpui::Error> {
         options,
         Welcome {
             page: Page::Welcome,
+            editing: false,
             wifi: wifi::Wifi::default(),
             disk: disk::Disks::default(),
             account: account::Account::default(),
+            setup: setup::Setup::default(),
             layout: Layout::Us,
             logo: artwork::logo(),
             background: artwork::background(),
