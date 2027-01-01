@@ -104,8 +104,9 @@ fn run(args: &[&str]) -> Result<Value> {
 }
 fn main() {
     let args: Vec<_> = std::env::args().skip(1).collect();
-    if args == ["chat"] {
-        if let Err(e) = chat::run() {
+    if args == ["chat"] || args == ["serve"] {
+        let result = if args == ["chat"] { chat::run() } else { chat::serve() };
+        if let Err(e) = result {
             eprintln!("{e}");
             std::process::exit(1);
         }

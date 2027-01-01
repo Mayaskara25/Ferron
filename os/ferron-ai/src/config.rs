@@ -2,7 +2,21 @@
 use serde::{Deserialize, Serialize};
 use std::{env, fs, io, path::PathBuf};
 
-pub const AETHER: &str = "ferron-action:v2";
+pub const AETHER: &str = "ferron-action:v3";
+pub const PREVIOUS: &str = "ferron-action:v2";
+
+pub fn action_model() -> &'static str {
+    if env::var_os("HOME").is_some_and(|h| {
+        PathBuf::from(h)
+            .join(".local/share/ferron/ai/models")
+            .join(format!("{AETHER}.gguf"))
+            .is_file()
+    }) {
+        AETHER
+    } else {
+        PREVIOUS
+    }
+}
 pub const DEFAULT: &str = "qwen3:0.6b";
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Profile {

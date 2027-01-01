@@ -7,13 +7,14 @@ use ferron_ai::{Action, Desktop, Ferron, Mode, Result, Target, dispatch};
 use std::io::{self, BufRead, Write};
 use std::time::{Duration, Instant};
 
-const HELP: &str = "Try: Open Firefox · What apps are open? · Minimize it · Restore it · Make it fullscreen · Float this window. Try “tile all windows”, “float all windows”, “left”, “right” or “scan Brave and explain”. Ask questions directly or say “Search the web for Rust tutorials”. Type forget to clear memory or exit to leave.";
+const HELP: &str = "Try: Open Firefox · What apps are open? · Minimize it · Restore it · Make it fullscreen · Float this window. Try “tile all windows”, “float all windows”, “left left”, “right twice” or “scan Brave and explain”. Ask questions directly or say “Search the web for Rust tutorials”. Type forget to clear memory or exit to leave.";
 const EXECUTE: Mode = Mode::Execute {
     confirmed_close: None,
 };
 
 #[derive(Default)]
 struct Chat {
+    name: Option<String>,
     last: Option<u64>,
     pending_scan: Option<((crate::config::Config, bool), String)>,
     conversation: crate::conversation::Conversation,
@@ -277,10 +278,42 @@ impl Chat {
                 matches!(first.trim_end_matches(','), "helo" | "hello" | "hi" | "hey")
             })
             .map_or(cmd, |(_, rest)| rest);
-        match greeting.trim_end_matches('?') {
+        let plain = greeting.trim_end_matches('?');
+        for prefix in ["my name is ", "call me ", "you can call me "] {
+            if let Some(name) = plain.strip_prefix(prefix) {
+                if name.chars().count() > 64
+                    || name.split_whitespace().count() > 5
+                    || !name
+                        .chars()
+                        .all(|c| c.is_alphabetic() || matches!(c, ' ' | '’' | '\'' | '-'))
+                    || !name.chars().any(char::is_alphabetic)
+                    || name.split_whitespace().any(|s| matches!(s, "and" | "then"))
+                {
+                    return Ok("What name should I use? Try “Call me Jegan”.".into());
+                }
+                let name = name
+                    .split_whitespace()
+                    .map(|word| {
+                        let mut chars = word.chars();
+                        let first = chars.next().unwrap();
+                        format!("{}{}", first.to_uppercase(), chars.as_str())
+                    })
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                self.name = Some(name.clone());
+                return Ok(format!(
+                    "Nice to meet you, {name}. I’ll remember your name in this chat."
+                ));
+            }
+        }
+        match plain {
+            "what is my name"|"whats my name"|"what's my name"|"who am i"|"do you remember my name"|"do you know my name" =>
+                return Ok(self.name.as_ref().map_or_else(||"You haven’t told me your name in this chat yet.".into(),|name|format!("Your name is {name}."))),
+            "forget my name" => { self.name=None;return Ok("I’ve forgotten your name.".into()); }
             "help" => return Ok(HELP.into()),
             "help me" | "can you help me" | "could you help me" | "can you help" | "please help me" | "i need help" => return Ok("Of course. What would you like to do? I can explain a topic, scan an app, or arrange your windows.".into()),
             "hi" | "hey" | "hello" | "helo" | "hi ferron" | "hello ferron" => {
+                if let Some(name)=&self.name{return Ok(format!("Hi, {name}! What can I help you with?"));}
                 return Ok("Hi! What can I help you with?".into());
             }
             "how are you" => return Ok("I'm ready to help. What would you like to do?".into()),
@@ -288,12 +321,13 @@ impl Chat {
             "what can you do" | "what can you do for me" | "what are your capabilities" | "how can you help me" | "what can you help me with" =>
                 return Ok("I can open apps, list windows, minimize or restore them, and switch between tiled, floating and fullscreen modes. Try “Open Firefox”, then “Minimize it”.".into()),
             "what model are you using" | "which model are you using" => return crate::conversation::description(),
-            "who are you" | "what is your name" | "what's your name" =>
+            "who are you" | "whats your name" | "what is your name" | "what's your name" =>
                 return Ok("I'm Aether, Ferron's desktop assistant.".into()),
             "how do i open an app" | "how do i open apps" =>
                 return Ok("Say “Open” followed by the app name, for example “Open Firefox”.".into()),
             "cancel" | "stop" => return Ok("No action pending.".into()),
             "forget" => {
+                self.name = None;
                 self.last = None;
                 self.conversation = Default::default();
                 return Ok("Cleared this session's conversation and window reference.".into());
@@ -339,8 +373,8 @@ impl Chat {
         let phrase = phrase.strip_prefix("please ").unwrap_or(phrase);
         if !legacy && let Some(command) = desktop_commands::parse(phrase) {
             match command {
-                CommandKind::Direction(right) => {
-                    let (id, message) = desktop_commands::direction(d, right)?;
+                CommandKind::Direction { right, steps } => {
+                    let (id, message) = desktop_commands::direction(d, right, steps)?;
                     self.last = Some(id);
                     return Ok(message);
                 }
@@ -526,6 +560,25 @@ pub fn run() -> io::Result<()> {
     Ok(())
 }
 
+/// One conversation for the Dynamic Island: a JSON string per line in, a JSON string per line out.
+pub fn serve() -> io::Result<()> {
+    serve_lines(&mut Ferron::default(), io::stdin().lock(), io::stdout())
+}
+
+fn serve_lines(d: &mut impl Desktop, input: impl BufRead, mut output: impl Write) -> io::Result<()> {
+    let mut chat = Chat::default();
+    for line in input.lines() {
+        let reply = match serde_json::from_str::<String>(&line?) {
+            Ok(text) => chat.turn(d, text.trim()).unwrap_or_else(|e| e),
+            Err(_) => "Invalid request.".into(),
+        };
+        let reply = reply.replace(|c: char| c.is_control() && c != '\n', " ");
+        writeln!(output, "{}", serde_json::to_string(&reply)?)?;
+        output.flush()?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -574,7 +627,12 @@ mod tests {
             ("what can you do?", "I can open apps"),
             ("/ask what can you do", "I can open apps"),
             ("/ask open Firefox", "I kept that local"),
+            ("my name is jegan", "Nice to meet you, Jegan."),
+            ("what is my name?", "Your name is Jegan."),
+            ("whats my name?", "Your name is Jegan."),
+            ("hi", "Hi, Jegan!"),
             ("forget", "Cleared"),
+            ("what's my name?", "You haven’t"),
         ] {
             assert!(
                 chat.turn(&mut desktop, input)
@@ -582,6 +640,20 @@ mod tests {
                     .starts_with(expected)
             );
         }
+    }
+    #[test]
+    fn serve_answers_each_line_and_remembers() {
+        let input = b"\"call me sam\"\nnot json\n\"who am i?\"\n\"help\"\n";
+        let mut output = Vec::new();
+        serve_lines(&mut Ferron::default(), &input[..], &mut output).unwrap();
+        let replies: Vec<String> = String::from_utf8(output)
+            .unwrap()
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        assert_eq!(replies.len(), 4);
+        assert_eq!(replies[1], "Invalid request.");
+        assert_eq!(replies[2], "Your name is Sam.");
     }
     #[test]
     fn focus_requires_unique_match() {

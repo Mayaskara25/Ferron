@@ -5,6 +5,8 @@ mod dock;
 #[path = "dock_settings.rs"]
 mod dock_settings;
 mod mirror;
+mod island;
+pub use island::toggle as toggle_island;
 mod osd;
 mod theme_watch;
 mod wallpaper;
@@ -83,6 +85,7 @@ enum ScaleTarget {
     Bar(u32),
     Dock(u32),
     Popup,
+    Island,
 }
 
 pub struct BarSurface {
@@ -169,6 +172,8 @@ pub struct ShellApp {
     pub bars: HashMap<u32, BarSurface>,
     pub popup: Option<MenuPopupSurface>,
     osd: Option<osd::Overlay>,
+    island: Option<island::Island>,
+    island_ai: island::Ai,
     pub next_id: u32,
     pub fonts: Fonts,
     pub svgs: SvgCache,
@@ -1309,6 +1314,7 @@ pub fn run(
     let (catalog_tx, catalog_rx) = channel::channel();
     let (status_tx, status_rx) = channel::channel();
     let (ai_tx, ai_rx) = channel::channel();
+    let (reply_tx, reply_rx) = channel::channel();
     let (widgets_tx, widgets_rx) = channel::channel();
     let (extension_tx, extension_rx) = channel::channel();
     let (files_tx, files_rx) = channel::channel();
@@ -1359,6 +1365,8 @@ pub fn run(
         bars: HashMap::new(),
         popup: None,
         osd: None,
+        island: None,
+        island_ai: island::Ai::start(reply_tx),
         next_id: 1,
         fonts: Fonts::new(),
         svgs: SvgCache::default(),
@@ -1404,6 +1412,7 @@ pub fn run(
         EventLoop::try_new().expect("failed to create calloop event loop");
     let loop_handle = event_loop.handle();
     osd::install(loop_handle.clone());
+    island::install(&loop_handle, reply_rx);
     loop_handle
         .insert_source(files_rx, |event, _, app| {
             if let ChannelEvent::Msg(entries) = event {
@@ -1784,6 +1793,9 @@ pub fn run(
 
     loop {
         let mut timeout = app.paint_osd();
+        if let Some(wait) = app.paint_island() {
+            timeout = Some(timeout.map_or(wait, |current| current.min(wait)));
+        }
         app.tick_center(&mut timeout);
         for bar in app.bars.values_mut() {
             if let Some(wait) = bar.dock.paint(
@@ -1822,7 +1834,19 @@ impl CompositorHandler for ShellApp {
         _: wl_output::Transform,
     ) {
     }
-    fn frame(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: u32) {}
+    fn frame(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        surface: &wl_surface::WlSurface,
+        _: u32,
+    ) {
+        if let Some(island) = self.island.as_mut()
+            && island.layer.wl_surface() == surface
+        {
+            island.waiting = false;
+        }
+    }
     fn surface_enter(
         &mut self,
         _: &Connection,
@@ -1875,6 +1899,10 @@ impl LayerShellHandler for ShellApp {
             self.osd = None;
             return;
         }
+        if self.island.as_ref().is_some_and(|i| &i.layer == layer) {
+            self.island = None;
+            return;
+        }
         if self.popup.as_ref().is_some_and(|p| &p.layer == layer) {
             self.close_popup();
             return;
@@ -1922,6 +1950,10 @@ impl LayerShellHandler for ShellApp {
         if let Some(osd) = self.osd.as_mut().filter(|o| &o.layer == layer) {
             osd.configured = true;
             osd.dirty = true;
+            return;
+        }
+        if let Some(island) = self.island.as_mut().filter(|i| &i.layer == layer) {
+            island.configured = true;
             return;
         }
         if let Some(popup) = self.popup.as_mut() {
@@ -2051,6 +2083,9 @@ impl KeyboardHandler for ShellApp {
         _: u32,
         event: KeyEvent,
     ) {
+        if self.island_key(&event) {
+            return;
+        }
         let in_wifi_prompt = self
             .popup
             .as_ref()
@@ -2092,8 +2127,9 @@ impl KeyboardHandler for ShellApp {
         _: &QueueHandle<Self>,
         _: &wl_keyboard::WlKeyboard,
         _: u32,
-        _: KeyEvent,
+        event: KeyEvent,
     ) {
+        self.island_key_released(&event);
     }
 
     fn repeat_key(
@@ -2112,10 +2148,11 @@ impl KeyboardHandler for ShellApp {
         _: &QueueHandle<Self>,
         _: &wl_keyboard::WlKeyboard,
         _: u32,
-        _: Modifiers,
+        modifiers: Modifiers,
         _: RawModifiers,
         _: u32,
     ) {
+        self.island_modifiers(modifiers);
     }
 }
 
@@ -2128,7 +2165,7 @@ impl PointerHandler for ShellApp {
         events: &[PointerEvent],
     ) {
         for event in events {
-            if self.file_pointer(event) {
+            if self.island_pointer(event) || self.file_pointer(event) {
                 continue;
             }
             if let Some(widget) = self
@@ -2301,6 +2338,10 @@ impl PointerHandler for ShellApp {
                                 }
                             }
                             HoverTarget::Clock => self.toggle_center(bar_id),
+                            HoverTarget::Ai | HoverTarget::Island => {
+                                let output = self.bars[&bar_id].output.clone();
+                                self.toggle_island(Some(&output));
+                            }
                             HoverTarget::Wifi => {
                                 if self.popup.as_ref().is_some_and(|p| {
                                     p.bar_id == bar_id && p.kind == PopupKind::Wifi
@@ -2817,6 +2858,11 @@ impl Dispatch<WpFractionalScaleV1, ScaleTarget> for ShellApp {
                             popup.scale = s;
                             popup.dirty = true;
                         }
+                    }
+                }
+                ScaleTarget::Island => {
+                    if let Some(island) = app.island.as_mut() {
+                        island.scale = s;
                     }
                 }
                 ScaleTarget::Dock(bar_id) => {

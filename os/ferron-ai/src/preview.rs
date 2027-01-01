@@ -115,7 +115,7 @@ fn infer(text: &str, state: String) -> Result<Action> {
     let reply = crate::llama::post(
         "completion",
         json!({
-            "model":crate::config::AETHER,
+            "model":crate::config::action_model(),
             "prompt":TEMPLATE.replace("USER_CONTENT",&input),
             "stream":false,"temperature":0,"n_predict":48,
             "stop":["<end_function_call>"],"special":true,"cache_prompt":true
@@ -188,7 +188,7 @@ pub fn native(d: &mut impl Desktop, text: &str) -> Result<Option<Action>> {
         if let Some(("open" | "launch" | "start", name)) = command.split_once(' ') {
             let app = match name {
                 "vs code" => "Visual Studio Code",
-                "chrome" => "Google Chrome",
+                "chrome" | "google" => "Google Chrome",
                 "brave" => "Brave Web Browser",
                 "ferron settings" => "Ferron Settings (CPUI)",
                 _ => name,
@@ -351,6 +351,7 @@ mod tests {
             "Cancel that",
             "Open",
             "Leave all windows alone",
+            "Leave Brave alone",
             "Do not close Firefox",
             "Don’t close Firefox",
         ] {

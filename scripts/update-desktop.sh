@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
 # Refresh the shell and Settings without reinstalling the desktop session.
-# Pass --ai-preview to show Ferron AI outside Ferron OS.
+# Pass --ai-preview to show Ferron AI outside Ferron OS. It also installs ferron-ai
+# and adds the Ctrl+Alt shortcut to your Ferron config if it is missing.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 features=()
+preview=false
 case "${1:-}" in
     "") ;;
-    --ai-preview) features=(--features ai-preview) ;;
+    --ai-preview) features=(--features ai-preview); preview=true ;;
     *) echo "Usage: $0 [--ai-preview]" >&2; exit 2 ;;
 esac
 cargo_cmd=(cargo)
@@ -21,10 +23,14 @@ build() {
 
 build . ferron-shell
 build crates/ferron-settings ferron-settings
+binaries=(target/release/ferron-shell crates/ferron-settings/target/release/ferron-settings)
+if $preview; then
+    features=()
+    build . ferron-ai
+    binaries+=(target/release/ferron-ai)
+fi
 
-shell=target/release/ferron-shell
-settings=crates/ferron-settings/target/release/ferron-settings
-for binary in "$shell" "$settings"; do
+for binary in "${binaries[@]}"; do
     if [[ ! -x "$binary" ]]; then
         echo "Missing executable $binary. Installation stopped." >&2
         exit 1
@@ -33,6 +39,25 @@ done
 
 bin="$HOME/.local/bin"
 install -d "$bin"
-install -m755 "$shell" "$settings" "$bin/"
+install -m755 "${binaries[@]}" "$bin/"
 systemctl --user restart ferron-shell.service
+
+# Add the shortcut last. Shells without --island would start a second desktop.
+add_shortcut() {
+    local config="${XDG_CONFIG_HOME:-$HOME/.config}/ferron/config.kdl" new
+    [[ -f "$config" ]] || return 0
+    if grep -q -- '"--island"' "$config"; then return 0; fi
+    new=$(mktemp)
+    awk -v bind="    Ctrl+Alt hotkey-overlay-title=\"Ask Ferron AI\" { release { spawn \"$bin/ferron-shell\" \"--island\"; }; }" \
+        '{ print } /^binds[ \t]*\{[ \t]*$/ && !done { print bind; done = 1 }' "$config" >"$new"
+    if grep -q -- '"--island"' "$new" && ferron validate -c "$new" >/dev/null 2>&1; then
+        cp -p "$config" "$config.before-island"
+        cat "$new" >"$config"
+        echo "Added the Ctrl+Alt shortcut. Backup: $config.before-island"
+    else
+        echo "Could not add the Ctrl+Alt shortcut. Add it to $config yourself." >&2
+    fi
+    rm -f "$new"
+}
+if $preview; then add_shortcut; fi
 echo "Updated Ferron Shell and Settings. Close and reopen Settings to load the new version."

@@ -23,6 +23,7 @@ pub enum HoverTarget {
     Wifi,
     Settings,
     Ai,
+    Island,
     Clock,
 }
 
@@ -119,8 +120,8 @@ impl Layout<'_> {
         }
         slots.menu_right = slots.left - px(16);
         if self.ai == Placement::Island {
-            let (width, inset) = (px(120), px(3));
-            let island = Rect::new((w - width) / 2, inset, width, h - 2 * inset);
+            let width = px(120);
+            let island = Rect::new((w - width) / 2, 0, width, h - px(3));
             // Status icons and the logo win on crowded or narrow screens.
             if island.x >= px(48) && island.x + width + px(12) <= slots.left {
                 slots.menu_right = island.x - px(12);
@@ -325,6 +326,7 @@ pub fn hover_target(
         settings: settings_bounds,
         tray: icons,
         ai: ai_bounds,
+        island,
         ..
     } = layout.bounds(bar_width, bar_height, clock_width, battery_width, scale);
 
@@ -345,6 +347,8 @@ pub fn hover_target(
     }
     if x >= ai_bounds.x as f64 && x < (ai_bounds.x + ai_bounds.w) as f64 {
         HoverTarget::Ai
+    } else if x >= island.x as f64 && x < (island.x + island.w) as f64 {
+        HoverTarget::Island
     } else if x >= wifi_bounds.x as f64 && x < (wifi_bounds.x + wifi_bounds.w) as f64 {
         HoverTarget::Wifi
     } else if x >= battery_bounds.x as f64 && x < (battery_bounds.x + battery_bounds.w) as f64 {
@@ -568,7 +572,7 @@ pub fn draw(
     composite_bar(cv, black, theme);
     draw_extensions(cv, false);
     if island.w > 0 {
-        cv.fill_rounded_rect(island, island.h as f32 / 2., Color::rgb(0, 0, 0));
+        draw_island(cv, island, 11. * scale);
     }
     const ORB: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
         <defs>
@@ -607,6 +611,14 @@ pub fn draw(
             Color::rgb(255, 65, 75),
         );
     }
+}
+
+/// Attached to the top of the monitor, so only the bottom corners are rounded.
+fn draw_island(cv: &mut Canvas<'_>, island: Rect, radius: f32) {
+    // The top corners fall outside the canvas and are clipped.
+    let above = radius.ceil() as i32;
+    let shape = Rect::new(island.x, island.y - above, island.w, island.h + above);
+    cv.fill_rounded_rect(shape, radius, Color::rgb(0, 0, 0));
 }
 
 fn composite_bar(cv: &mut Canvas<'_>, black: bool, theme: ThemeKind) {
@@ -1023,6 +1035,22 @@ mod tests {
             assert_eq!(slots.ai.w, 0);
             assert!((slots.island.x * 2 + slots.island.w - w).abs() <= 1);
             assert!(slots.menu_right < slots.island.x);
+            assert_eq!(slots.island.y, 0);
+            let menu = GlobalMenuSnapshot::default();
+            let hit = hover_target((w / 2) as f64, 10., w, h, &mut Fonts::new(), None, &menu,
+                with_ai(Placement::Island, 0), scale);
+            assert_eq!(hit, HoverTarget::Island);
+
+            let mut buf = vec![0; (w * h) as usize];
+            draw_island(&mut Canvas::new(&mut buf, w, h), slots.island, 11. * scale);
+            let r = slots.island;
+            let alpha = |x: i32, y: i32| buf[(y * w + x) as usize] >> 24;
+            for x in [r.x, r.x + r.w - 1] {
+                assert_eq!(alpha(x, 0), 255);
+                assert_eq!(alpha(x, r.h - 1), 0);
+            }
+            assert_eq!(alpha(r.x + r.w / 2, r.h - 1), 255);
+            assert_eq!(alpha(r.x + r.w / 2, r.h), 0);
         }
     }
 

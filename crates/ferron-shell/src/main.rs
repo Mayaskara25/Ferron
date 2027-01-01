@@ -15,6 +15,13 @@ fn main() {
         }
         return;
     }
+    if std::env::args_os().nth(1).is_some_and(|arg| arg == "--island") {
+        if let Err(err) = wayland::toggle_island() {
+            eprintln!("Cannot open Ferron AI: {err}");
+            std::process::exit(1)
+        }
+        return;
+    }
     if std::env::args_os()
         .nth(1)
         .is_some_and(|arg| arg == "--notifications")

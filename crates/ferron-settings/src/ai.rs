@@ -6,9 +6,7 @@ use std::{
     fs,
     io::Write,
     process::{Command, Stdio},
-    sync::{
-        mpsc::{self, Receiver},
-    },
+    sync::mpsc::{self, Receiver},
     time::Duration,
 };
 use zeroize::Zeroizing;
@@ -287,15 +285,20 @@ impl Ai {
             ui.text("Saving AI settings…");
             return;
         }
+        let action_model = ai_config::action_model();
         ui.card().w_fill().gap(8).children(|ui| {
             ui.row().w_fill().items_center().children(|ui| {
                 ui.heading("Computer control").text_size(16).w_fill();
-                ui.text("Aether");
+                ui.text(if action_model == AETHER {
+                    "Aether v3"
+                } else {
+                    "Aether v2"
+                });
             });
             ui.text("FunctionGemma 270M handles desktop actions locally with llama.cpp.")
                 .muted()
                 .text_sm();
-            if self.lookup.is_none() && !self.models.iter().any(|s| s == AETHER) {
+            if self.lookup.is_none() && !self.models.iter().any(|s| s == action_model) {
                 ui.text("Aether is unavailable in llama.cpp.")
                     .muted()
                     .text_sm();
@@ -308,7 +311,7 @@ impl Ai {
             .map(|s| {
                 (
                     s.clone(),
-                    if s == AETHER {
+                    if s == action_model {
                         "Aether (desktop actions)".to_string()
                     } else {
                         s.clone()
@@ -348,7 +351,7 @@ impl Ai {
                 self.endpoint.clear();
             }
             let index=self.cfg.profiles.iter().enumerate().position(|(i,_)|self.selected==profile_id(i));
-            if self.selected==AETHER{
+            if self.selected==AETHER || self.selected==ai_config::PREVIOUS{
                 ui.text("Aether is trained for actions. Choose a chat model for general answers.").muted().text_sm();
             }
             if self.selected==CUSTOM{

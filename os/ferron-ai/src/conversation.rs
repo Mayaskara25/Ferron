@@ -32,8 +32,9 @@ pub fn description() -> Result<String, String> {
     } else {
         format!("{} locally via llama.cpp", cfg.local)
     };
+    let version = config::action_model().split_once(':').unwrap().1;
     Ok(format!(
-        "Aether handles desktop commands locally. Questions use {reasoning}."
+        "Aether {version} handles desktop commands locally. Questions use {reasoning}."
     ))
 }
 

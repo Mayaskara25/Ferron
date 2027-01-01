@@ -1,0 +1,932 @@
+//! Ferron AI conversation. It grows out of the Dynamic Island at the top of the screen.
+use super::*;
+use crate::dynamic_island::Placement;
+use std::{
+    io::{BufRead, BufReader, Write},
+    os::unix::net::UnixDatagram,
+    path::PathBuf,
+    thread,
+    process::{Child, ChildStdin, ChildStdout, Command, Stdio},
+    time::{Duration, Instant},
+};
+
+const WIDTH: i32 = 560;
+const HEIGHT: i32 = 300;
+/// Matches the resting island drawn by the top bar.
+const REST: (f32, f32) = (120., 25.);
+const OPEN_WIDTH: f32 = 520.;
+const INPUT_HEIGHT: f32 = 58.;
+const TEXT_X: f32 = 64.;
+const TEXT_RIGHT: f32 = 24.;
+const LINE: f32 = 20.;
+const MAX_LINES: usize = 9;
+const MAX_INPUT: usize = 2000;
+
+fn socket() -> Option<PathBuf> {
+    Some(PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR")?).join("ferron-island.sock"))
+}
+
+/// Opens or closes the island of the running shell.
+pub fn toggle() -> std::io::Result<()> {
+    let path = socket().ok_or_else(|| std::io::Error::other("XDG_RUNTIME_DIR is not set"))?;
+    UnixDatagram::unbound()?.send_to(b"toggle", path).map(drop)
+}
+
+/// A spring that can change direction at any time without a jump.
+#[derive(Clone, Copy)]
+struct Spring {
+    value: f32,
+    velocity: f32,
+}
+
+impl Spring {
+    fn step(&mut self, target: f32, dt: f32, bouncy: bool) {
+        let (stiffness, damping) = if bouncy { (260., 25.) } else { (420., 41.) };
+        let steps = (dt / 0.002).ceil().max(1.);
+        let dt = dt / steps;
+        for _ in 0..steps as usize {
+            self.velocity +=
+                ((target - self.value) * stiffness - self.velocity * damping) * dt;
+            self.value += self.velocity * dt;
+        }
+    }
+
+    fn settled(&self, target: f32) -> bool {
+        (self.value - target).abs() < 0.3 && self.velocity.abs() < 4.
+    }
+}
+
+#[derive(Default)]
+struct Input {
+    text: String,
+    /// Byte offset, always on a character boundary.
+    cursor: usize,
+}
+
+impl Input {
+    fn insert(&mut self, text: &str) -> bool {
+        let text: String = text.chars().filter(|c| !c.is_control()).collect();
+        if text.is_empty() || self.text.len() + text.len() > MAX_INPUT {
+            return false;
+        }
+        self.text.insert_str(self.cursor, &text);
+        self.cursor += text.len();
+        true
+    }
+    fn left(&self) -> usize {
+        self.text[..self.cursor].char_indices().next_back().map_or(0, |(i, _)| i)
+    }
+    fn right(&self) -> usize {
+        self.text[self.cursor..].chars().next().map_or(self.cursor, |c| self.cursor + c.len_utf8())
+    }
+    fn word_left(&self) -> usize {
+        let before = self.text[..self.cursor].trim_end();
+        before
+            .char_indices()
+            .rev()
+            .find(|(_, c)| c.is_whitespace())
+            .map_or(0, |(i, c)| i + c.len_utf8())
+    }
+    fn delete(&mut self, from: usize, to: usize) {
+        self.text.replace_range(from..to, "");
+        self.cursor = from;
+    }
+    fn key(&mut self, event: &KeyEvent, ctrl: bool) {
+        match event.keysym {
+            Keysym::BackSpace => {
+                let from = if ctrl { self.word_left() } else { self.left() };
+                self.delete(from, self.cursor);
+            }
+            Keysym::Delete => self.delete(self.cursor, self.right()),
+            Keysym::Left => self.cursor = if ctrl { self.word_left() } else { self.left() },
+            Keysym::Right => self.cursor = self.right(),
+            Keysym::Home => self.cursor = 0,
+            Keysym::End => self.cursor = self.text.len(),
+            _ if ctrl => {}
+            _ => {
+                if let Some(text) = &event.utf8 {
+                    self.insert(text);
+                }
+            }
+        }
+    }
+}
+
+/// Talks to one `ferron-ai serve` process, which remembers the conversation.
+pub(super) struct Ai {
+    tx: std::sync::mpsc::Sender<String>,
+    busy: bool,
+}
+
+struct Engine {
+    child: Child,
+    stdin: ChildStdin,
+    stdout: BufReader<ChildStdout>,
+}
+
+impl Engine {
+    fn start() -> Option<Self> {
+        let program = std::env::current_exe()
+            .ok()
+            .and_then(|p| p.parent().map(|d| d.join("ferron-ai")))
+            .filter(|p| p.is_file())
+            .unwrap_or_else(|| "ferron-ai".into());
+        let mut child = Command::new(program)
+            .arg("serve")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .ok()?;
+        let stdin = child.stdin.take()?;
+        let stdout = BufReader::new(child.stdout.take()?);
+        Some(Self { child, stdin, stdout })
+    }
+    fn ask(&mut self, text: &str) -> Option<String> {
+        let mut line = serde_json::to_string(text).ok()?;
+        line.push('\n');
+        self.stdin.write_all(line.as_bytes()).ok()?;
+        line.clear();
+        self.stdout.read_line(&mut line).ok()?;
+        serde_json::from_str(&line).ok()
+    }
+}
+
+impl Drop for Engine {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+impl Ai {
+    pub fn start(replies: Sender<String>) -> Self {
+        let (tx, rx) = std::sync::mpsc::channel::<String>();
+        thread::Builder::new()
+            .name("ferron-island".into())
+            .spawn(move || {
+                let mut engine: Option<Engine> = None;
+                for text in rx {
+                    // Let the compositor return focus to the user's window first, so that
+                    // "this window" means what they were looking at.
+                    thread::sleep(Duration::from_millis(80));
+                    if engine.is_none() {
+                        engine = Engine::start();
+                    }
+                    let reply = engine.as_mut().and_then(|e| e.ask(&text));
+                    if reply.is_none() {
+                        engine = None;
+                    }
+                    let reply = reply.unwrap_or_else(|| {
+                        "Ferron AI stopped responding. Install or update ferron-ai, then try again."
+                            .into()
+                    });
+                    if replies.send(reply).is_err() {
+                        return;
+                    }
+                }
+            })
+            .expect("start Ferron AI thread");
+        Self { tx, busy: false }
+    }
+}
+
+pub(super) fn install(handle: &calloop::LoopHandle<'_, ShellApp>, replies: channel::Channel<String>) {
+    handle
+        .insert_source(replies, |event, _, app| {
+            if let ChannelEvent::Msg(reply) = event {
+                app.island_ai.busy = false;
+                if let Some(island) = app.island.as_mut() {
+                    island.answer = reply;
+                    island.wrapped = None;
+                    island.scroll = 0;
+                    island.input = Input::default();
+                    // Window focus updates can arrive just after the reply.
+                    island.replied = Some(Instant::now());
+                }
+            }
+        })
+        .expect("register Ferron AI replies");
+
+    let (tx, rx) = channel::channel();
+    thread::spawn(move || {
+        let Some(path) = socket() else { return };
+        let _ = std::fs::remove_file(&path);
+        let socket = match UnixDatagram::bind(&path) {
+            Ok(socket) => socket,
+            Err(error) => {
+                eprintln!("Ferron island shortcut unavailable: {error}");
+                return;
+            }
+        };
+        let mut buf = [0; 16];
+        while let Ok(n) = socket.recv(&mut buf) {
+            if &buf[..n] == b"toggle" && tx.send(()).is_err() {
+                return;
+            }
+        }
+    });
+    handle
+        .insert_source(rx, |event, _, app| {
+            if let ChannelEvent::Msg(()) = event {
+                app.toggle_island(None);
+            }
+        })
+        .expect("register island shortcut");
+}
+
+pub(super) struct Island {
+    pub layer: LayerSurface,
+    viewport: Option<WpViewport>,
+    frac_scale: Option<WpFractionalScaleV1>,
+    pool: Option<SlotPool>,
+    pub scale: f64,
+    pub configured: bool,
+    /// The last frame is not on screen yet.
+    pub waiting: bool,
+    focused: bool,
+    closing: bool,
+    rest: (f32, f32),
+    region: (i32, i32),
+    view: View,
+    last: Instant,
+    input: Input,
+    answer: String,
+    wrapped: Option<Vec<String>>,
+    scroll: usize,
+    ctrl: bool,
+    held: Option<(KeyEvent, Instant)>,
+    /// The window in use before the last question.
+    window: Option<u64>,
+    replied: Option<Instant>,
+    close_at: Option<Instant>,
+}
+
+/// Everything that moves.
+struct View {
+    width: Spring,
+    height: Spring,
+    caret: Option<f32>,
+    phase: f32,
+    /// Jumps on every key and fades, so the blob reacts to typing.
+    energy: f32,
+    thinking: f32,
+}
+
+impl Drop for Island {
+    fn drop(&mut self) {
+        if let Some(scale) = self.frac_scale.take() {
+            scale.destroy();
+        }
+        if let Some(viewport) = self.viewport.take() {
+            viewport.destroy();
+        }
+    }
+}
+
+impl Island {
+    fn target(&self) -> (f32, f32) {
+        if self.closing {
+            return self.rest;
+        }
+        let lines = self.wrapped.as_ref().map_or(0, Vec::len).min(MAX_LINES);
+        let answer = if lines == 0 { 0. } else { lines as f32 * LINE + 18. };
+        (OPEN_WIDTH, INPUT_HEIGHT + answer)
+    }
+
+    fn focus(&mut self, on: bool) {
+        self.focused = on;
+        self.held = None;
+        self.layer.set_keyboard_interactivity(if on {
+            KeyboardInteractivity::Exclusive
+        } else {
+            KeyboardInteractivity::None
+        });
+        self.layer.commit();
+    }
+
+    fn scroll(&mut self, lines: i32) {
+        let hidden = self.wrapped.as_ref().map_or(0, Vec::len).saturating_sub(MAX_LINES);
+        self.scroll = self.scroll.saturating_add_signed(lines as isize).min(hidden);
+    }
+
+    fn edit(&mut self, event: &KeyEvent) {
+        self.input.key(event, self.ctrl);
+        self.view.energy = 1.;
+    }
+}
+
+impl ShellApp {
+    pub(super) fn toggle_island(&mut self, output: Option<&wl_output::WlOutput>) {
+        match &self.island {
+            Some(island) if !island.closing => self.close_island(),
+            _ => self.open_island(output),
+        }
+    }
+
+    fn close_island(&mut self) {
+        if let Some(island) = self.island.as_mut() {
+            island.closing = true;
+            island.focus(false);
+        }
+    }
+
+    fn open_island(&mut self, output: Option<&wl_output::WlOutput>) {
+        let rest = match self.ai {
+            Placement::Hidden => return,
+            Placement::Island => REST,
+            // Without a resting island it slides out of the screen edge.
+            Placement::Button => (REST.0, 0.),
+        };
+        self.close_popup();
+        if let Some(island) = self.island.as_mut() {
+            island.closing = false;
+            island.close_at = None;
+            island.focus(!self.island_ai.busy);
+            return;
+        }
+        let layer = self.layer_shell.create_layer_surface(
+            &self.qh,
+            self.compositor.create_surface(&self.qh),
+            Layer::Overlay,
+            Some("ferron-island"),
+            output,
+        );
+        layer.set_anchor(Anchor::TOP);
+        layer.set_size(WIDTH as u32, HEIGHT as u32);
+        layer.set_exclusive_zone(-1);
+        let surf = layer.wl_surface();
+        let viewport = self.viewporter.as_ref().map(|v| v.get_viewport(surf, &self.qh, ()));
+        let frac_scale = self
+            .frac_mgr
+            .as_ref()
+            .map(|m| m.get_fractional_scale(surf, &self.qh, ScaleTarget::Island));
+        let scale = if viewport.is_some() {
+            self.bars.values().map(|b| b.scale).fold(1., f64::max)
+        } else {
+            1.
+        };
+        let still = |value| Spring { value, velocity: 0. };
+        let mut island = Island {
+            layer,
+            viewport,
+            frac_scale,
+            pool: None,
+            scale,
+            configured: false,
+            waiting: false,
+            focused: false,
+            closing: false,
+            rest,
+            region: (0, 0),
+            view: View {
+                width: still(rest.0),
+                height: still(rest.1),
+                caret: None,
+                phase: 0.,
+                energy: 0.,
+                thinking: 0.,
+            },
+            last: Instant::now(),
+            input: Input::default(),
+            answer: String::new(),
+            wrapped: None,
+            scroll: 0,
+            ctrl: false,
+            held: None,
+            window: None,
+            replied: None,
+            close_at: None,
+        };
+        island.focus(!self.island_ai.busy);
+        self.island = Some(island);
+    }
+
+    /// Returns whether the island used the key.
+    pub(super) fn island_key(&mut self, event: &KeyEvent) -> bool {
+        let Some(island) = self.island.as_mut().filter(|i| i.focused) else {
+            return false;
+        };
+        match event.keysym {
+            Keysym::Escape => self.close_island(),
+            Keysym::Return | Keysym::KP_Enter => self.submit_island(),
+            Keysym::Up => island.scroll(-1),
+            Keysym::Down => island.scroll(1),
+            Keysym::Page_Up => island.scroll(1 - MAX_LINES as i32),
+            Keysym::Page_Down => island.scroll(MAX_LINES as i32 - 1),
+            _ => {
+                island.edit(event);
+                island.held = Some((event.clone(), Instant::now() + Duration::from_millis(400)));
+            }
+        }
+        true
+    }
+
+    pub(super) fn island_key_released(&mut self, event: &KeyEvent) {
+        if let Some(island) = self.island.as_mut() {
+            island.held.take_if(|(held, _)| held.raw_code == event.raw_code);
+        }
+    }
+
+    pub(super) fn island_modifiers(&mut self, modifiers: Modifiers) {
+        if let Some(island) = self.island.as_mut() {
+            island.ctrl = modifiers.ctrl;
+        }
+    }
+
+    fn submit_island(&mut self) {
+        let Some(island) = self.island.as_mut() else { return };
+        let text = island.input.text.trim().to_owned();
+        if text.is_empty() || self.island_ai.busy {
+            return;
+        }
+        if matches!(text.to_ascii_lowercase().as_str(), "exit" | "quit") {
+            self.close_island();
+            return;
+        }
+        island.window = self.menu.focused_window_id;
+        island.answer.clear();
+        island.wrapped = None;
+        island.scroll = 0;
+        // Desktop commands act on the focused window, so give the keyboard back.
+        island.focus(false);
+        self.island_ai.busy = self.island_ai.tx.send(text).is_ok();
+    }
+
+    /// Returns whether the event was on the island.
+    pub(super) fn island_pointer(&mut self, event: &PointerEvent) -> bool {
+        let Some(island) = self
+            .island
+            .as_mut()
+            .filter(|i| i.layer.wl_surface() == &event.surface)
+        else {
+            return false;
+        };
+        match &event.kind {
+            PointerEventKind::Press { button: BTN_LEFT, .. }
+                if !island.closing && !self.island_ai.busy =>
+            {
+                island.close_at = None;
+                island.focus(true);
+            }
+            PointerEventKind::Axis { vertical, .. } => {
+                let lines = if vertical.value120 != 0 {
+                    vertical.value120.signum() * 2
+                } else {
+                    vertical.absolute.signum() as i32
+                };
+                if lines != 0 {
+                    island.scroll(lines);
+                }
+            }
+            _ => {}
+        }
+        true
+    }
+
+    /// Draws the next frame. The compositor paces it with frame callbacks.
+    pub(super) fn paint_island(&mut self) -> Option<Duration> {
+        let island = self.island.as_mut()?;
+        let now = Instant::now();
+        if let Some(at) = island.replied {
+            let settle = Duration::from_millis(150);
+            let elapsed = now.saturating_duration_since(at);
+            if elapsed >= settle {
+                island.replied = None;
+                let current = self.menu.focused_window_id;
+                if island.closing {
+                } else if current.is_none() || current == island.window {
+                    island.focus(true);
+                } else {
+                    // The command moved the user to another window. Stay out of the way.
+                    let reading = (island.answer.chars().count() as u64 * 45).min(9000);
+                    island.close_at = Some(now + Duration::from_millis(3000 + reading));
+                }
+            }
+        }
+        if island.close_at.is_some_and(|at| now >= at) {
+            island.close_at = None;
+            island.closing = true;
+        }
+        if let Some((event, at)) = island.held.take() {
+            if now >= at {
+                island.edit(&event);
+                island.held = Some((event, now + Duration::from_millis(32)));
+            } else {
+                island.held = Some((event, at));
+            }
+        }
+        if !island.configured || island.waiting {
+            // Frames stop while the screen is off. Keep the timers running.
+            return Some(Duration::from_millis(250));
+        }
+        if island.wrapped.is_none() {
+            let width = OPEN_WIDTH - TEXT_X - TEXT_RIGHT;
+            island.wrapped = Some(wrap(&mut self.fonts, &island.answer, width as i32));
+        }
+
+        let dt = now.saturating_duration_since(island.last).as_secs_f32().min(0.05);
+        island.last = now;
+        let busy = self.island_ai.busy;
+        let (w, h) = island.target();
+        let view = &mut island.view;
+        view.width.step(w, dt, !island.closing);
+        view.height.step(h, dt, !island.closing);
+        view.energy *= (-4. * dt).exp();
+        view.thinking += (f32::from(busy) - view.thinking) * (1. - (-6. * dt).exp());
+        view.phase += dt * (1. + 1.2 * view.energy + 2.6 * view.thinking);
+        if island.closing && view.width.settled(w) && view.height.settled(h) {
+            self.island = None;
+            return None;
+        }
+
+        let scale = island.scale.max(1.);
+        let (pw, ph) = (
+            (WIDTH as f64 * scale).round() as i32,
+            (HEIGHT as f64 * scale).round() as i32,
+        );
+        let need = (pw * ph * 4) as usize;
+        if island.pool.as_ref().is_none_or(|p| p.len() < need) {
+            island.pool = SlotPool::new(need * 2, &self.shm).ok();
+        }
+        let retry = Some(Duration::from_millis(100));
+        let Some(pool) = island.pool.as_mut() else { return retry };
+        let Ok((buffer, bytes)) = pool.create_buffer(pw, ph, pw * 4, wl_shm::Format::Argb8888)
+        else {
+            return retry;
+        };
+        // SlotPool aligns each ARGB pixel to four bytes.
+        let pixels = unsafe {
+            std::slice::from_raw_parts_mut(bytes.as_mut_ptr().cast::<u32>(), bytes.len() / 4)
+        };
+        let mut cv = Canvas::with_scale(pixels, pw, ph, scale as f32);
+        cv.clear(Color::TRANSPARENT);
+        draw(
+            &mut cv,
+            &mut self.fonts,
+            view,
+            &island.input,
+            island.wrapped.as_deref().unwrap_or_default(),
+            island.scroll,
+            island.focused,
+            busy,
+            scale as f32,
+            dt,
+        );
+
+        let surf = island.layer.wl_surface();
+        if let Some(viewport) = &island.viewport {
+            viewport.set_destination(WIDTH, HEIGHT);
+        }
+        // Clicks beside the island reach the windows below it.
+        let region = (w as i32, h as i32);
+        if island.region != region
+            && let Ok(input) = Region::new(&self.compositor)
+        {
+            input.add((WIDTH - region.0) / 2, 0, region.0, region.1);
+            surf.set_input_region(Some(input.wl_region()));
+            island.region = region;
+        }
+        surf.damage_buffer(0, 0, pw, ph);
+        if buffer.attach_to(surf).is_err() {
+            return retry;
+        }
+        surf.frame(&self.qh, surf.clone());
+        island.waiting = true;
+        island.layer.commit();
+        Some(Duration::from_millis(250))
+    }
+}
+
+fn wrap(fonts: &mut Fonts, text: &str, width: i32) -> Vec<String> {
+    let mut lines = Vec::new();
+    for paragraph in text.trim().lines() {
+        let mut line = String::new();
+        for word in paragraph.split_whitespace() {
+            let joined = if line.is_empty() { word.to_owned() } else { format!("{line} {word}") };
+            if fonts.measure(14, &joined).0 <= width {
+                line = joined;
+                continue;
+            }
+            if !line.is_empty() {
+                lines.push(std::mem::take(&mut line));
+            }
+            // Long links and words without spaces break anywhere.
+            for c in word.chars() {
+                line.push(c);
+                if fonts.measure(14, &line).0 > width && line.chars().count() > 1 {
+                    line.pop();
+                    lines.push(std::mem::replace(&mut line, c.to_string()));
+                }
+            }
+        }
+        // Keep single blank lines between paragraphs.
+        if !line.is_empty() || lines.last().is_some_and(|l| !l.is_empty()) {
+            lines.push(line);
+        }
+    }
+    lines
+}
+
+/// Returns the visible part of the input and the caret position inside it.
+fn visible<'a>(fonts: &mut Fonts, input: &'a Input, px: u16, width: i32) -> (&'a str, i32) {
+    let mut start = 0;
+    while fonts.measure(px, &input.text[start..input.cursor]).0 > width {
+        start += input.text[start..].chars().next().map_or(1, char::len_utf8);
+    }
+    let mut end = input.text.len();
+    while end > input.cursor && fonts.measure(px, &input.text[start..end]).0 > width {
+        end = input.text[..end].char_indices().next_back().map_or(0, |(i, _)| i);
+    }
+    (&input.text[start..end], fonts.measure(px, &input.text[start..input.cursor]).0)
+}
+
+fn smooth(from: f32, to: f32, value: f32) -> f32 {
+    let t = ((value - from) / (to - from)).clamp(0., 1.);
+    t * t * (3. - 2. * t)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw(
+    cv: &mut Canvas<'_>,
+    fonts: &mut Fonts,
+    view: &mut View,
+    input: &Input,
+    answer: &[String],
+    scroll: usize,
+    focused: bool,
+    busy: bool,
+    s: f32,
+    dt: f32,
+) {
+    let (w, h) = (view.width.value.max(0.), view.height.value.max(0.));
+    let center = cv.w as f32 / 2.;
+    let open = ((w - REST.0) / (OPEN_WIDTH - REST.0)).clamp(0., 1.);
+    let radius = (11. + 15. * open).min(h / 2.);
+    body(cv, center, w * s, h * s, radius * s);
+
+    let shown = smooth(0.35, 0.9, open) * smooth(25., 48., h);
+    if shown <= 0. {
+        return;
+    }
+    let left = center - w * s / 2.;
+    let right = center + w * s / 2. - TEXT_RIGHT * s;
+    let middle = INPUT_HEIGHT * s / 2.;
+    blob(cv, left + 33. * s, middle, 13. * s * (0.4 + 0.6 * shown), shown, view);
+
+    let fade = |alpha: f32| Color::rgba(255, 255, 255, (255. * alpha * shown) as u8);
+    let px = (16. * s).round().clamp(8., 256.) as u16;
+    // The text follows the blob and slides into place.
+    let x = (left + (TEXT_X + 14. * (1. - shown)) * s).round() as i32;
+    let width = (right as i32 - x).max(0);
+    let baseline = (middle + fonts.cap_height(px) / 2.).round() as i32;
+    let (text, caret) = visible(fonts, input, px, width);
+    if text.is_empty() {
+        let hint = if busy {
+            "Thinking…"
+        } else if answer.is_empty() {
+            "Ask Ferron anything…"
+        } else {
+            "Ask a follow-up…"
+        };
+        if fonts.measure(px, hint).0 <= width {
+            // Leave room for the caret.
+            fonts.draw(cv, x + (5. * s) as i32, baseline, px, fade(0.42), hint);
+        }
+    } else {
+        // The question breathes while Ferron thinks.
+        let pulse = 0.55 + 0.12 * (view.phase * 1.6).sin();
+        let alpha = 1. + (pulse - 1.) * view.thinking;
+        fonts.draw(cv, x, baseline, px, fade(alpha), text);
+    }
+    let target = caret as f32 / s;
+    let at = view.caret.map_or(target, |at| at + (target - at) * (1. - (-28. * dt).exp()));
+    view.caret = Some(at);
+    if focused {
+        let blink = 0.55 + 0.45 * (view.phase * 4.5).cos();
+        let alpha = blink.max(view.energy).min(1.);
+        cv.fill_rounded_rect(
+            Rect::new(
+                x + (at * s).round() as i32,
+                (middle - 10. * s).round() as i32,
+                (2. * s).round().max(1.) as i32,
+                (20. * s).round() as i32,
+            ),
+            s,
+            Color::rgba(140, 150, 255, (255. * alpha * shown) as u8),
+        );
+    }
+
+    let px = (14. * s).round().clamp(8., 256.) as u16;
+    for (i, line) in answer.iter().skip(scroll).take(MAX_LINES).enumerate() {
+        let bottom = INPUT_HEIGHT + (i + 1) as f32 * LINE;
+        // Lines appear as the island grows past them.
+        let alpha = smooth(bottom - 4., bottom + 10., h) * 0.92;
+        if alpha > 0. {
+            let y = ((bottom - 7. + 5. * (0.92 - alpha)) * s).round() as i32;
+            fonts.draw(cv, x, y, px, fade(alpha), line);
+        }
+    }
+    let hidden = answer.len().saturating_sub(MAX_LINES);
+    if hidden > 0 {
+        let track = MAX_LINES as f32 * LINE;
+        let size = track * MAX_LINES as f32 / answer.len() as f32;
+        let y = INPUT_HEIGHT + (track - size) * scroll as f32 / hidden as f32;
+        if y + size < h {
+            cv.fill_rounded_rect(
+                Rect::new(
+                    (right + 10. * s) as i32,
+                    (y * s) as i32,
+                    (3. * s).round() as i32,
+                    (size * s) as i32,
+                ),
+                1.5 * s,
+                fade(0.25),
+            );
+        }
+    }
+}
+
+/// Flat against the top of the screen, with fractional edges so slow movement stays smooth.
+fn body(cv: &mut Canvas<'_>, center: f32, w: f32, h: f32, r: f32) {
+    const SAMPLES: usize = 4;
+    for y in 0..(h.ceil() as i32).min(cv.h) {
+        let mut spans = [(0., 0.); SAMPLES];
+        for (i, span) in spans.iter_mut().enumerate() {
+            let sample = y as f32 + (i as f32 + 0.5) / SAMPLES as f32;
+            if sample < h {
+                let dy = (sample - (h - r)).max(0.);
+                let half = w / 2. - r + (r * r - dy * dy).max(0.).sqrt();
+                *span = (center - half, center + half);
+            }
+        }
+        let min = spans.iter().map(|s| s.0).filter(|x| *x > 0.).fold(center, f32::min);
+        let (x0, x1) = (min.floor().max(0.) as i32, (2. * center - min).ceil() as i32);
+        for x in x0..x1.min(cv.w) {
+            let cov: f32 = spans
+                .iter()
+                .map(|(a, b)| (b.min(x as f32 + 1.) - a.max(x as f32)).clamp(0., 1.))
+                .sum();
+            cv.blend_cov_f(x, y, Color::rgb(0, 0, 0), cov / SAMPLES as f32);
+        }
+    }
+}
+
+/// The listening blob: a soft shape whose outline and colors flow.
+fn blob(cv: &mut Canvas<'_>, cx: f32, cy: f32, size: f32, alpha: f32, view: &View) {
+    let t = view.phase;
+    let wobble = 0.13 + 0.10 * view.energy + 0.05 * view.thinking;
+    let size = size * (1. + 0.05 * (t * 2.3).sin() + 0.08 * view.energy);
+    let reach = size * 1.9;
+    let (cyan, violet, pink) = (
+        Color::rgb(54, 214, 255),
+        Color::rgb(106, 92, 255),
+        Color::rgb(255, 79, 163),
+    );
+    for y in (cy - reach).floor() as i32..=(cy + reach).ceil() as i32 {
+        for x in (cx - reach).floor() as i32..=(cx + reach).ceil() as i32 {
+            if x < 0 || y < 0 || x >= cv.w || y >= cv.h {
+                continue;
+            }
+            let (dx, dy) = (x as f32 + 0.5 - cx, y as f32 + 0.5 - cy);
+            let distance = dx.hypot(dy);
+            if distance > reach {
+                continue;
+            }
+            let angle = dy.atan2(dx);
+            let edge = size
+                * (1.
+                    + wobble
+                        * (0.5 * (2. * angle + t * 1.3).sin()
+                            + 0.35 * (3. * angle - t * 1.9).sin()
+                            + 0.15 * (5. * angle + t * 2.7).sin()));
+            let (u, v) = (dx / size, dy / size);
+            let flow = 0.5 + 0.5 * (u * 1.6 + v * 1.1 + t * 1.1 + (v * 2.2 - t * 0.8).sin()).sin();
+            let color = if flow < 0.5 {
+                cyan.lerp(violet, flow * 2.)
+            } else {
+                violet.lerp(pink, flow * 2. - 1.)
+            };
+            let fill = (edge - distance + 0.5).clamp(0., 1.);
+            let outside = ((distance - edge) / (reach - edge).max(1.)).clamp(0., 1.);
+            let glow = (0.34 + 0.2 * view.energy) * (1. - outside).powi(3);
+            cv.blend_cov_f(x, y, color, (fill + (1. - fill) * glow) * alpha);
+            let shine = (1. - ((u + 0.32).hypot(v + 0.38) / 0.75)).clamp(0., 1.);
+            if fill > 0. && shine > 0. {
+                cv.blend_cov_f(x, y, Color::WHITE, 0.6 * shine * shine * fill * alpha);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn typed(text: &str) -> Input {
+        let mut input = Input::default();
+        input.insert(text);
+        input
+    }
+
+    #[test]
+    fn springs_open_and_close_without_jumps() {
+        for (from, to, bouncy) in [(120., 520., true), (520., 120., false)] {
+            for dt in [1. / 144., 1. / 60., 0.05] {
+                let mut spring = Spring { value: from, velocity: 0. };
+                let mut time = 0.;
+                while !spring.settled(to) {
+                    spring.step(to, dt, bouncy);
+                    time += dt;
+                    assert!(time < 1.2, "never settled");
+                    // The overshoot has to fit the surface and never undershoot the bar's island.
+                    assert!((110.0..=WIDTH as f32).contains(&spring.value));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn editing_respects_characters_and_words() {
+        let mut input = typed("open é\n🦀 now");
+        assert_eq!(input.text, "open é🦀 now");
+        input.cursor = input.word_left();
+        input.cursor = input.left();
+        input.delete(input.left(), input.cursor);
+        assert_eq!(input.text, "open é now");
+        input.delete(input.word_left(), input.cursor);
+        assert_eq!((input.text.as_str(), input.cursor), ("open  now", 5));
+        assert!(!input.insert("\u{1b}") && !input.insert(&"x".repeat(MAX_INPUT)));
+        input.cursor = 0;
+        assert_eq!((input.left(), input.word_left()), (0, 0));
+    }
+
+    #[test]
+    fn long_text_stays_inside_the_island() {
+        let mut fonts = Fonts::new();
+        let text = format!("First words here.\n\n\n{} {}", "word ".repeat(60), "x".repeat(300));
+        let lines = wrap(&mut fonts, &text, 430);
+        assert!(lines.iter().all(|l| fonts.measure(14, l).0 <= 430));
+        assert_eq!(lines[..2], ["First words here.", ""]);
+        assert!(!lines[2].is_empty());
+        assert!(wrap(&mut fonts, " \n ", 430).is_empty());
+
+        let mut input = typed(&"héllo ".repeat(80));
+        for cursor in [input.text.len(), 0] {
+            input.cursor = cursor;
+            let (text, caret) = visible(&mut fonts, &input, 16, 400);
+            assert!(!text.is_empty() && (0..=400).contains(&caret));
+            assert!(fonts.measure(16, text).0 <= 400);
+        }
+    }
+
+    /// Set FERRON_PANEL_PREVIEW to a directory to look at the frames.
+    #[test]
+    fn draws_every_stage_of_opening() {
+        let mut fonts = Fonts::new();
+        let answer = wrap(&mut fonts, "Rust is a programming language focused on safety and speed. It prevents many memory bugs before a program ever runs.", 432);
+        let full = INPUT_HEIGHT + answer.len() as f32 * LINE + 18.;
+        for (name, w, h, text, busy) in [
+            ("1-rest", 120., 25., "", false),
+            ("2-opening", 330., 46., "", false),
+            ("3-open", 520., 58., "", false),
+            ("4-thinking", 520., 58., "What is Rust?", true),
+            ("5-answer", 520., full, "", false),
+        ] {
+            let s = 2;
+            let (pw, ph) = (WIDTH * s, HEIGHT * s);
+            let mut pixels = vec![0; (pw * ph) as usize];
+            let mut view = View {
+                width: Spring { value: w, velocity: 0. },
+                height: Spring { value: h, velocity: 0. },
+                caret: None,
+                phase: 1.7,
+                energy: 0.,
+                thinking: f32::from(busy),
+            };
+            let lines: &[String] = if name == "5-answer" { &answer } else { &[] };
+            draw(&mut Canvas::with_scale(&mut pixels, pw, ph, s as f32), &mut fonts, &mut view,
+                &typed(text), lines, 0, !busy, busy, s as f32, 0.016);
+            let alpha = |x: i32, y: i32| pixels[(y * pw + x) as usize] >> 24;
+            let (left, bottom) = ((WIDTH - w as i32) / 2 * s, h as i32 * s);
+            assert_eq!(alpha(left, 0), 255);
+            assert_eq!(alpha(left - 1, 0), 0);
+            assert_eq!(alpha(left, bottom - 1), 0);
+            assert_eq!(alpha(pw / 2, bottom - 1), 255);
+            assert_eq!(alpha(pw / 2, bottom), 0);
+            // Nothing spills past the shape.
+            assert!((0..ph).all(|y| (0..left).all(|x| alpha(x, y) == 0)));
+            let colored = pixels.iter().any(|p| (p & 0xff) > ((p >> 16) & 0xff) + 12);
+            assert_eq!(colored, name != "1-rest");
+            if let Ok(dir) = std::env::var("FERRON_PANEL_PREVIEW") {
+                image::RgbImage::from_fn(pw as u32, ph as u32 / 2, |x, y| {
+                    let [a, r, g, b] = pixels[(y * pw as u32 + x) as usize].to_be_bytes();
+                    let over = |c: u8, bg: u32| (c as u32 + bg * (255 - a as u32) / 255).min(255) as u8;
+                    image::Rgb([over(r, 92), over(g, 120), over(b, 150)])
+                })
+                .save(std::path::Path::new(&dir).join(format!("{name}.png")))
+                .unwrap();
+            }
+        }
+    }
+}

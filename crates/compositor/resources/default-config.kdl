@@ -399,6 +399,8 @@ binds {
     Super+C hotkey-overlay-title="Open Clipboard History" { spawn "ferron-shell" "--launcher" "--clipboard"; }
     Super+Shift+O hotkey-overlay-title="Recognize Text (OCR)" { spawn "ferron-ocr"; }
     Super+Alt+L hotkey-overlay-title="Lock the Screen" { spawn "ferron-shell" "--lock"; }
+    // Tap Ctrl+Alt on its own. Other Ctrl+Alt shortcuts keep working.
+    Ctrl+Alt hotkey-overlay-title="Ask Ferron AI" { release { spawn "ferron-shell" "--island"; }; }
 
     // Use spawn-sh to run a shell command. Do this if you need pipes, multiple commands, etc.
     // Note: the entire command goes as a single argument. It's passed verbatim to `sh -c`.

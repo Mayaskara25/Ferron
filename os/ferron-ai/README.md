@@ -56,7 +56,7 @@ os/ferron-ai/runtime/install.sh /path/to/ferron-action-v2-Q8_0.gguf
 The installer verifies the release and Qwen3 0.6B GGUF checksums and keeps
 existing weights. Add text GGUFs to `~/.local/share/ferron/ai/models/`.
 The filename without the extension becomes the model ID. Keep
-`ferron-action:v2.gguf` for Aether. Refresh Reasoning in Settings after changes.
+`ferron-action:v2.gguf` as a fallback. Aether uses `ferron-action:v3.gguf` when present. Refresh Reasoning in Settings after changes.
 To copy other models from a system Ollama installation, run
 `os/ferron-ai/runtime/import-ollama.sh` as your normal user before removing Ollama.
 It uses sudo to read protected blobs as the ollama user, checks their digests,
@@ -96,7 +96,11 @@ acknowledge the request because window snapshots omit those flags.
 
 In chat, “tile all windows” and “switch every window to floating mode”
 affect unminimized windows across workspaces. “Left”, “move left”, “right”
-and “move right” focus adjacent columns in the scrolling layout. These
+and “move right” focus adjacent columns in the scrolling layout. Repeat
+a direction (“left left”), say “right twice” or specify up to 32 steps
+(“move left 3 times”). Focus stops at the edge. “Open Google” launches
+Google Chrome. “My name is Jegan” and “What is my name?” use local
+session memory, cleared by “forget my name”, “forget” or exiting. These
 commands run directly through Ferron IPC. “Help me” stays local.
 
 “Scan Brave and explain” uses the selected window's Wayland identifier with
@@ -117,13 +121,36 @@ handles layout, scanning and reasoning. The model should emit `NO_ACTION`
 when no single supported function call is appropriate. Running the generator
 does not train or replace installed weights.
 
+### Local v3 conversion
+
+The following command uses the specific original 270M Q8_0 and Ferron v2
+exports checked by SHA-256 in the script. The v2 file supplies frozen tensors
+and the compatible tokenizer. All 72 attention projections are computed from
+the unadapted base and the v3 LoRA, then quantized again. This can differ from
+a full-precision Hugging Face merge. Test the output before deploying.
+
+```sh
+models="$HOME/.local/share/ferron/ai/models"
+uv run --no-project --with gguf==0.19.0 --with safetensors==0.8.0 \
+  os/ferron-ai/training/merge_local.py ~/Downloads/ferron-adapter-v3.zip \
+  "$models/functiongemma:270m.gguf" "$models/ferron-action:v2.gguf" \
+  ./ferron-action-v3-Q8_0.gguf
+```
+
+Install the tested file as `$models/ferron-action:v3.gguf`, refresh Settings
+and restart chat. To roll back, move that file outside the models directory
+and restart chat. No model output authorizes executing desktop actions.
+
 ### Ferron AI settings
 
 Open `ferron-settings --ai` on Ferron OS. To test on another distribution,
 run `scripts/update-desktop.sh --ai-preview`.
 The Dynamic Island switch there moves Ferron AI between the top bar center and
-a button beside the status icons. Both are placeholders for now. Aether is the display
-name of the tuned FunctionGemma model `ferron-action:v2`. Exact desktop
+a button beside the status icons. Tap Ctrl+Alt, or click either one, to open the
+conversation at the top of the screen. Escape or Ctrl+Alt closes it. The shell
+keeps one `ferron-ai serve` process for it, which reads and writes one JSON
+string per line. Aether is the display
+name of the tuned FunctionGemma action model. Exact desktop
 commands still take the native Rust path. Model action suggestions remain
 previews. Reasoning replies never enter the action engine.
 
