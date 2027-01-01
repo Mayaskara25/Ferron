@@ -1672,6 +1672,7 @@ version = "0.1.0"
 dependencies = [
  "ferron-ipc",
  "reqwest",
+ "roxmltree 0.21.2",
  "serde",
  "serde_json",
 ]

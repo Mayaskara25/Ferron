@@ -1,3 +1,6 @@
+#[path = "../../../os/ferron-ai/src/config.rs"]
+mod ai_config;
+mod ai;
 #[path = "../../ferron-shell/src/agent_config.rs"]
 mod agent_config;
 #[path="../../ferron-shell/src/extension.rs"]
@@ -36,6 +39,7 @@ use cpui::{App, Appearance, Color, Options, Style, Theme, Ui};
 use sidebar::Page;
 
 struct Settings {
+    ai: Option<ai::Ai>,
     about: Option<about::About>,
     general: Option<general::General>,
     sound: sound::Sound,
@@ -65,6 +69,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             about: None,
+            ai: None,
             general: None,
             page: Page::Wifi,
             sound: Default::default(),
@@ -121,6 +126,7 @@ impl App for Settings {
             if old != self.page {
                 match old {
                     Page::About => self.about = None,
+                    Page::Ai => self.ai = None,
                     Page::General => self.general = None,
                     Page::Wifi => self.wifi.leave(),
                     Page::Bluetooth => self.bluetooth.leave(),
@@ -217,6 +223,7 @@ impl Settings {
                 self.keybinds.show(ui);
             }
             Page::TopBar => self.topbar.show(ui, &mut self.market),
+            Page::Ai => self.ai.get_or_insert_with(ai::Ai::load).show(ui),
             Page::Widgets => self.widgets.show(ui, &mut self.market),
             Page::DesktopDock => {
                 self.desktop_dock.show(ui);
@@ -267,6 +274,7 @@ fn main() -> Result<(), cpui::Error> {
         Some("--keybinds" | "--keyboard-shortcuts") => Page::KeyboardShortcuts,
         Some("--desktop-dock" | "--dock") => Page::DesktopDock,
         Some("--topbar" | "--menubar") => Page::TopBar,
+        Some("--ai") if ai::visible() => Page::Ai,
         Some("--widgets" | "--plugins") => Page::Widgets,
         _ => Page::Wifi,
     };

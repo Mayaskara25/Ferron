@@ -77,7 +77,7 @@ fn infer(text: &str, state: String) -> Result<Action> {
         state.replace('<', "\\u003c").replace('>', "\\u003e"),
         text.trim()
     );
-    let body = json!({"model":"ferron-action:v2","raw":true,"stream":false,"keep_alive":"60s",
+    let body = json!({"model":crate::config::AETHER,"raw":true,"stream":false,"keep_alive":"60s",
  "prompt":TEMPLATE.replace("USER_CONTENT",&input),
  "options":{"temperature":0,"num_ctx":2048,"num_predict":48,"stop":["<end_function_call>"]}});
     let mut child = Command::new("curl")
@@ -200,7 +200,7 @@ pub fn native(d: &mut impl Desktop, text: &str) -> Result<Option<Action>> {
 
 pub fn ask(d: &mut impl Desktop, text: &str) -> Result<Value> {
     let request = propose(d, text)?;
-    Ok(json!({"status":"preview","model":"ferron-action:v2","request":request}))
+    Ok(json!({"status":"preview","model":"Aether","request":request}))
 }
 
 pub fn propose(d: &mut impl Desktop, text: &str) -> Result<Action> {

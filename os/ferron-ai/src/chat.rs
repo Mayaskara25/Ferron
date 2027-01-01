@@ -4,7 +4,7 @@ use ferron_ai::{Action, Desktop, Ferron, Mode, Result, Target, dispatch};
 use std::io::{self, BufRead, Write};
 use std::time::{Duration, Instant};
 
-const HELP: &str = "Try: Open Firefox · What apps are open? · Minimize it · Restore it · Make it fullscreen · Float this window. Ask questions directly. Type forget to clear memory or exit to leave.";
+const HELP: &str = "Try: Open Firefox · What apps are open? · Minimize it · Restore it · Make it fullscreen · Float this window. Ask questions directly or say “Search the web for Rust tutorials”. Type forget to clear memory or exit to leave.";
 const EXECUTE: Mode = Mode::Execute {
     confirmed_close: None,
 };
@@ -89,6 +89,13 @@ fn conversational(cmd: &str) -> bool {
         .split(|c: char| !c.is_alphanumeric() && c != '\'')
         .filter(|w| !w.is_empty())
         .collect();
+    // These are technical terms, even though they include command keywords.
+    if matches!(
+        cmd.trim_end_matches('?'),
+        "what is a window manager" | "what is open source" | "what is a desktop environment"
+    ) {
+        return true;
+    }
     if words.iter().any(|w| {
         matches!(
             *w,
@@ -166,6 +173,11 @@ fn conversational(cmd: &str) -> bool {
                 | "describe"
                 | "write"
                 | "summarize"
+                | "calculate"
+                | "solve"
+                | "define"
+                | "analyze"
+                | "analyse"
                 | "compare"
                 | "translate"
                 | "give"
@@ -179,6 +191,10 @@ fn conversational(cmd: &str) -> bool {
         "could you tell ",
         "can you write ",
         "please explain ",
+        "can you solve ",
+        "can you compare ",
+        "can you calculate ",
+        "help me understand ",
         "more details",
         "go on",
     ]
@@ -191,6 +207,9 @@ impl Chat {
         // Keep legacy /ask text-only. Stripping it must never turn a question into an action.
         let legacy = text == "/ask" || text.starts_with("/ask ");
         let text = if legacy { text[4..].trim() } else { text };
+        if let Some(query) = crate::search::query(text) {
+            return crate::search::search(query);
+        }
         let normalized = text
             .split_whitespace()
             .collect::<Vec<_>>()
@@ -207,8 +226,9 @@ impl Chat {
             "thanks" | "thank you" => return Ok("You're welcome!".into()),
             "what can you do" | "what can you do for me" | "what are your capabilities" | "how can you help me" | "what can you help me with" =>
                 return Ok("I can open apps, list windows, minimize or restore them, and switch between tiled, floating and fullscreen modes. Try “Open Firefox”, then “Minimize it”.".into()),
+            "what model are you using" | "which model are you using" => return crate::conversation::description(),
             "who are you" | "what is your name" | "what's your name" =>
-                return Ok("I'm Ferron, your desktop assistant.".into()),
+                return Ok("I'm Aether, Ferron's desktop assistant.".into()),
             "how do i open an app" | "how do i open apps" =>
                 return Ok("Say “Open” followed by the app name, for example “Open Firefox”.".into()),
             "cancel" | "stop" => return Ok("No action pending.".into()),
@@ -376,9 +396,10 @@ pub fn run() -> io::Result<()> {
     let mut desktop = Ferron::default();
     let mut lines = io::stdin().lock().lines();
     println!("Ferron: Hi! Desktop commands run locally. Type help for examples.");
-    if crate::conversation::configured() {
-        println!("Ferron: General questions go to your configured chat provider automatically.");
-    }
+    println!(
+        "Ferron: {}",
+        crate::conversation::description().unwrap_or_else(|e| e)
+    );
     loop {
         print!("You: ");
         io::stdout().flush()?;
@@ -395,7 +416,10 @@ pub fn run() -> io::Result<()> {
             break;
         }
         let reply = chat.turn(&mut desktop, text).unwrap_or_else(|e| e);
-        println!("Ferron: {}", reply.replace(char::is_control, " "));
+        println!(
+            "Ferron: {}",
+            reply.replace(|c: char| c.is_control() && c != '\n', " ")
+        );
     }
     Ok(())
 }
@@ -407,6 +431,9 @@ mod tests {
     fn routes_questions_without_sending_commands() {
         for q in [
             "explain rust",
+            "what is a window manager?",
+            "solve 45 + 26",
+            "can you compare rust and c?",
             "what is rust?",
             "can you explain gravity?",
             "tell me more",

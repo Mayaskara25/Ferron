@@ -1,6 +1,8 @@
 mod chat;
+mod config;
 mod conversation;
 mod preview;
+mod search;
 use ferron_ai::{Action, Desktop, Ferron, Mode, Result, dispatch};
 use serde_json::{Value, json};
 

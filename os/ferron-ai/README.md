@@ -73,7 +73,27 @@ Try "Open Firefox", "Minimize it", "Restore it", "Make it fullscreen" and
 or "exit" to leave. Chat history is not saved. Fullscreen and maximize replies
 acknowledge the request because window snapshots omit those flags.
 
+### Ferron AI settings
+
+Open `ferron-settings --ai` on Ferron OS. To test on another distribution,
+build the Settings crate with `--features ai-preview`. Aether is the display
+name of the tuned FunctionGemma model `ferron-action:v2`. Exact desktop
+commands still take the native Rust path. Model action suggestions remain
+previews. Reasoning replies never enter the action engine.
+
+Select a downloaded Ollama model under Reasoning, or choose Custom API
+and enter a complete Chat Completions URL and model ID. Refresh scans the
+local Ollama server using curl. API keys are saved using secret-tool and
+Secret Service, scoped to the endpoint. Use HTTPS except on loopback.
+Save changes to apply on the next question. Provider changes clear chat
+history. Ask “Which model are you using?” to check the selected route.
+
 ### Optional conversational API
+
+Saved preferences in `$XDG_CONFIG_HOME/ferron/ai.json` (normally
+`~/.config/ferron/ai.json`) take precedence over the environment.
+The following instructions apply when no saved preferences exist.
+
 
 Setting both variables below automatically routes recognized general questions to the OpenAI-compatible
 Chat Completions endpoint. No prefix is required. Unset FERRON_CHAT_URL to disable it.
@@ -96,3 +116,19 @@ ferron-ai chat
 Use a private key file (mode 600). Omit FERRON_CHAT_KEY_FILE for an
 unauthenticated local server. HTTP is allowed only on loopback. The key
 file contains plaintext. Only use a trusted URL belonging to that key's provider.
+
+### Offline answers and web search
+
+Without a configured chat provider, general questions use local Ollama
+(default `qwen3:0.6b` at 127.0.0.1:11434, one minute keep-alive). Try
+“Explain what Rust is”. Install the model with `ollama pull qwen3:0.6b` if needed.
+A local answer does not use a live web search.
+
+“Search the web for Rust programming language”, “search …” and “look up …”
+send the query to Bing RSS, without your chat history. Use explicit web
+queries only and avoid private search terms. To use your own SearXNG
+instance instead, set `FERRON_SEARXNG_URL` to the full JSON-enabled search
+endpoint, e.g. `http://127.0.0.1:8080/search`. No fallback to Bing occurs
+when this variable is set. Set `FERRON_SEARCH_SUMMARY=1` for an optional
+local summary. Results are untrusted snippets with source links, not
+instructions. Verify answers against the linked pages.

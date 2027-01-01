@@ -4,6 +4,7 @@ pub const WIDTH: i32 = 212;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Page {
+    Ai,
     Users,
     Credentials,
     Appearance,
@@ -33,6 +34,7 @@ const PAGES: &[(Page, &str, IconName, u32)] = &[
     (Page::About, "About", IconName::Info, 0x3478f6),
     (Page::Users, "Users & Accounts", IconName::User, 0x858991),
     (Page::Credentials, "Passwords", IconName::Lock, 0x3478f6),
+    (Page::Ai, "Ferron AI", IconName::Cpu, 0x7765dc),
     (Page::Appearance, "Appearance", IconName::Palette, 0x555abb),
     (
         Page::DesktopDock,
@@ -76,6 +78,7 @@ fn matches_search(page: Page, label: &str, query: &str) -> bool {
     }
 
     let aliases: &[&str] = match page {
+        Page::Ai => &["aether", "reasoning", "ollama", "api", "models"],
         Page::Users => &[
             "user",
             "account",
@@ -207,6 +210,7 @@ pub fn show(ui: &mut Ui<'_>, page: &mut Page, search: &mut String) {
                 let mut found = false;
 
                 for &(id, label, icon, color) in PAGES {
+                    if id == Page::Ai && !crate::ai::visible() { continue; }
                     if !matches_search(id, label, &query) {
                         continue;
                     }

@@ -3,21 +3,87 @@ use reqwest::{Url, blocking::Client, redirect::Policy};
 use serde_json::{Value, json};
 use std::{env, fs, os::unix::fs::PermissionsExt, path::PathBuf, time::Duration};
 
-pub fn configured() -> bool {
-    ["FERRON_CHAT_URL", "FERRON_CHAT_MODEL"]
-        .iter()
-        .all(|k| env::var(k).is_ok_and(|v| !v.trim().is_empty()))
+use crate::config::{self, Config};
+
+fn current() -> Result<(Config, bool), String> {
+    if let Some(cfg) =
+        config::read().map_err(|_| "Cannot read AI preferences. Check Ferron Settings.")?
+    {
+        return Ok((cfg, false));
+    }
+    let endpoint = env::var("FERRON_CHAT_URL").unwrap_or_default();
+    let model = env::var("FERRON_CHAT_MODEL").unwrap_or_default();
+    let custom = !endpoint.trim().is_empty() && !model.trim().is_empty();
+    Ok((
+        Config {
+            custom,
+            endpoint,
+            model,
+            ..Default::default()
+        },
+        true,
+    ))
+}
+
+pub fn description() -> Result<String, String> {
+    let (cfg, _) = current()?;
+    let reasoning = if cfg.custom {
+        format!("{} via Custom API", cfg.model)
+    } else {
+        format!("{} locally", cfg.local)
+    };
+    Ok(format!(
+        "Aether handles desktop commands locally. Questions use {reasoning}."
+    ))
+}
+
+pub fn local(messages: Value) -> Result<String, String> {
+    local_model(&current()?.0.local, messages)
+}
+
+fn local_model(model: &str, messages: Value) -> Result<String, String> {
+    let client = Client::builder()
+        .no_proxy()
+        .redirect(Policy::none())
+        .timeout(Duration::from_secs(30))
+        .build()
+        .map_err(|_| "Cannot initialize local chat.")?;
+    let response=client.post("http://127.0.0.1:11434/api/chat")
+        .json(&json!({"model":model,"think":false,"stream":false,"keep_alive":"60s","messages":messages,"options":{"temperature":0.2,"num_ctx":2048,"num_predict":180}}))
+        .send().map_err(|_|"I couldn't reach local Ollama. Desktop commands still work.")?;
+    if !response.status().is_success() {
+        return Err(format!(
+            "Local chat returned {}. Check that {model} is installed.",
+            response.status()
+        ));
+    }
+    let body: Value = response.json().map_err(|_| "Invalid local response.")?;
+    body["message"]["content"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .ok_or_else(|| "The local model returned no text.".into())
 }
 
 #[derive(Default)]
 pub struct Conversation {
+    provider: Option<(Config, bool)>,
     history: Vec<(String, String)>,
 }
 
 impl Conversation {
+    fn select(&mut self, cfg: &Config, legacy: bool) {
+        let next = (cfg.clone(), legacy);
+        if self.provider.as_ref() != Some(&next) {
+            self.history.clear();
+            self.provider = Some(next);
+        }
+    }
+
     fn payload(&self, model: &str, question: &str) -> Value {
         let mut messages = vec![
-            json!({"role":"system","content":"You are Ferron's conversation assistant. Answer clearly and concisely. You cannot see or control the computer. Never claim you performed an action."}),
+            json!({"role":"system","content":"You are Ferron's Linux desktop assistant. Prefer software meanings for ambiguous terms, such as Rust the programming language, unless the user gives another context. Answer in two concise sentences. You cannot see or control the computer. Never claim you performed an action."}),
         ];
         for (user, answer) in &self.history {
             messages.push(json!({"role":"user","content":user}));
@@ -31,12 +97,25 @@ impl Conversation {
         if question.is_empty() || question.len() > 8000 {
             return Err("Please keep your question under 8,000 bytes.".into());
         }
-        if !configured() {
-            return Ok("I can help with Ferron and desktop commands offline. I need a connected chat provider for that question.".into());
+        let (cfg, legacy) = current()?;
+        self.select(&cfg, legacy);
+        let answer = if cfg.custom {
+            self.remote(question, &cfg, legacy)?
+        } else {
+            local_model(
+                &cfg.local,
+                self.payload(&cfg.local, question)["messages"].take(),
+            )?
+        };
+        self.history.push((question.into(), answer.clone()));
+        if self.history.len() > 4 {
+            self.history.remove(0);
         }
-        let endpoint = env::var("FERRON_CHAT_URL").map_err(|_| "Missing chat URL.")?;
-        let model = env::var("FERRON_CHAT_MODEL").map_err(|_| "Missing chat model.")?;
-        let url = Url::parse(&endpoint).map_err(|_| "Invalid FERRON_CHAT_URL.")?;
+        Ok(answer)
+    }
+
+    fn remote(&self, question: &str, cfg: &Config, legacy: bool) -> Result<String, String> {
+        let url = Url::parse(&cfg.endpoint).map_err(|_| "Invalid chat URL.")?;
         if url.scheme() != "https"
             && !(url.scheme() == "http"
                 && matches!(url.host_str(), Some("127.0.0.1" | "[::1]" | "localhost")))
@@ -48,8 +127,28 @@ impl Conversation {
             .redirect(Policy::none())
             .build()
             .map_err(|_| "Could not initialize chat.")?;
-        let mut request = client.post(url).json(&self.payload(&model, question));
-        if let Some(path) = env::var_os("FERRON_CHAT_KEY_FILE") {
+        let mut request = client.post(url).json(&self.payload(&cfg.model, question));
+        if cfg.has_key && !legacy {
+            let output = std::process::Command::new("timeout")
+                .args([
+                    "15",
+                    "secret-tool",
+                    "lookup",
+                    "application",
+                    "ferron-ai",
+                    "endpoint",
+                    &cfg.endpoint,
+                ])
+                .output()
+                .map_err(|_| "Cannot access Passwords.")?;
+            let key = std::str::from_utf8(&output.stdout)
+                .unwrap_or_default()
+                .trim();
+            if !output.status.success() || key.is_empty() {
+                return Err("Unlock Passwords or save your API key again.".into());
+            }
+            request = request.bearer_auth(key);
+        } else if let Some(path) = env::var_os("FERRON_CHAT_KEY_FILE").filter(|_| legacy) {
             let file = fs::File::open(PathBuf::from(path))
                 .map_err(|_| "Cannot open FERRON_CHAT_KEY_FILE.")?;
             let meta = file.metadata().map_err(|_| "Cannot check key file.")?;
@@ -71,10 +170,6 @@ impl Conversation {
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .ok_or("The provider returned no text.")?;
-        self.history.push((question.into(), answer.into()));
-        if self.history.len() > 4 {
-            self.history.remove(0);
-        }
         Ok(answer.into())
     }
 }
@@ -83,8 +178,21 @@ impl Conversation {
 mod tests {
     use super::*;
     #[test]
+    fn switching_provider_clears_history() {
+        let mut chat = Conversation::default();
+        let mut cfg = Config::default();
+        chat.select(&cfg, false);
+        chat.history.push(("private".into(), "answer".into()));
+        chat.select(&cfg, false);
+        assert_eq!(chat.history.len(), 1);
+        cfg.custom = true;
+        chat.select(&cfg, false);
+        assert!(chat.history.is_empty());
+    }
+    #[test]
     fn only_text_messages() {
         let chat = Conversation {
+            provider: None,
             history: vec![("Hi".into(), "Hello".into())],
         };
         let payload = chat.payload("test", "Why?");
