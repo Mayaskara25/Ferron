@@ -467,6 +467,21 @@ pub struct DndData<W: LayoutElement> {
     pointer_pos_within_output: Point<f64, Logical>,
     /// Ongoing DnD hold to activate something.
     hold: Option<DndHold<W>>,
+    /// Edge-hold state for discrete workspace switching outside the overview.
+    edge_switch: Option<DndEdgeSwitch>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DndEdgeDirection {
+    Up,
+    Down,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct DndEdgeSwitch {
+    direction: DndEdgeDirection,
+    started_at: Duration,
+    switched_at: Option<Duration>,
 }
 
 #[derive(Debug)]
@@ -2848,11 +2863,16 @@ impl<W: LayoutElement> Layout<W> {
         }
 
         let is_overview_open = self.overview_open;
+        let edge_switch_config = self.options.gestures.dnd_edge_workspace_switch;
+        let now = self.clock.now_unadjusted();
 
         // Scroll the view if needed.
         if let Some((output, pos_within_output, is_scrolling)) = dnd_scroll {
+            let mut scrolled = false;
+            let mut working_area = None;
+
             if let Some(mon) = self.monitor_for_output_mut(&output) {
-                let mut scrolled = false;
+                working_area = Some(mon.working_area());
 
                 let zoom = mon.overview_zoom();
                 scrolled |= mon.dnd_scroll_gesture_scroll(pos_within_output, 1. / zoom);
@@ -2868,13 +2888,82 @@ impl<W: LayoutElement> Layout<W> {
                             ws.dnd_scroll_gesture_scroll(pos_within_output - ws_pos, 1. / zoom);
                     }
                 }
+            }
 
+            // Outside the overview, switch workspaces discretely when dragging to the top or
+            // bottom edge (including over layer-shell bars and docks).
+            if let Some(working_area) = working_area.filter(|_| is_dnd && !is_overview_open && !scrolled) {
+                let trigger_height = edge_switch_config
+                    .trigger_height
+                    .clamp(0., working_area.size.h / 2.);
+                let direction = if trigger_height < 0.01 {
+                    None
+                } else {
+                    let y = pos_within_output.y - working_area.loc.y;
+                    let height = working_area.size.h;
+                    if y < trigger_height {
+                        Some(DndEdgeDirection::Up)
+                    } else if height - y < trigger_height {
+                        Some(DndEdgeDirection::Down)
+                    } else {
+                        None
+                    }
+                };
+
+                if let Some(direction) = direction {
+                    let should_switch = {
+                        let dnd = self.dnd.as_mut().unwrap();
+                        let state = match &mut dnd.edge_switch {
+                            Some(state) if state.direction == direction => state,
+                            slot => slot.insert(DndEdgeSwitch {
+                                direction,
+                                started_at: now,
+                                switched_at: None,
+                            }),
+                        };
+                        let initial_delay =
+                            Duration::from_millis(u64::from(edge_switch_config.delay_ms.max(250)));
+                        let repeat_delay = Duration::from_millis(650);
+                        let ready = match state.switched_at {
+                            None => now.saturating_sub(state.started_at) >= initial_delay,
+                            Some(prev) => now.saturating_sub(prev) >= repeat_delay,
+                        };
+                        if ready {
+                            state.switched_at = Some(now);
+                        }
+                        ready
+                    };
+
+                    if should_switch {
+                        if let Some(mon) = self.monitor_for_output_mut(&output) {
+                            match direction {
+                                DndEdgeDirection::Up if mon.active_workspace_idx > 0 => {
+                                    mon.switch_workspace_up();
+                                }
+                                DndEdgeDirection::Down
+                                    if mon.active_workspace_idx + 1 < mon.workspaces.len() =>
+                                {
+                                    mon.switch_workspace_down();
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
+
+                    scrolled = true;
+                } else if let Some(dnd) = &mut self.dnd {
+                    dnd.edge_switch = None;
+                }
+            }
+
+            if working_area.is_some() {
                 if scrolled {
                     // Don't trigger DnD hold while scrolling.
                     if let Some(dnd) = &mut self.dnd {
                         dnd.hold = None;
                     }
                 } else if is_dnd {
+                    let mon = self.monitor_for_output(&output).unwrap();
                     let target = mon
                         .window_under(pos_within_output)
                         .map(|(win, _)| DndHoldTarget::Window(win.id().clone()))
@@ -4652,11 +4741,17 @@ impl<W: LayoutElement> Layout<W> {
 
     pub fn dnd_update(&mut self, output: Output, pointer_pos_within_output: Point<f64, Logical>) {
         let begin_gesture = self.dnd.is_none();
+        let edge_switch = self
+            .dnd
+            .as_ref()
+            .filter(|dnd| dnd.output == output)
+            .and_then(|dnd| dnd.edge_switch);
 
         self.dnd = Some(DndData {
             output,
             pointer_pos_within_output,
             hold: None,
+            edge_switch,
         });
 
         if begin_gesture {

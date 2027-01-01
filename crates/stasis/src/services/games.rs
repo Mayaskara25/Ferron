@@ -626,22 +626,36 @@ pub async fn run_games(
     let mut refreshed_at: Option<Instant> = None;
     let mut last: Option<(u64, GamesInfo)> = None;
     let mut last_window_ids = Vec::new();
-    let mut ticker = tokio::time::interval(Duration::from_secs(1));
+    let mut ticker = tokio::time::interval(Duration::from_secs(3));
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
         if *shutdown.borrow() {
             return;
         }
-        let force_refresh = tokio::select! {
-            changed = shutdown.changed() => {
-                if changed.is_err() || *shutdown.borrow() { return; }
-                continue;
+        let monitoring = rules_rx.borrow().monitor_games;
+        let force_refresh = if !monitoring && last.is_some() {
+            tokio::select! {
+                changed = shutdown.changed() => {
+                    if changed.is_err() || *shutdown.borrow() { return; }
+                    continue;
+                }
+                changed = rules_rx.changed() => {
+                    if changed.is_err() { return; }
+                    true
+                }
             }
-            changed = rules_rx.changed() => {
-                if changed.is_err() { return; }
-                true
+        } else {
+            tokio::select! {
+                changed = shutdown.changed() => {
+                    if changed.is_err() || *shutdown.borrow() { return; }
+                    continue;
+                }
+                changed = rules_rx.changed() => {
+                    if changed.is_err() { return; }
+                    true
+                }
+                _ = ticker.tick() => false,
             }
-            _ = ticker.tick() => false,
         };
         let rules = rules_rx.borrow().clone();
         let mut info = GamesInfo {

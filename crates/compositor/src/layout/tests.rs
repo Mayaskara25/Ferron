@@ -4147,3 +4147,57 @@ fn minimize_restore_and_close() {
     layout.remove_window(&2, Transaction::new()).unwrap();
     assert!(!layout.has_window(&2));
 }
+
+#[test]
+fn dnd_edge_switches_workspaces_outside_overview() {
+    let mut layout = check_ops([
+        Op::AddOutput(1),
+        Op::AddWindow {
+            params: TestWindowParams::new(1),
+        },
+        Op::FocusWorkspaceDown,
+        Op::AddWindow {
+            params: TestWindowParams::new(2),
+        },
+    ]);
+    let output = layout.outputs().next().unwrap().clone();
+    let active_ws = |layout: &Layout<TestWindow>| {
+        layout.monitor_for_output(&output).unwrap().active_workspace_idx
+    };
+    assert_eq!(active_ws(&layout), 1);
+
+    // Start dragging near the top edge (simulating dragging onto a top bar / y = 0).
+    let now = layout.clock.now_unadjusted();
+    layout.dnd_update(output.clone(), Point::from((400., 0.)));
+    layout.advance_animations();
+    assert_eq!(active_ws(&layout), 1);
+
+    // Small movement inside the edge zone must not reset the dwell timer.
+    layout.clock.set_unadjusted(now + Duration::from_millis(150));
+    layout.dnd_update(output.clone(), Point::from((405., 10.)));
+    layout.advance_animations();
+    assert_eq!(active_ws(&layout), 1);
+
+    // Once the initial dwell delay elapses, switch up from workspace 2 to workspace 1.
+    layout.clock.set_unadjusted(now + Duration::from_millis(260));
+    layout.advance_animations();
+    assert_eq!(active_ws(&layout), 0);
+
+    // Moving back into the middle clears edge-switch state.
+    layout.dnd_update(output.clone(), Point::from((400., 360.)));
+    layout.advance_animations();
+    assert_eq!(active_ws(&layout), 0);
+
+    // Dragging to the bottom edge switches back down after the dwell delay.
+    let now = layout.clock.now_unadjusted();
+    layout.dnd_update(output.clone(), Point::from((400., 719.)));
+    layout.advance_animations();
+    assert_eq!(active_ws(&layout), 0);
+
+    layout.clock.set_unadjusted(now + Duration::from_millis(260));
+    layout.advance_animations();
+    assert_eq!(active_ws(&layout), 1);
+
+    layout.dnd_end();
+    layout.verify_invariants();
+}

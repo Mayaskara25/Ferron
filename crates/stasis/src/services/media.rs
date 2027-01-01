@@ -32,7 +32,7 @@ pub async fn run_media(tx: mpsc::Sender<ManagerMsg>, mut rules_rx: watch::Receiv
         initial.media_blacklist.clone(),
         initial.suspend_inhibit_media.clone(),
     )
-    .with_poll_interval_ms(500);
+    .with_poll_interval_ms(2000);
 
     eventline::info!(
         "media: started (monitor_media={}, ignore_remote_media={}, blacklist_len={}, suspend_media_len={}, backend={}) [native-audio-stream-state]",
@@ -57,10 +57,42 @@ pub async fn run_media(tx: mpsc::Sender<ManagerMsg>, mut rules_rx: watch::Receiv
         seed_idle(&tx).await;
     }
 
-    let sleep_ms = 250u64;
+    let sleep_ms = 2000u64;
     let mut last_enabled = initial.monitor_media;
 
     loop {
+        let enabled = rules_rx.borrow().monitor_media;
+        if !enabled {
+            if rules_rx.changed().await.is_err() {
+                return;
+            }
+            let rules = rules_rx.borrow().clone();
+            let MediaRules { epoch, monitor_media, ignore_remote_media, media_blacklist, suspend_inhibit_media } = rules;
+            if epoch != last_epoch {
+                last_epoch = epoch;
+            }
+            svc.reconfigure(
+                ignore_remote_media,
+                media_blacklist,
+                suspend_inhibit_media,
+            );
+            if monitor_media != last_enabled {
+                last_enabled = monitor_media;
+                if monitor_media {
+                    svc.force_emit_next();
+                    let now_ms = crate::core::utils::now_ms();
+                    if let Some(evs) = svc.poll(now_ms).await {
+                        for ev in evs {
+                            if tx.send(ManagerMsg::Event(ev)).await.is_err() {
+                                return;
+                            }
+                        }
+                    }
+                }
+            }
+            continue;
+        }
+
         tokio::select! {
             changed = rules_rx.changed() => {
                 if changed.is_err() {

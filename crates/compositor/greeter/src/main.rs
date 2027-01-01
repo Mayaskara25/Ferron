@@ -135,7 +135,7 @@ fn main() {
     hint.set_ellipsize(gtk::pango::EllipsizeMode::End);
     login.add(&hint);
     let selected = desktop::Selection::default();
-    let picker = gtk::MenuButton::new();
+    let picker = gtk::Button::new();
     picker.set_halign(Align::Start);
     picker.set_valign(Align::End);
     picker.set_margin_start(18);
@@ -151,15 +151,23 @@ fn main() {
     row.add(&display);
     row.add(&arrow);
     picker.add(&row);
-    let pop = gtk::Popover::new(Some(&picker));
-    pop.set_position(gtk::PositionType::Top);
-    let list = gtk::Box::new(Orientation::Vertical, 4);
+    // Use an in-overlay menu instead of gtk::Popover so the session picker works
+    // reliably under single-window kiosk compositors like cage on Wayland.
+    let session_menu = gtk::Box::new(Orientation::Vertical, 4);
+    session_menu.set_widget_name("session-menu");
+    session_menu.set_halign(Align::Start);
+    session_menu.set_valign(Align::End);
+    session_menu.set_margin_start(18);
+    session_menu.set_margin_bottom(62);
+    session_menu.set_no_show_all(true);
     for desktop in desktop::Desktop::installed() {
         let option = gtk::Button::with_label(&desktop.name);
         let selection = selected.clone();
         let label = display.clone();
         let logo = logo.clone();
-        let menu = pop.downgrade();
+        let menu = session_menu.clone();
+        let focus_field = field.clone();
+        let focus_sign_in = sign_in.clone();
         option.connect_clicked(move |_| {
             label.set_text(&desktop.name);
             let svg = if desktop.id == "ferron" {
@@ -169,18 +177,37 @@ fn main() {
             };
             logo.set_from_pixbuf(Some(&raster_icon(svg, 18)));
             *selection.lock().unwrap() = desktop.clone();
-            if let Some(menu) = menu.upgrade() {
-                menu.popdown();
+            menu.hide();
+            if gtk::prelude::WidgetExt::is_visible(&focus_field) {
+                focus_field.grab_focus();
+            } else if focus_sign_in.is_visible() {
+                focus_sign_in.grab_focus();
             }
         });
-        list.add(&option);
+        option.show();
+        session_menu.add(&option);
     }
-    pop.add(&list);
-    list.show_all();
-    picker.set_popover(Some(&pop));
+    let menu_toggle = session_menu.clone();
+    picker.connect_clicked(move |_| {
+        menu_toggle.set_visible(!menu_toggle.is_visible());
+    });
     overlay.add_overlay(&picker);
-    let focus = field.clone();
-    pop.connect_closed(move |_| focus.grab_focus());
+    overlay.add_overlay(&session_menu);
+    let menu_esc = session_menu.clone();
+    let esc_field = field.clone();
+    let esc_sign_in = sign_in.clone();
+    win.connect_key_press_event(move |_, event| {
+        if event.keyval() == gdk::keys::constants::Escape && menu_esc.is_visible() {
+            menu_esc.hide();
+            if gtk::prelude::WidgetExt::is_visible(&esc_field) {
+                esc_field.grab_focus();
+            } else if esc_sign_in.is_visible() {
+                esc_sign_in.grab_focus();
+            }
+            return glib::Propagation::Stop;
+        }
+        glib::Propagation::Proceed
+    });
     let actions = gtk::Box::new(Orientation::Horizontal, 8);
     actions.set_halign(Align::End);
     actions.set_valign(Align::End);

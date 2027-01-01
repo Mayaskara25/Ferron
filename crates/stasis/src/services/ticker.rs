@@ -11,7 +11,7 @@ pub async fn run_ticker(tx: Sender<ManagerMsg>) {
     eventline::info!("ticker started");
 
     loop {
-        sleep(Duration::from_millis(200)).await;
+        sleep(Duration::from_secs(1)).await;
 
         let now_ms = now_ms();
         // If the daemon is gone, stop.

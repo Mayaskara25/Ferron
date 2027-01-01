@@ -33,16 +33,41 @@ pub async fn run_app_inhibit(
     let mut last_epoch = initial.epoch;
 
     let mut svc =
-        AppInhibitService::new(&initial.apps, &initial.suspend_apps).with_poll_interval_ms(1000);
+        AppInhibitService::new(&initial.apps, &initial.suspend_apps).with_poll_interval_ms(2000);
 
     eventline::info!("app_inhibit: started (backend={})", svc.backend_name());
 
     // Ensure we emit once immediately (and log 0->N if N!=0).
     svc.force_emit_next();
 
-    let sleep_ms = 250u64;
+    let sleep_ms = 2000u64;
 
     loop {
+        let has_rules = {
+            let r = rules_rx.borrow();
+            !r.apps.is_empty() || !r.suspend_apps.is_empty()
+        };
+        if !has_rules {
+            if rules_rx.changed().await.is_err() {
+                return;
+            }
+            let rules = rules_rx.borrow().clone();
+            if rules.epoch != last_epoch {
+                last_epoch = rules.epoch;
+                svc.force_emit_next();
+            }
+            svc.reconfigure(&rules.apps, &rules.suspend_apps);
+            let now_ms = crate::core::utils::now_ms();
+            if let Some(events) = svc.poll_async(now_ms).await {
+                for ev in events {
+                    if tx.send(ManagerMsg::Event(ev)).await.is_err() {
+                        return;
+                    }
+                }
+            }
+            continue;
+        }
+
         tokio::select! {
             changed = rules_rx.changed() => {
                 if changed.is_err() {

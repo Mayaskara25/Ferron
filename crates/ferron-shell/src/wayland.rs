@@ -1202,19 +1202,10 @@ impl ShellApp {
         let surf = popup.layer.wl_surface();
         if popup.kind == PopupKind::Center {
             if let Ok(region) = Region::new(&self.compositor) {
-                region.add(
-                    0,
-                    0,
-                    popup.w,
-                    if self.center.scrollable() {
-                        popup.h
-                    } else {
-                        50
-                    },
-                );
-                for r in &blur_rects {
-                    region.add(r.x, r.y, r.w, r.h);
-                }
+                // Keep the full drawer interactive so moving the pointer toward
+                // bottom actions ("Add Widgets…") cannot fall through to windows
+                // behind the drawer and trigger focus-change dismissal.
+                region.add(0, 0, popup.w, popup.h);
                 surf.set_input_region(Some(region.wl_region()));
             }
         }

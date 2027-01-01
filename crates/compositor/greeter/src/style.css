@@ -13,7 +13,7 @@ entry placeholder, entry image { color: rgba(255,255,255,.94); }
 button:hover, button:focus { background-color: rgba(255,255,255,.22); }
 #account { background: transparent; border: none; padding: 0; }
 #account label { font-size: 16px; font-weight: 600; }
-popover { background-color: rgba(22,26,35,.96); border: 1px solid rgba(255,255,255,.18); border-radius: 16px; padding: 8px; }
-popover button { min-width: 120px; background: transparent; border: none; border-radius: 10px; }
-popover button:hover, popover button:focus { background: rgba(255,255,255,.18); }
+#session-menu { background-color: rgba(22,26,35,.96); border: 1px solid rgba(255,255,255,.18); border-radius: 16px; padding: 8px; }
+#session-menu button { min-width: 140px; background: transparent; border: none; border-radius: 10px; }
+#session-menu button:hover, #session-menu button:focus { background: rgba(255,255,255,.18); }
 button {min-height: 34px;}
