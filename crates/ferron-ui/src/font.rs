@@ -16,11 +16,25 @@ pub struct Glyph {
     pub cov: Vec<u8>,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Face {
+    #[default]
+    Regular,
+    Bold,
+    Mono,
+}
+
+impl From<bool> for Face {
+    fn from(bold: bool) -> Self {
+        if bold { Self::Bold } else { Self::Regular }
+    }
+}
+
 pub struct Fonts {
     regular_data: Option<FontRef<'static>>,
     bold_data: Option<FontRef<'static>>,
     scale_ctx: ScaleContext,
-    cache: HashMap<(bool, u16, char), Option<Glyph>>,
+    cache: HashMap<(Face, u16, char), Option<Glyph>>,
 }
 
 impl Default for Fonts {
@@ -54,22 +68,28 @@ impl Fonts {
         }
     }
 
-    fn face(&self, bold: bool) -> Option<FontRef<'static>> {
-        if bold {
-            self.bold_data.or(self.regular_data)
-        } else {
-            self.regular_data
+    fn face(&self, face: Face) -> Option<FontRef<'static>> {
+        // Only a few surfaces show code, so the font is loaded on first use.
+        static MONO: std::sync::OnceLock<Option<FontRef<'static>>> = std::sync::OnceLock::new();
+        match face {
+            Face::Regular => self.regular_data,
+            Face::Bold => self.bold_data.or(self.regular_data),
+            Face::Mono => MONO
+                .get_or_init(|| {
+                    ["monospace", "DejaVu Sans Mono"].into_iter().find_map(load_valid_font)
+                })
+                .or(self.regular_data),
         }
     }
 
     pub fn has_font(&self) -> bool {
-        self.face(false).is_some()
+        self.face(Face::Regular).is_some()
     }
 
-    fn glyph(&mut self, bold: bool, px: u16, ch: char) -> Option<&Glyph> {
-        let key = (bold, px, ch);
+    fn glyph(&mut self, face: Face, px: u16, ch: char) -> Option<&Glyph> {
+        let key = (face, px, ch);
         if !self.cache.contains_key(&key) {
-            let g = self.rasterize(bold, px, ch);
+            let g = self.rasterize(face, px, ch);
             // Titles and search queries can introduce new characters indefinitely.
             if self.cache.len() >= 2048 {
                 self.cache.clear();
@@ -79,14 +99,25 @@ impl Fonts {
         self.cache.get(&key).and_then(|g| g.as_ref())
     }
 
-    fn rasterize(&mut self, bold: bool, px: u16, ch: char) -> Option<Glyph> {
-        let font = self.face(bold)?;
-        let gid = font.charmap().map(ch);
-        let adv = font.glyph_metrics(&[]).scale(px as f32).advance_width(gid);
+    fn rasterize(&mut self, face: Face, px: u16, ch: char) -> Option<Glyph> {
+        let mut font = self.face(face)?;
+        let mut gid = font.charmap().map(ch);
+        if gid == 0 && face == Face::Mono {
+            font = self.face(Face::Regular)?;
+            gid = font.charmap().map(ch);
+        }
+        // Fontconfig can select the same variable font file for both faces.
+        let coords = if face == Face::Bold {
+            font.variations().normalized_coords([("wght", 700.0)]).collect::<Vec<_>>()
+        } else {
+            Vec::new()
+        };
+        let adv = font.glyph_metrics(&coords).scale(px as f32).advance_width(gid);
 
         let mut scaler = self
             .scale_ctx
             .builder(font)
+            .normalized_coords(&coords)
             .size(px as f32)
             .hint(true)
             .build();
@@ -142,17 +173,18 @@ impl Fonts {
     }
 
     pub fn measure(&mut self, px: u16, text: &str) -> (i32, i32) {
-        self.measure_styled(false, px, text)
+        self.measure_styled(Face::Regular, px, text)
     }
 
-    pub fn measure_styled(&mut self, bold: bool, px: u16, text: &str) -> (i32, i32) {
-        let Some(font) = self.face(bold) else {
+    pub fn measure_styled(&mut self, face: impl Into<Face>, px: u16, text: &str) -> (i32, i32) {
+        let face = face.into();
+        let Some(font) = self.face(face) else {
             return (0, px as i32);
         };
         let metrics = font.metrics(&[]).scale(px as f32);
         let mut width = 0.0f32;
         for ch in text.chars() {
-            if let Some(g) = self.glyph(bold, px, ch) {
+            if let Some(g) = self.glyph(face, px, ch) {
                 width += g.adv;
             }
         }
@@ -163,7 +195,7 @@ impl Fonts {
     }
 
     pub fn cap_height(&self, px: u16) -> f32 {
-        self.face(false)
+        self.face(Face::Regular)
             .map(|f| {
                 let m = f.metrics(&[]).scale(px as f32);
                 if m.cap_height > 0.0 {
@@ -184,7 +216,7 @@ impl Fonts {
         color: Color,
         text: &str,
     ) {
-        self.draw_styled(cv, x, baseline_y, false, px, color, text);
+        self.draw_styled(cv, x, baseline_y, Face::Regular, px, color, text);
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -193,14 +225,15 @@ impl Fonts {
         cv: &mut Canvas<'_>,
         x: i32,
         baseline_y: i32,
-        bold: bool,
+        face: impl Into<Face>,
         px: u16,
         color: Color,
         text: &str,
     ) {
+        let face = face.into();
         let mut pen_x = x as f32;
         for ch in text.chars() {
-            let Some(g) = self.glyph(bold, px, ch) else {
+            let Some(g) = self.glyph(face, px, ch) else {
                 continue;
             };
             let gx = pen_x.round() as i32 + g.left;
@@ -251,7 +284,7 @@ mod tests {
         // Missing characters are cached too, even without installed fonts.
         fonts.regular_data = None;
         for ch in ('a'..).take(5000) {
-            fonts.glyph(false, 14, ch);
+            fonts.glyph(Face::Regular, 14, ch);
             assert!(fonts.cache.len() <= 2048);
         }
         assert!(!fonts.cache.is_empty());

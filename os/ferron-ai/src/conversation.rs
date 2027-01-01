@@ -75,7 +75,7 @@ impl Conversation {
 
     fn payload(&self, model: &str, question: &str) -> Value {
         let mut messages = vec![
-            json!({"role":"system","content":"You are Ferron's Linux desktop assistant. Prefer software meanings for ambiguous terms, such as Rust the programming language, unless the user gives another context. Answer in two concise sentences. You cannot see or control the computer. Never claim you performed an action."}),
+            json!({"role":"system","content":"You are Ferron's Linux desktop assistant. Prefer software meanings for ambiguous terms, such as Rust the programming language, unless the user gives another context. Keep explanations concise. Put each runnable command or code sample in its own fenced Markdown block with a language tag, preserving indentation and omitting shell prompts. You cannot see or control the computer. Never claim you performed an action."}),
         ];
         for (user, answer) in &self.history {
             messages.push(json!({"role":"user","content":user}));

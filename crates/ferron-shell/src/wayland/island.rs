@@ -13,16 +13,16 @@ use std::{
 
 #[path = "island_voice.rs"]
 pub(super) mod voice;
+#[path = "island_answer.rs"]
+mod answer;
 
 const WIDTH: i32 = 560;
-const HEIGHT: i32 = 300;
+const HEIGHT: i32 = 420;
 /// Matches the resting island drawn by the top bar.
 const REST: (f32, f32) = (120., 25.);
 const OPEN_WIDTH: f32 = 520.;
 const INPUT_HEIGHT: f32 = 58.;
 const TEXT_X: f32 = 64.;
-const TEXT_RIGHT: f32 = 24.;
-const LINE: f32 = 20.;
 /// Distance of the button centers from the right edge.
 const MIC: f32 = 74.;
 const VOLUME: f32 = 34.;
@@ -34,7 +34,8 @@ const MIC_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2
 const MIC_OFF_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M15.5 9.5V6a3.5 3.5 0 0 0-6.8-1.1M8.5 8.5V11a3.5 3.5 0 0 0 5.6 2.8M5 11.5a7 7 0 0 0 11.3 5.5M19 11.5a7 7 0 0 1-.6 2.8M12 18.5v3M3.5 3.5l17 17"/></svg>"#;
 const VOLUME_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6.5 9H3v6h3.5L11 19zM15 9a4.2 4.2 0 0 1 0 6M17.8 6.2a8.2 8.2 0 0 1 0 11.6"/></svg>"#;
 const MUTED_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6.5 9H3v6h3.5L11 19zM16 9.5l5 5M21 9.5l-5 5"/></svg>"#;
-const MAX_LINES: usize = 9;
+/// One wheel step or arrow key.
+const SCROLL: f32 = 48.;
 const MAX_INPUT: usize = 2000;
 
 fn socket() -> Option<PathBuf> {
@@ -291,9 +292,10 @@ pub(super) fn install(
                         app.island_ai.voice.speak(&reply);
                     }
                     island.question.clear();
+                    island.unread = island.closing || island.power.is_some();
                     island.answer = reply;
                     island.wrapped = None;
-                    island.scroll = 0;
+                    island.scroll = 0.;
                 }
             }
         })
@@ -390,8 +392,14 @@ pub(super) struct Island {
     last: Instant,
     input: Input,
     answer: String,
-    wrapped: Option<Vec<String>>,
-    scroll: usize,
+    wrapped: Option<answer::Layout>,
+    unread: bool,
+    compact_drawn: bool,
+    copying: Option<(usize, std::sync::mpsc::Receiver<bool>)>,
+    copied: Option<(usize, Instant)>,
+    pointer: Option<(f64, f64)>,
+    /// Where the answer is scrolling to. The view follows it.
+    scroll: f32,
     /// Shown in place of the hint while Ferron thinks.
     question: String,
     /// Explains why voice stopped. Cleared by the next key or click.
@@ -436,6 +444,7 @@ struct View {
     mic: f32,
     sound: f32,
     hover: [f32; 2],
+    scroll: f32,
 }
 
 impl View {
@@ -452,6 +461,7 @@ impl View {
             mic: 0.,
             sound: 0.,
             hover: [0.; 2],
+            scroll: 0.,
         }
     }
 }
@@ -473,8 +483,7 @@ impl Island {
             return self.rest;
         }
         if self.power.is_some() { return (OPEN_WIDTH, 132.); }
-        let lines = self.wrapped.as_ref().map_or(0, Vec::len).min(MAX_LINES);
-        let answer = if lines == 0 { 0. } else { lines as f32 * LINE + 18. };
+        let answer = self.wrapped.as_ref().map_or(0., answer::Layout::view);
         (OPEN_WIDTH, INPUT_HEIGHT + answer)
     }
 
@@ -489,9 +498,9 @@ impl Island {
         self.layer.commit();
     }
 
-    fn scroll(&mut self, lines: i32) {
-        let hidden = self.wrapped.as_ref().map_or(0, Vec::len).saturating_sub(MAX_LINES);
-        self.scroll = self.scroll.saturating_add_signed(lines as isize).min(hidden);
+    fn scroll(&mut self, distance: f32) {
+        let hidden = self.wrapped.as_ref().map_or(0., answer::Layout::hidden);
+        self.scroll = (self.scroll + distance).clamp(0., hidden);
     }
 
     fn edit(&mut self, event: &KeyEvent) {
@@ -541,6 +550,8 @@ impl ShellApp {
         self.close_popup();
         if let Some(island) = self.island.as_mut() {
             island.closing = false;
+            island.compact_drawn = false;
+            if !power { island.unread = false; }
             island.focus(true);
             return;
         }
@@ -585,7 +596,12 @@ impl ShellApp {
             input: Input::default(),
             answer: String::new(),
             wrapped: None,
-            scroll: 0,
+            unread: false,
+            compact_drawn: false,
+            copying: None,
+            copied: None,
+            pointer: None,
+            scroll: 0.,
             question: String::new(),
             notice: None,
             checked: (String::new(), Instant::now()),
@@ -609,10 +625,10 @@ impl ShellApp {
             Keysym::Escape => self.close_island(),
             _ if island.power.is_some() => return true,
             Keysym::Return | Keysym::KP_Enter => self.submit_island(),
-            Keysym::Up => island.scroll(-1),
-            Keysym::Down => island.scroll(1),
-            Keysym::Page_Up => island.scroll(1 - MAX_LINES as i32),
-            Keysym::Page_Down => island.scroll(MAX_LINES as i32 - 1),
+            Keysym::Up => island.scroll(-SCROLL),
+            Keysym::Down => island.scroll(SCROLL),
+            Keysym::Page_Up => island.scroll(40. - answer::MAX_VIEW),
+            Keysym::Page_Down => island.scroll(answer::MAX_VIEW - 40.),
             _ => {
                 let dictating = island.input.heard.is_some();
                 island.edit(event);
@@ -660,8 +676,10 @@ impl ShellApp {
         island.question = text.clone();
         island.notice = None;
         island.answer.clear();
+        island.copying = None;
+        island.copied = None;
         island.wrapped = None;
-        island.scroll = 0;
+        island.scroll = 0.;
         self.island_ai.voice.stop_speaking();
         self.island_ai.voice.stop_listening();
         self.island_ai.busy = self.island_ai.tx.send(Ask::Question(text)).is_ok();
@@ -676,6 +694,13 @@ impl ShellApp {
         else {
             return false;
         };
+        if island.closing {
+            if (self.island_ai.busy || island.unread)
+                && matches!(event.kind, PointerEventKind::Press { button: BTN_LEFT, .. }) {
+                self.open_island(None);
+            }
+            return true;
+        }
         if let Some((power, start)) = island.power {
             if matches!(event.kind, PointerEventKind::Press { button: BTN_LEFT, .. })
                 && let Some(approved) = power_click(event.position.0, event.position.1, start.elapsed())
@@ -688,10 +713,19 @@ impl ShellApp {
         match &event.kind {
             PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } => {
                 island.hover = button_at(event.position.0, event.position.1);
+                island.pointer = Some(event.position);
             }
-            PointerEventKind::Leave { .. } => island.hover = None,
+            PointerEventKind::Leave { .. } => {
+                island.hover = None;
+                island.pointer = None;
+            }
             PointerEventKind::Press { button: BTN_LEFT, .. } if !island.closing => {
                 island.notice = None;
+                if let Some(answer) = &island.wrapped
+                    && let Some(index) = answer.copy_at(island.view.scroll, event.position) {
+                    island.copying = Some((index, answer::copy(answer.cards[index].code.clone())));
+                    return true;
+                }
                 let voice = &mut self.island_ai.voice;
                 match button_at(event.position.0, event.position.1) {
                     Some(Button::Mic) => {
@@ -718,13 +752,11 @@ impl ShellApp {
                 }
             }
             PointerEventKind::Axis { vertical, .. } => {
-                let lines = if vertical.value120 != 0 {
-                    vertical.value120.signum() * 2
-                } else {
-                    vertical.absolute.signum() as i32
-                };
-                if lines != 0 {
-                    island.scroll(lines);
+                if vertical.value120 != 0 {
+                    island.scroll(vertical.value120 as f32 / 120. * SCROLL);
+                } else if vertical.absolute.is_finite() {
+                    // Touchpads move the answer along with the fingers.
+                    island.scroll(vertical.absolute as f32);
                 }
             }
             _ => {}
@@ -798,7 +830,7 @@ impl ShellApp {
         if let Some(status) = status {
             island.answer = status;
             island.wrapped = None;
-            island.scroll = 0;
+            island.scroll = 0.;
         }
         // Everything was understood and nothing was typed since, so Enter is not needed.
         if complete && island.input.text == text {
@@ -836,14 +868,24 @@ impl ShellApp {
             return Some(Duration::from_millis(250));
         }
         if island.wrapped.is_none() {
-            let width = OPEN_WIDTH - TEXT_X - TEXT_RIGHT;
-            island.wrapped = Some(wrap(&mut self.fonts, &island.answer, width as i32));
+            island.wrapped = Some(answer::layout(&mut self.fonts, &island.answer, answer::TEXT_WIDTH));
+            island.view.scroll = 0.;
         }
 
         let dt = now.saturating_duration_since(island.last).as_secs_f32().min(0.05);
         island.last = now;
         let busy = self.island_ai.busy;
-        let (w, h) = island.target();
+        let compact = island.closing && (busy || island.unread);
+        if compact && island.compact_drawn { return None; }
+        let (w, h) = if compact {
+            if busy { (140., 28.) } else { (120., 28.) }
+        } else { island.target() };
+        if let Some((index, rx)) = &island.copying && let Ok(ok) = rx.try_recv() {
+            if ok { island.copied = Some((*index, now)); }
+            else { island.notice = Some("Copy failed. Check wl-copy.".into()); }
+            island.copying = None;
+        }
+        let copied = island.copied.filter(|(_,at)| at.elapsed() < Duration::from_secs(2)).map(|(index,_)|index);
         let view = &mut island.view;
         view.width.step(w, dt, !island.closing);
         view.height.step(h, dt, !island.closing);
@@ -852,6 +894,7 @@ impl ShellApp {
             *value += (target - *value) * (1. - (-speed * dt).exp());
         };
         let voice = &self.island_ai.voice;
+        ease(&mut view.scroll, island.scroll, 24.);
         ease(&mut view.thinking, f32::from(busy || voice.transcribing), 6.);
         ease(&mut view.level, voice.level, 14.);
         ease(&mut view.mic, f32::from(voice.mic), 14.);
@@ -866,7 +909,8 @@ impl ShellApp {
         }
         view.energy = view.energy.max(view.level);
         view.phase += dt * (1. + 1.2 * view.energy + 2.6 * view.thinking);
-        if island.closing && view.width.settled(w) && view.height.settled(h) {
+        let settled = view.width.settled(w) && view.height.settled(h);
+        if island.closing && !compact && settled {
             self.island = None;
             return None;
         }
@@ -905,16 +949,27 @@ impl ShellApp {
         };
         let mut cv = Canvas::with_scale(pixels, pw, ph, scale as f32);
         cv.clear(Color::TRANSPARENT);
-        if let Some((power,start)) = island.power {
+        if compact && view.width.value < 200. {
+            let search = island.question.to_ascii_lowercase();
+            let label = if !busy { "Reply ready" }
+                else if ["search", "find", "look up", "read http"].iter().any(|word| search.contains(word)) { "Searching" }
+                else { "Thinking" };
+            answer::compact(&mut cv, &mut self.fonts, view, scale as f32, label, !busy);
+        } else if let Some((power,start)) = island.power {
             draw_power(&mut cv, &mut self.fonts, view, power, start.elapsed(), scale as f32);
         } else {
+            let answer = island.wrapped.get_or_insert_default();
+            let state = answer::State {
+                scroll: view.scroll,
+                copied,
+                hover: island.pointer.and_then(|at| answer.copy_at(view.scroll, at)),
+            };
             draw(
                 &mut cv,
                 &mut self.fonts,
                 view,
                 &island.input,
-                island.wrapped.as_deref().unwrap_or_default(),
-                island.scroll,
+                answer, state,
                 island.focused,
                 &hint,
                 [voice.mic, !voice.muted],
@@ -941,41 +996,14 @@ impl ShellApp {
         if buffer.attach_to(surf).is_err() {
             return retry;
         }
-        surf.frame(&self.qh, surf.clone());
-        island.waiting = true;
+        island.compact_drawn = compact && !busy && settled;
+        if !island.compact_drawn {
+            surf.frame(&self.qh, surf.clone());
+            island.waiting = true;
+        }
         island.layer.commit();
         Some(Duration::from_millis(250))
     }
-}
-
-fn wrap(fonts: &mut Fonts, text: &str, width: i32) -> Vec<String> {
-    let mut lines = Vec::new();
-    for paragraph in text.trim().lines() {
-        let mut line = String::new();
-        for word in paragraph.split_whitespace() {
-            let joined = if line.is_empty() { word.to_owned() } else { format!("{line} {word}") };
-            if fonts.measure(14, &joined).0 <= width {
-                line = joined;
-                continue;
-            }
-            if !line.is_empty() {
-                lines.push(std::mem::take(&mut line));
-            }
-            // Long links and words without spaces break anywhere.
-            for c in word.chars() {
-                line.push(c);
-                if fonts.measure(14, &line).0 > width && line.chars().count() > 1 {
-                    line.pop();
-                    lines.push(std::mem::replace(&mut line, c.to_string()));
-                }
-            }
-        }
-        // Keep single blank lines between paragraphs.
-        if !line.is_empty() || lines.last().is_some_and(|l| !l.is_empty()) {
-            lines.push(line);
-        }
-    }
-    lines
 }
 
 /// Returns the visible part of the input and the caret position inside it.
@@ -1036,8 +1064,8 @@ fn draw(
     fonts: &mut Fonts,
     view: &mut View,
     input: &Input,
-    answer: &[String],
-    scroll: usize,
+    answer: &answer::Layout,
+    state: answer::State,
     focused: bool,
     hint: &str,
     [mic, sound]: [bool; 2],
@@ -1057,9 +1085,8 @@ fn draw(
     }
     let left = center - w * s / 2.;
     let edge = center + w * s / 2.;
-    let right = edge - TEXT_RIGHT * s;
     let middle = INPUT_HEIGHT * s / 2.;
-    blob(cv, left + 33. * s, middle, 13. * s * (0.4 + 0.6 * shown), shown, view);
+    blob(cv, left + 33. * s, middle, 13. * s * (0.4 + 0.6 * shown), shown, view, false);
 
     let fade = |alpha: f32| Color::rgba(255, 255, 255, (255. * alpha * shown) as u8);
     let px = (16. * s).round().clamp(8., 256.) as u16;
@@ -1124,34 +1151,7 @@ fn draw(
         }
     }
 
-    let px = (14. * s).round().clamp(8., 256.) as u16;
-    for (i, line) in answer.iter().skip(scroll).take(MAX_LINES).enumerate() {
-        let bottom = INPUT_HEIGHT + (i + 1) as f32 * LINE;
-        // Lines appear as the island grows past them.
-        let alpha = smooth(bottom - 4., bottom + 10., h) * 0.92;
-        if alpha > 0. {
-            let y = ((bottom - 7. + 5. * (0.92 - alpha)) * s).round() as i32;
-            fonts.draw(cv, x, y, px, fade(alpha), line);
-        }
-    }
-    let hidden = answer.len().saturating_sub(MAX_LINES);
-    if hidden > 0 {
-        let track = MAX_LINES as f32 * LINE;
-        let size = track * MAX_LINES as f32 / answer.len() as f32;
-        let y = INPUT_HEIGHT + (track - size) * scroll as f32 / hidden as f32;
-        if y + size < h {
-            cv.fill_rounded_rect(
-                Rect::new(
-                    (right + 10. * s) as i32,
-                    (y * s) as i32,
-                    (3. * s).round() as i32,
-                    (size * s) as i32,
-                ),
-                1.5 * s,
-                fade(0.25),
-            );
-        }
-    }
+    answer::draw(cv, fonts, svgs, answer, state, left, h - INPUT_HEIGHT, shown, s);
 }
 
 /// Flat against the top of the screen, with fractional edges so slow movement stays smooth.
@@ -1180,16 +1180,18 @@ fn body(cv: &mut Canvas<'_>, center: f32, w: f32, h: f32, r: f32) {
 }
 
 /// The listening blob: a soft shape whose outline and colors flow.
-fn blob(cv: &mut Canvas<'_>, cx: f32, cy: f32, size: f32, alpha: f32, view: &View) {
+fn blob(cv: &mut Canvas<'_>, cx: f32, cy: f32, size: f32, alpha: f32, view: &View, ready: bool) {
     let t = view.phase;
     let wobble = 0.13 + 0.10 * view.energy + 0.05 * view.thinking;
     let size = size * (1. + 0.05 * (t * 2.3).sin() + 0.08 * view.energy);
     let reach = size * 1.9;
-    let (cyan, violet, pink) = (
+    let (cyan, violet, pink) = if ready {
+        (Color::rgb(126,255,196), Color::rgb(34,203,121), Color::rgb(9,148,94))
+    } else { (
         Color::rgb(54, 214, 255),
         Color::rgb(106, 92, 255),
         Color::rgb(255, 79, 163),
-    );
+    ) };
     for y in (cy - reach).floor() as i32..=(cy + reach).ceil() as i32 {
         for x in (cx - reach).floor() as i32..=(cx + reach).ceil() as i32 {
             if x < 0 || y < 0 || x >= cv.w || y >= cv.h {
@@ -1292,11 +1294,11 @@ mod tests {
     fn long_text_stays_inside_the_island() {
         let mut fonts = Fonts::new();
         let text = format!("First words here.\n\n\n{} {}", "word ".repeat(60), "x".repeat(300));
-        let lines = wrap(&mut fonts, &text, 430);
+        let lines: Vec<_> = answer::layout(&mut fonts, &text, 430).rows.iter().map(answer::Row::text).collect();
         assert!(lines.iter().all(|l| fonts.measure(14, l).0 <= 430));
-        assert_eq!(lines[..2], ["First words here.", ""]);
-        assert!(!lines[2].is_empty());
-        assert!(wrap(&mut fonts, " \n ", 430).is_empty());
+        assert_eq!(lines[0], "First words here.");
+        assert!(lines.iter().all(|l| !l.is_empty()));
+        assert!(answer::layout(&mut fonts, " \n ", 430).rows.is_empty());
 
         let mut input = typed(&"héllo ".repeat(80));
         for cursor in [input.text.len(), 0] {
@@ -1332,14 +1334,21 @@ mod tests {
     #[test]
     fn draws_every_stage_of_opening() {
         let mut fonts = Fonts::new();
-        let answer = wrap(&mut fonts, "Rust is a programming language focused on safety and speed. It prevents many memory bugs before a program ever runs.", 432);
-        let full = INPUT_HEIGHT + answer.len() as f32 * LINE + 18.;
+        let answer = answer::layout(&mut fonts, "To build a Docker image from the `Dockerfile` in the current directory, run `docker build -t your-image-name .`. Replace `your-image-name` with your desired tag.", 432);
+        assert_eq!(answer.cards.iter().map(|c| c.code.as_str()).collect::<Vec<_>>(), ["docker build -t your-image-name ."]);
+        let formatted = answer::layout(&mut fonts, "**Key characteristics:**\n- **Memory safety** without garbage collection via ownership, borrowing, and lifetimes checked at compile time\n- **Zero-cost abstractions** compile to efficient machine code", 432);
+        let code = answer::layout(&mut fonts, "There is no single \"the docker command\", `docker` is the CLI entry point for dozens of subcommands.\n\n## Container Lifecycle\n```bash\n# Create & start a container (pulls image if missing)\ndocker run -d -p 8080:80 --name my-app nginx\n\n# List running containers\ndocker ps\n\n# Stop and remove\ndocker stop my-app\ndocker rm my-app\n```\n1. **Images** come from `docker pull nginx` or a build\n2. Logs: `docker logs -f my-app`\n\n```\ndocker system prune\n```", 472);
+        let none = answer::Layout::default();
         for (name, w, h, text, busy) in [
             ("1-rest", 120., 25., "", false),
             ("2-opening", 330., 46., "Ask Ferron anything…", false),
             ("3-open", 520., 58., "Listening…", false),
             ("4-thinking", 520., 58., "What is Rust?", true),
-            ("5-answer", 520., full, "Ask a follow-up…", false),
+            ("6-format", 520., INPUT_HEIGHT + formatted.view(), "Ask a follow-up…", false),
+            ("5-answer", 520., INPUT_HEIGHT + answer.view(), "Ask a follow-up…", false),
+            ("7-code", 520., INPUT_HEIGHT + code.view(), "Ask a follow-up…", false),
+            ("8-scrolled", 520., INPUT_HEIGHT + code.view(), "Ask a follow-up…", false),
+            ("9-growing", 520., INPUT_HEIGHT + 150., "Ask a follow-up…", false),
         ] {
             let s = 2;
             let (pw, ph) = (WIDTH * s, HEIGHT * s);
@@ -1351,9 +1360,19 @@ mod tests {
             view.mic = f32::from(mic);
             view.sound = f32::from(!busy);
             view.level = 0.6 * view.mic;
-            let lines: &[String] = if name == "5-answer" { &answer } else { &[] };
+            let lines = match name {
+                "5-answer" => &answer,
+                "6-format" => &formatted,
+                "7-code" | "8-scrolled" | "9-growing" => &code,
+                _ => &none,
+            };
+            let state = match name {
+                "7-code" => answer::State { hover: Some(0), ..Default::default() },
+                "8-scrolled" => answer::State { scroll: lines.hidden().min(125.), copied: Some(0), hover: None },
+                _ => Default::default(),
+            };
             draw(&mut Canvas::with_scale(&mut pixels, pw, ph, s as f32), &mut fonts, &mut view,
-                &Input::default(), lines, 0, true, text, [mic, !busy], &mut SvgCache::default(),
+                &Input::default(), lines, state, true, text, [mic, !busy], &mut SvgCache::default(),
                 s as f32, 0.016);
             let alpha = |x: i32, y: i32| pixels[(y * pw + x) as usize] >> 24;
             let (left, bottom) = ((WIDTH - w as i32) / 2 * s, h as i32 * s);
@@ -1367,7 +1386,7 @@ mod tests {
             let colored = pixels.iter().any(|p| (p & 0xff) > ((p >> 16) & 0xff) + 12);
             assert_eq!(colored, name != "1-rest");
             if let Ok(dir) = std::env::var("FERRON_PANEL_PREVIEW") {
-                image::RgbImage::from_fn(pw as u32, ph as u32 / 2, |x, y| {
+                image::RgbImage::from_fn(pw as u32, ph as u32, |x, y| {
                     let [a, r, g, b] = pixels[(y * pw as u32 + x) as usize].to_be_bytes();
                     let over = |c: u8, bg: u32| (c as u32 + bg * (255 - a as u32) / 255).min(255) as u8;
                     image::Rgb([over(r, 92), over(g, 120), over(b, 150)])
