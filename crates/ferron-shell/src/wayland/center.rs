@@ -405,6 +405,11 @@ impl Center {
         }
     }
 
+    #[cfg(test)]
+    pub(super) fn scrollable(&self) -> bool {
+        !self.cards.is_empty() && self.limit > 0
+    }
+
     pub(super) fn handles(&self, event: &PointerEvent) -> bool {
         match &event.kind {
             PointerEventKind::Axis { .. } => self.limit > 0 && self.drag.is_none(),
